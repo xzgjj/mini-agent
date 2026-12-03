@@ -24,6 +24,8 @@ interface FileConfig {
   model?: Partial<ModelConfig>
   permission?: PermissionMode
   theme?: string
+  /** Upper bound for the context budget; the model's own limit still wins. */
+  contextWindow?: number
 }
 
 export interface ResolvedConfig {
@@ -32,12 +34,51 @@ export interface ResolvedConfig {
   permission: PermissionMode
   apiKey: string
   theme: string
+  /** Configured cap before the model limit is applied (default 1M). */
+  contextWindowLimit: number
+  /** Effective budget: min(config, model max). */
+  contextWindow: number
+}
+
+/** One model preset with the vendor's context ceiling. */
+interface ModelPreset {
+  name: string
+  contextWindow: number
 }
 
 /** Provider presets; DeepSeek is the default because this project grew out of DSH. */
-export const PROVIDERS: Readonly<Record<string, { baseUrl: string; model: string; models: readonly string[] }>> = {
-  deepseek: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', models: ['deepseek-chat', 'deepseek-reasoner'] },
-  openai: { baseUrl: 'https://api.openai.com', model: 'gpt-4o-mini', models: ['gpt-4o-mini', 'gpt-4o'] },
+export const PROVIDERS: Readonly<Record<string, { baseUrl: string; model: string; models: readonly ModelPreset[] }>> = {
+  deepseek: {
+    baseUrl: 'https://api.deepseek.com',
+    model: 'deepseek-chat',
+    models: [
+      { name: 'deepseek-chat', contextWindow: 128_000 },
+      { name: 'deepseek-reasoner', contextWindow: 128_000 },
+    ],
+  },
+  openai: {
+    baseUrl: 'https://api.openai.com',
+    model: 'gpt-4o-mini',
+    models: [
+      { name: 'gpt-4o-mini', contextWindow: 128_000 },
+      { name: 'gpt-4o', contextWindow: 128_000 },
+    ],
+  },
+}
+
+/** Default cap the user asked for; a smaller model limit overrides it. */
+export const DEFAULT_CONTEXT_WINDOW = 1_000_000
+
+/** min(configured, model max); unknown model keeps the configured cap. */
+export function effectiveContextWindow(configured: number, modelMax: number | null): number {
+  if (modelMax === null || modelMax <= 0) return configured
+  return Math.min(configured, modelMax)
+}
+
+/** Vendor ceiling for one model, or null for custom/unknown models. */
+export function modelWindow(provider: string, model: string): number | null {
+  const preset = PROVIDERS[provider]?.models.find(entry => entry.name === model)
+  return preset?.contextWindow ?? null
 }
 
 /** One row of the `/model` picker; ordered provider-major like `model list`. */
@@ -45,6 +86,7 @@ export interface ModelChoice {
   provider: string
   model: string
   baseUrl: string
+  contextWindow: number | null
   label: string
 }
 
@@ -52,7 +94,15 @@ export interface ModelChoice {
 export function modelChoices(): ModelChoice[] {
   const rows: ModelChoice[] = []
   for (const [provider, preset] of Object.entries(PROVIDERS)) {
-    for (const model of preset.models) rows.push({ provider, model, baseUrl: preset.baseUrl, label: `${provider}/${model}` })
+    for (const model of preset.models) {
+      rows.push({
+        provider,
+        model: model.name,
+        baseUrl: preset.baseUrl,
+        contextWindow: model.contextWindow,
+        label: `${provider}/${model.name}`,
+      })
+    }
   }
   return rows
 }
@@ -94,12 +144,16 @@ export async function loadConfig(overrides: { model?: string; baseUrl?: string; 
   const permission = normalizePermission(
     overrides.permission ?? file.permission ?? process.env['DSH_MIN_PERMISSION'],
   )
+  const limitRaw = Number(process.env['DSH_MIN_CONTEXT_WINDOW'] ?? file.contextWindow ?? DEFAULT_CONTEXT_WINDOW)
+  const contextWindowLimit = Number.isFinite(limitRaw) && limitRaw >= 8_000 ? Math.floor(limitRaw) : DEFAULT_CONTEXT_WINDOW
   return {
     home: homeDir(),
     model: { provider, baseUrl, model },
     permission,
     apiKey: await resolveApiKey(provider),
     theme: file.theme ?? 'dsh',
+    contextWindowLimit,
+    contextWindow: effectiveContextWindow(contextWindowLimit, modelWindow(provider, model)),
   }
 }
 

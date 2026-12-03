@@ -14,16 +14,19 @@
 import type { ParsedArgs } from '../cli/args.ts'
 import { textFlag } from '../cli/args.ts'
 import { buildSystemPrompt, createContext } from '../cli/context.ts'
-import { describeError, isRuntimeError } from '../runtime/errors.ts'
+import { COMPACT_RATIO, buildCompactionMessages, compactedMessages, estimateMessagesTokens, formatTokens, shouldCompact } from '../runtime/compact.ts'
+import { RuntimeError, describeError, isRuntimeError } from '../runtime/errors.ts'
 import { runLoop, type LoopEvent } from '../runtime/loop.ts'
 import { isReadOnly, aliasPermission, nextPermission, permissionLabel } from '../runtime/permissions.ts'
 import { OpenAIProvider } from '../runtime/provider.ts'
-import { executeTool } from '../runtime/tools.ts'
-import type { ChatMessage, PermissionMode, ToolSchema } from '../runtime/types.ts'
+import { executeTool, toolsForPermission } from '../runtime/tools.ts'
+import type { ChatMessage, PermissionMode, PlanApproval, ToolContext } from '../runtime/types.ts'
 import {
   apiKeyFor,
   configPath,
+  effectiveContextWindow,
   modelChoices,
+  modelWindow,
   saveModel,
   type ModelChoice,
   type ModelConfig,
@@ -32,8 +35,8 @@ import { decodeKeys, type Key } from './keys.ts'
 import { clearSequence, frameText, formatEntry, layoutLive, type StatusView, type TuiEntry } from './render.ts'
 
 const HELP = [
-  '/model 切模型  /config 配置  /permission 权限  /new 新会话  /session 会话  /clear 清屏  /exit 退出',
-  'Shift+Tab 循环权限 manual → accept edits → plan · Esc 中断 · Ctrl+C 两次退出 · Ctrl+J 换行 · ! 执行命令',
+  '/model 切模型  /config 配置  /compact 压缩上下文  /context 用量  /permission 权限  /new 新会话  /clear 清屏  /exit 退出',
+  'Shift+Tab 循环权限 manual → accept edits → plan · plan 下模型用 exit_plan_mode 交计划待批 · Esc 中断 · Ctrl+C 两次退出 · Ctrl+J 换行',
 ].join('\n')
 
 const CTRL_C_WINDOW_MS = 1500
@@ -60,6 +63,8 @@ class TuiApp {
   private sessionId = ''
   private permission: PermissionMode
   private keyConfigured: boolean
+  private readonly contextLimit: number
+  private contextWindow: number
   private lastHeight = 0
   private cursorUp = 0
   private ctrlCAt = 0
@@ -75,6 +80,8 @@ class TuiApp {
     this.provider = context.provider
     this.permission = parsed.flags.has('yolo') ? 'allow' : context.config.permission
     this.keyConfigured = context.config.apiKey !== ''
+    this.contextLimit = context.config.contextWindowLimit
+    this.contextWindow = context.config.contextWindow
   }
 
   /** Boot the screen, restore an optional session, then enter the read loop. */
@@ -334,6 +341,8 @@ class TuiApp {
     this.history.push(prompt)
     this.historyIndex = this.history.length
     this.commit({ role: 'user', text: prompt })
+    await this.autoCompactIfNeeded()
+    const self = this
     const before = this.messages.length
     this.messages.push({ role: 'user', content: prompt })
     this.busy = true
@@ -342,15 +351,19 @@ class TuiApp {
 
     this.abort = new AbortController()
     try {
+      const toolContext: ToolContext = {
+        cwd: this.context.cwd,
+        get permission(): PermissionMode {
+          return self.permission
+        },
+        confirm: request => this.askPermission(`允许 ${request.tool} · ${request.summary}  [y/N]`),
+        approvePlan: plan => this.approvePlan(plan),
+      }
       const result = await runLoop({
         provider: this.provider,
         messages: this.messages,
-        tools: this.toolsForMode(),
-        toolContext: {
-          cwd: this.context.cwd,
-          permission: this.permission,
-          confirm: request => this.askPermission(`允许 ${request.tool} · ${request.summary}  [y/N]`),
-        },
+        tools: () => toolsForPermission(self.permission),
+        toolContext,
         signal: this.abort.signal,
         onEvent: (event: LoopEvent) => this.onLoopEvent(event),
       })
@@ -437,6 +450,12 @@ class TuiApp {
       case '/config':
         this.showConfig()
         break
+      case '/compact':
+        void this.compactRun('手动压缩', rest.join(' '))
+        return
+      case '/context':
+        this.showContext()
+        break
       case '/session':
         this.commit({ role: 'system', text: `会话 ${this.sessionId} · ${String(this.messages.length)} 条消息` })
         break
@@ -460,13 +479,41 @@ class TuiApp {
       `model       ${this.model.model}`,
       `baseUrl     ${this.model.baseUrl}`,
       `permission  ${permissionLabel(this.permission)} (${this.permission})`,
+      `context     ${this.contextLine()}`,
       `home        ${this.context.config.home}`,
       `config      ${configPath(this.context.config.home)}`,
       `apiKey      ${this.keyConfigured ? 'configured' : 'missing'}`,
       `theme       ${this.context.config.theme}`,
-      'env 覆盖：DSH_MIN_PROVIDER / DSH_MIN_MODEL / DSH_MIN_BASE_URL / DSH_MIN_PERMISSION',
+      'env 覆盖：DSH_MIN_PROVIDER / DSH_MIN_MODEL / DSH_MIN_BASE_URL / DSH_MIN_PERMISSION / DSH_MIN_CONTEXT_WINDOW',
     ]
     this.commit({ role: 'system', text: rows.join('\n') })
+  }
+
+  /** One-line context budget: effective window, configured cap, live estimate. */
+  private contextLine(): string {
+    const modelMax = modelWindow(this.model.provider, this.model.model)
+    const used = this.contextUsed()
+    const percent = this.contextWindow <= 0 ? 0 : Math.round((used / this.contextWindow) * 100)
+    const cap = modelMax === null ? '模型未知' : `模型上限 ${formatTokens(modelMax)}`
+    return `${formatTokens(this.contextWindow)} = min(${formatTokens(this.contextLimit)} 设置, ${cap}) · 已用 ~${formatTokens(used)} (${String(percent)}%)`
+  }
+
+  private showContext(): void {
+    const used = this.contextUsed()
+    const percent = this.contextWindow <= 0 ? 0 : Math.round((used / this.contextWindow) * 100)
+    this.commit({
+      role: 'system',
+      text: [
+        `窗口 ${formatTokens(this.contextWindow)}（${this.contextLine()}）`,
+        `估算已用 ~${formatTokens(used)}（${String(percent)}%）· ${String(this.messages.length)} 条消息 · 自动压缩阈值 ${String(COMPACT_RATIO * 100)}%`,
+        '手动压缩：/compact [关注点]；压缩后保留一条摘要，历史文件可按需重读。',
+      ].join('\n'),
+    })
+  }
+
+  /** Best available context estimate: last provider usage vs. a local count. */
+  private contextUsed(): number {
+    return Math.max(this.tokens, estimateMessagesTokens(this.messages))
   }
 
   /** `/permission <mode>`; bare form prints the current mode and aliases. */
@@ -503,9 +550,56 @@ class TuiApp {
     else this.messages[0] = system
   }
 
-  private toolsForMode(): readonly ToolSchema[] {
-    if (!isReadOnly(this.permission)) return this.context.tools
-    return this.context.tools.filter(tool => tool.function.name === 'read')
+  /** `exit_plan_mode`: show the plan, ask, and flip to accept-edits on approval. */
+  private async approvePlan(plan: string): Promise<PlanApproval> {
+    this.commit({ role: 'assistant', text: `计划：\n${plan}` })
+    const approved = await this.askPermission('批准计划并开始编辑？ [y/N]')
+    if (!approved) return { approved: false }
+    await this.changePermission('acceptEdits')
+    return { approved: true }
+  }
+
+  /** Auto-compaction before a turn once the estimate crosses the ratio. */
+  private async autoCompactIfNeeded(): Promise<void> {
+    if (this.busy || this.messages.length < 4) return
+    const used = this.contextUsed()
+    if (!shouldCompact(used, this.contextWindow)) return
+    await this.compactRun(`上下文 ~${formatTokens(used)} / ${formatTokens(this.contextWindow)}，自动压缩`, '')
+  }
+
+  /** Summarize history with the model, then keep `[system, summary]`. */
+  private async compactRun(reason: string, focus: string): Promise<boolean> {
+    if (this.busy) return false
+    if (this.messages.length <= 1) {
+      this.commit({ role: 'system', text: '没有可压缩的对话' })
+      return false
+    }
+    const before = this.messages.length
+    this.busy = true
+    this.abort = new AbortController()
+    this.paint()
+    try {
+      const target = Math.max(400, Math.floor(this.contextWindow * 0.15))
+      const request = buildCompactionMessages(this.messages, target, focus)
+      const result = await this.provider.stream(request, [], {}, this.abort.signal)
+      const summary = result.content.trim()
+      if (summary === '') throw new RuntimeError('EMPTY', 'compaction produced an empty summary')
+      this.messages = compactedMessages(this.messages[0]!, summary)
+      this.tokens = estimateMessagesTokens(this.messages)
+      this.commit({
+        role: 'system',
+        text: `${reason}\n压缩完成：${String(before)} 条 → 1 条摘要 · ~${formatTokens(this.tokens)}（窗口 ${formatTokens(this.contextWindow)}）`,
+      })
+      return true
+    } catch (error) {
+      if (isRuntimeError(error) && error.code === 'CANCELED') this.commit({ role: 'system', text: '压缩已取消' })
+      else this.commit({ role: 'system', text: `压缩失败：${describeError(error)}` })
+      return false
+    } finally {
+      this.abort = null
+      this.busy = false
+      this.paint()
+    }
   }
 
   private openModelMenu(): void {
@@ -521,9 +615,15 @@ class TuiApp {
       const [provider, ...rest] = value.split('/')
       const model = rest.join('/')
       const preset = modelChoices().find(choice => choice.provider === provider && choice.model === model)
-      await this.applyModel({ provider: provider ?? '', model, baseUrl: preset?.baseUrl ?? this.model.baseUrl, label: value })
+      await this.applyModel({
+        provider: provider ?? '',
+        model,
+        baseUrl: preset?.baseUrl ?? this.model.baseUrl,
+        contextWindow: preset?.contextWindow ?? modelWindow(provider ?? '', model),
+        label: value,
+      })
     } else {
-      await this.applyModel({ ...this.model, label: value })
+      await this.applyModel({ ...this.model, contextWindow: modelWindow(this.model.provider, value), label: value })
     }
   }
 
@@ -537,8 +637,12 @@ class TuiApp {
     this.model = { provider: choice.provider, model: choice.model, baseUrl: choice.baseUrl }
     this.provider = new OpenAIProvider({ ...this.model, apiKey })
     this.keyConfigured = true
+    this.contextWindow = effectiveContextWindow(this.contextLimit, choice.contextWindow)
     await saveModel(this.model)
-    this.commit({ role: 'system', text: `模型 → ${choice.provider}/${choice.model}（已写入 config.json，下一回合生效）` })
+    this.commit({
+      role: 'system',
+      text: `模型 → ${choice.provider}/${choice.model}（窗口 ${formatTokens(this.contextWindow)}，已写入 config.json，下一回合生效）`,
+    })
   }
 
   private async newSession(): Promise<void> {

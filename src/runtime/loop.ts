@@ -31,7 +31,8 @@ export type LoopEvent =
 interface LoopOptions {
   provider: OpenAIProvider
   messages: ChatMessage[]
-  tools?: readonly ToolSchema[]
+  /** A fixed list, or a provider re-read every step (plan approval changes it mid-turn). */
+  tools?: readonly ToolSchema[] | (() => readonly ToolSchema[])
   toolContext: ToolContext
   signal?: AbortSignal
   timeoutMs?: number
@@ -67,7 +68,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       options.onEvent?.({ type: 'step', step: steps })
       const result = await options.provider.stream(
         options.messages,
-        options.tools ?? [],
+        resolveTools(options.tools),
         {
           onEvent: (event: StreamEvent) => {
             if (event.type === 'text-delta' || event.type === 'reasoning-delta') options.onEvent?.(event)
@@ -104,8 +105,13 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   }
 }
 
-/** Execute one call, converting failures into tool results the model can read. */
-async function runTool(call: ToolCall, context: ToolContext): Promise<{ content: string; isError: boolean }> {
+/** Re-read the tool list every step, so a mid-turn mode switch takes effect. */
+function resolveTools(tools: LoopOptions['tools']): readonly ToolSchema[] {
+  if (typeof tools === 'function') return tools()
+  return tools ?? []
+}
+
+/** Execute one call, converting failures into tool results the model can read. */async function runTool(call: ToolCall, context: ToolContext): Promise<{ content: string; isError: boolean }> {
   try {
     return await executeTool(call.name, call.arguments, context)
   } catch (error) {

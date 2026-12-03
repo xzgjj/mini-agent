@@ -67,6 +67,14 @@ export interface ToolContext {
   permission: PermissionMode
   /** Approval hook; absent means non-interactive and write tools are denied. */
   confirm?: (request: PermissionRequest) => Promise<boolean>
+  /** Plan approval hook (`exit_plan_mode`); absent means non-interactive. */
+  approvePlan?: (plan: string) => Promise<PlanApproval>
+}
+
+/** Outcome of presenting a plan; `feedback` rides back to the model on rejection. */
+export interface PlanApproval {
+  approved: boolean
+  feedback?: string
 }
 
 /**

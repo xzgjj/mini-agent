@@ -112,6 +112,7 @@ dsh-min --mode rpc             # stdin/stdout 协议，供编辑器/脚本接入
 | `--permission` | `ask` | `ask`/`acceptEdits`/`plan`/`allow`/`deny`（也接受 `default`、`bypassPermissions` 别名） |
 | `--yolo` | 关 | 等同 `--permission allow`（bypass） |
 | `--timeout` | `1200000` ms | DSH 回合看门狗 `1_200_000` |
+| 上下文窗口 | 1M（min(1M, 模型上限)；预设模型 128K） | `contextWindow` / `DSH_MIN_CONTEXT_WINDOW` |
 | 流空闲超时 | `300000` ms | DSH stream-idle |
 | 凭据写锁 | `2000` ms | DSH credential store |
 

@@ -12,7 +12,7 @@ import { dirname, isAbsolute, relative, resolve } from 'node:path'
 
 import { RuntimeError } from './errors.ts'
 import { decidePermission, isReadOnly } from './permissions.ts'
-import type { ToolContext, ToolExecution, ToolSchema } from './types.ts'
+import type { PermissionMode, ToolContext, ToolExecution, ToolSchema } from './types.ts'
 
 const READ_MAX_LINES = 2000
 const READ_MAX_LINE_CHARS = 2000
@@ -88,6 +88,33 @@ export const DEFAULT_TOOLS: readonly ToolSchema[] = [
   },
 ]
 
+/**
+ * `exit_plan_mode` (计划批准): the only tool that can end plan mode. It never
+ * mutates the workspace; the approval hook decides and the TUI flips the mode.
+ */
+const EXIT_PLAN_TOOL: ToolSchema = {
+  type: 'function',
+  function: {
+    name: 'exit_plan_mode',
+    description: 'Present the completed plan for user approval. Call it only when the plan is ready; approval enables file edits for this session.',
+    parameters: {
+      type: 'object',
+      properties: {
+        plan: { type: 'string', description: 'Numbered plan: goal, steps, files to touch, verification, risks.' },
+      },
+      required: ['plan'],
+    },
+  },
+}
+
+/** Tool set exposed to the model for one permission mode. */
+export function toolsForPermission(mode: PermissionMode): readonly ToolSchema[] {
+  const readOnly = [DEFAULT_TOOLS[0]!]
+  if (mode === 'plan') return [...readOnly, EXIT_PLAN_TOOL]
+  if (isReadOnly(mode)) return readOnly
+  return DEFAULT_TOOLS
+}
+
 /** Resolve a workspace-relative path and refuse anything that escapes it. */
 export function resolveInside(cwd: string, path: string): string {
   const absolute = isAbsolute(path) ? resolve(path) : resolve(cwd, path)
@@ -117,6 +144,8 @@ export async function executeTool(name: string, rawArguments: string, ctx: ToolC
       case 'bash':
         await requirePermission(ctx, 'bash', String(args['command']), 'shell command')
         return await bashTool(args, ctx)
+      case 'exit_plan_mode':
+        return await exitPlanTool(args, ctx)
       default:
         throw new RuntimeError('TOOL', `unknown tool: ${name}`)
     }
@@ -150,6 +179,26 @@ async function requirePermission(ctx: ToolContext, tool: 'write' | 'edit' | 'bas
 function summarize(value: unknown): string {
   const text = typeof value === 'string' ? value : ''
   return text.length <= 80 ? text : `${text.slice(0, 77)}...`
+}
+
+/** Plan approval: no workspace change, only a mode switch owned by the UI. */
+async function exitPlanTool(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolExecution> {
+  const plan = stringArg(args, 'plan')
+  if (ctx.approvePlan === undefined) {
+    throw new RuntimeError('PERMISSION', 'exit_plan_mode needs an interactive approval UI; run the TUI or stay in plan mode')
+  }
+  const outcome = await ctx.approvePlan(plan)
+  if (outcome.approved) {
+    return {
+      content: 'The user approved the plan. Edits and shell commands are now enabled; continue executing the plan step by step.',
+      isError: false,
+    }
+  }
+  const feedback = outcome.feedback?.trim() ?? ''
+  return {
+    content: `The user declined the plan. Stay in plan mode (read-only) and revise it.${feedback === '' ? '' : ` User feedback: ${feedback}`}`,
+    isError: false,
+  }
 }
 
 async function readTool(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolExecution> {

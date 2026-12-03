@@ -1,7 +1,7 @@
 // 内置工具的最小单测：路径边界、读截断、编辑唯一性、审批、bash 超时。
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, writeFile, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -10,6 +10,7 @@ import {
   BASH_DEFAULT_TIMEOUT_MS,
   executeTool,
   resolveInside,
+  toolsForPermission,
 } from '../../src/runtime/tools.ts'
 import type { ToolContext } from '../../src/runtime/types.ts'
 
@@ -82,6 +83,34 @@ test('bash 返回退出码与输出；非法 timeout 被拒', async () => {
     executeTool('bash', JSON.stringify({ command: 'x', timeout: 0 }), context(cwd)),
     (error: unknown) => error instanceof RuntimeError && error.code === 'TOOL',
   )
+})
+
+test('toolsForPermission：plan 多给 exit_plan_mode，deny 只给 read', () => {
+  assert.deepEqual(toolsForPermission('plan').map(tool => tool.function.name), ['read', 'exit_plan_mode'])
+  assert.deepEqual(toolsForPermission('deny').map(tool => tool.function.name), ['read'])
+  assert.deepEqual(toolsForPermission('ask').map(tool => tool.function.name), ['read', 'write', 'edit', 'bash'])
+})
+
+test('exit_plan_mode：无 UI 报 PERMISSION，批准/拒绝由 hook 决定且不落盘', async () => {
+  const cwd = await workspace()
+  await assert.rejects(
+    executeTool('exit_plan_mode', JSON.stringify({ plan: '1. 改 README' }), context(cwd, { permission: 'plan' })),
+    (error: unknown) => error instanceof RuntimeError && /interactive approval UI/.test(error.message),
+  )
+  const approved = await executeTool(
+    'exit_plan_mode',
+    JSON.stringify({ plan: '1. 改 README' }),
+    context(cwd, { permission: 'plan', approvePlan: async () => ({ approved: true }) }),
+  )
+  assert.match(approved.content, /approved the plan/)
+  const rejected = await executeTool(
+    'exit_plan_mode',
+    JSON.stringify({ plan: '1. 改 README' }),
+    context(cwd, { permission: 'plan', approvePlan: async () => ({ approved: false, feedback: '先补测试' }) }),
+  )
+  assert.match(rejected.content, /declined the plan/)
+  assert.match(rejected.content, /先补测试/)
+  assert.deepEqual(await readdir(cwd), [])
 })
 
 test('plan 模式只读：写入被拒且提示先出计划', async () => {

@@ -72,6 +72,40 @@ test('工具失败以 ERROR 文本回填，不终止回合', async () => {
   assert.match(messages.find(message => message.role === 'tool')?.content ?? '', /ERROR TOOL/)
 })
 
+test('tools 传函数时每步重读：计划批准后同一回合即拿到写工具', async () => {
+  let mode: 'plan' | 'acceptEdits' = 'plan'
+  const seen: string[][] = []
+  const schema = (name: string) => ({ type: 'function' as const, function: { name, description: name, parameters: {} } })
+  const provider = {
+    stream: async (_messages: ChatMessage[], tools: readonly { function: { name: string } }[]) => {
+      seen.push(tools.map(tool => tool.function.name))
+      if (seen.length === 1) {
+        return result({ toolCalls: [{ id: 'c1', name: 'exit_plan_mode', arguments: JSON.stringify({ plan: '1. 改 README' }) }] })
+      }
+      return result({ content: 'done' })
+    },
+  } as unknown as OpenAIProvider
+  const messages: ChatMessage[] = [{ role: 'user', content: 'plan it' }]
+  await runLoop({
+    provider,
+    messages,
+    tools: () => (mode === 'plan' ? [schema('read'), schema('exit_plan_mode')] : [schema('read'), schema('write')]),
+    toolContext: {
+      cwd: process.cwd(),
+      get permission() {
+        return mode === 'plan' ? ('plan' as const) : ('acceptEdits' as const)
+      },
+      approvePlan: async () => {
+        mode = 'acceptEdits'
+        return { approved: true }
+      },
+    },
+  })
+  assert.deepEqual(seen[0], ['read', 'exit_plan_mode'])
+  assert.deepEqual(seen[1], ['read', 'write'])
+  assert.match(messages.find(message => message.role === 'tool')?.content ?? '', /approved the plan/)
+})
+
 test('空回复 → EMPTY（退出码 5）', async () => {
   await assert.rejects(
     runLoop({ provider: fakeProvider([result({})]), messages: [{ role: 'user', content: 'x' }], toolContext: base }),
