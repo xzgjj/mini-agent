@@ -1,5 +1,11 @@
-# ===== 文档与测试必须入库（CI 依赖它们：预算/查重/测试保护）=====
-# SPEC.md、docs/、tests/ 不再忽略；coverage 等产物仍忽略
+# ===== 文档策略（P0）：docs 除 testing.md / CI.md 外一律不入库 =====
+# 新建任何 docs 文档的第一件事：确认它被本规则覆盖（默认忽略）。
+# CI 由 scripts/docs-policy.mjs 校验：docs 下只有 testing.md、CI.md 允许被追踪。
+docs/*
+!docs/testing.md
+!docs/CI.md
+
+# ===== 测试与产物 =====
 coverage/
 .nyc_output/
 

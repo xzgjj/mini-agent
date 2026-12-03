@@ -2,6 +2,7 @@
 // 重复段落检查：全仓 markdown 中，规范化后相同且 ≥ minChars 的段落只允许出现一次。
 // 目的：对齐"模型爱堆细节/重复论述"的偏置——同一事实只允许一个家（一个事实一个家）。
 import { readFileSync, readdirSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { loadConfig, ROOT, fail, isMain } from "./lib-ci.mjs";
 
@@ -64,10 +65,24 @@ export function findDuplicates(filesContent, minChars) {
   return duplicates;
 }
 
+/** Git-tracked markdown only: docs/ is local-only except testing.md and CI.md. */
+export function listTrackedMarkdown(root = ROOT) {
+  try {
+    const out = execFileSync("git", ["ls-files", "-z", "*.md"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    return out.split("\0").filter(Boolean).map((rel) => path.join(root, rel));
+  } catch {
+    // Outside git (e.g. a tarball): fall back to disk, but keep the docs policy.
+    return listMarkdownFiles(root).filter((abs) => {
+      const rel = path.relative(root, abs).replaceAll("\\", "/");
+      return !rel.startsWith("docs/") || rel === "docs/testing.md" || rel === "docs/CI.md";
+    });
+  }
+}
+
 function main() {
   const config = loadConfig();
   const { minChars } = config.duplicateParagraph;
-  const files = listMarkdownFiles(ROOT);
+  const files = listTrackedMarkdown(ROOT);
   const filesContent = files.map((f) => ({
     file: path.relative(ROOT, f),
     paragraphs: extractParagraphs(readFileSync(f, "utf8")),

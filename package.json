@@ -1,12 +1,24 @@
 {
   "name": "mini-agent",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
-  "engines": {
-    "node": ">=22"
+  "bin": {
+    "dsh-min": "bin/dsh-min.mjs"
   },
-  "description": "Minimal multi-turn agent bridge for DeepSeek Harness (dsh), with harness-tier tests and CI gates",
+  "files": [
+    "bin",
+    "src",
+    "launcher",
+    "scripts/install.ps1",
+    "scripts/install.sh",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "description": "Minimal multi-turn agent bridge for DeepSeek Harness (dsh), plus a standalone zero-dependency terminal agent",
   "scripts": {
     "test": "node --test \"test/**/*.test.mjs\" && node --experimental-strip-types --test \"test/unit/**/*.test.ts\" \"test/contract/**/*.test.ts\" \"test/integration/**/*.test.ts\" \"test/e2e/**/*.test.ts\" && vitest run",
     "test:watch": "vitest",
@@ -20,14 +32,19 @@
     "lint": "eslint .",
     "unused": "knip",
     "check:docs": "node scripts/ci/check-doc-budget.mjs && node scripts/ci/check-doc-duplicates.mjs",
+    "docs:policy": "node scripts/docs-policy.mjs",
     "check:diff": "node scripts/ci/check-diff-budget.mjs",
     "check:guard": "node scripts/ci/check-protected-tests.mjs && node scripts/ci/check-protected-paths.mjs",
     "check:syntax": "node scripts/check.mjs",
     "check:agent": "node scripts/ci.mjs",
     "check": "npm run check:docs && npm run typecheck && npm run lint && npm run unused && npm run test:registry && npm run test",
     "ci": "npm run check && npm run check:diff && npm run check:guard && npm run check:agent",
+    "build": "node scripts/build.mjs",
+    "launcher": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-launcher.ps1",
+    "bench": "node --experimental-strip-types scripts/bench.ts",
+    "cli": "node bin/dsh-min.mjs",
+    "start": "node bin/dsh-min.mjs",
     "demo": "node --experimental-strip-types src/demo.ts",
-    "cli": "node --experimental-strip-types src/cli.ts",
     "snapshot": "node scripts/snapshot.mjs save",
     "snapshots": "node scripts/snapshot.mjs list"
   },
@@ -48,5 +65,5 @@
     "type": "git",
     "url": "git+https://github.com/xzgjj/mini-agent.git"
   },
-  "license": "MIT"
+  "license": "Apache-2.0"
 }

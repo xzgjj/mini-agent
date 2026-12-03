@@ -1,8 +1,10 @@
 {
   "$schema": "./node_modules/knip/schema.json",
   "entry": [
+    "bin/dsh-min.mjs",
     "scripts/ci/*.mjs",
     "scripts/*.mjs",
+    "scripts/*.ps1",
     "tests/**/*.test.mjs",
     "test/**/*.test.mjs",
     "test/**/*.test.ts",

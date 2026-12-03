@@ -28,6 +28,7 @@ function step(label, args) {
 }
 
 step('check (syntax)', ['scripts/check.mjs'])
+step('docs policy', ['scripts/docs-policy.mjs'])
 
 const testOutput = step('test (four tiers)', [
   '--experimental-strip-types', '--test',
@@ -67,6 +68,8 @@ const askOutput = step('cli ask (smoke)', [
 assertAsk(askOutput)
 
 step('demo (smoke)', ['--experimental-strip-types', 'src/demo.ts'])
+
+step('package (smoke)', ['scripts/package-smoke.mjs'])
 
 console.log('\nCI passed')
 
