@@ -85,9 +85,18 @@ test('list 返回新建会话', async () => {
   assert.ok(metas.length >= 1)
 })
 
+test('list 从首条用户消息推导标题', async () => {
+  const store = new SessionStore(root)
+  const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
+  await store.append(meta.id, [{ role: 'user', content: '  写 一个 计划 ' }, { role: 'assistant', content: '好' }])
+  const rows = await store.list()
+  assert.equal(rows.find(row => row.id === meta.id)?.title, '写 一个 计划')
+})
+
 test('非法 id 与未知前缀都是 CONFIG 错误', async () => {
   const store = new SessionStore(root)
   await assert.rejects(store.load('../etc/passwd'), (error: unknown) => error instanceof RuntimeError && error.code === 'CONFIG')
+  await assert.rejects(store.retitle('../etc/passwd', 'x'), (error: unknown) => error instanceof RuntimeError && error.code === 'CONFIG')
   await assert.rejects(store.load('deadbeef'), (error: unknown) => error instanceof RuntimeError && error.code === 'CONFIG')
 })
 

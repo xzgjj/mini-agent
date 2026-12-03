@@ -1,18 +1,41 @@
 /**
  * RPC mode: NDJSON request/response over stdin/stdout, with streaming events.
  *
+ * The protocol is the desktop chat contract: one request per line, one reply
+ * per request id, and `{method:"event"}` lines for deltas, tools, usage,
+ * approvals and turn boundaries. Requests are handled concurrently with the
+ * reader so an approval reply can arrive while a turn is still running.
+ *
  * Line in:  {"id":1,"method":"prompt","params":{"message":"..."}}
  * Line out: {"id":1,"result":{...}} | {"id":1,"error":{"code","message"}}
  * Events:   {"method":"event","params":{...}}
  */
 import { createInterface } from 'node:readline'
 
+import { resumeFromCheckpoint } from '../runtime/checkpoint.ts'
+import {
+  buildCompactionMessages,
+  compactedMessages,
+  estimateMessagesTokens,
+  shouldCompact,
+} from '../runtime/compact.ts'
 import { RuntimeError, describeError, isRuntimeError } from '../runtime/errors.ts'
 import { runLoop, type LoopEvent } from '../runtime/loop.ts'
-import type { ChatMessage } from '../runtime/types.ts'
+import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
+import { OpenAIProvider } from '../runtime/provider.ts'
+import { toolsForPermission } from '../runtime/tools.ts'
+import type { ChatMessage, PermissionMode, PermissionRequest, PlanApproval } from '../runtime/types.ts'
+import {
+  apiKeyFor,
+  effectiveContextWindow,
+  modelChoices,
+  saveModel,
+  type ModelConfig,
+  type ResolvedConfig,
+} from '../settings/config.ts'
 import { VERSION } from '../version.ts'
 import type { ParsedArgs } from './args.ts'
-import { createContext, startMessages, type CliContext } from './context.ts'
+import { buildSystemPrompt, createContext, type CliContext } from './context.ts'
 
 interface RpcRequest {
   id?: string | number
@@ -26,48 +49,252 @@ interface RpcReply {
   error?: { code: string; message: string }
 }
 
+interface PendingApproval {
+  kind: 'tool' | 'plan'
+  resolve: (value: boolean | PlanApproval) => void
+}
+
+/** Wire event: LoopEvent plus desktop-only frames. */
+type ChatEvent =
+  | LoopEvent
+  | { type: 'permission-request'; requestId: string; kind: 'tool'; tool: string; summary: string; detail: string }
+  | { type: 'plan-request'; requestId: string; kind: 'plan'; plan: string }
+  | { type: 'permission-changed'; permission: PermissionMode }
+  | { type: 'session'; session: string | null }
+  | { type: 'compacting'; reason: string }
+  | { type: 'turn-start'; turnId: string }
+  | { type: 'turn-end'; turnId: string; text: string; steps: number; toolCalls: number }
+  | { type: 'turn-error'; turnId: string; code: string; message: string }
+  | { type: 'config'; model: ModelConfig; permission: PermissionMode; contextWindow: number; contextWindowLimit: number }
+
 /** Serve RPC until stdin closes or `shutdown`. */
 export async function runRpc(parsed: ParsedArgs): Promise<number> {
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity })
   let context: CliContext | null = null
   let messages: ChatMessage[] = []
   let sessionId: string | null = null
+  let permission: PermissionMode = 'ask'
   let active: AbortController | null = null
   let busy = false
+  let turnSeq = 0
+  const pending = new Map<string, PendingApproval>()
 
   const send = (reply: RpcReply): void => {
     process.stdout.write(`${JSON.stringify(reply)}\n`)
   }
-  const event = (params: LoopEvent | Record<string, unknown>): void => {
+  const event = (params: ChatEvent): void => {
     process.stdout.write(`${JSON.stringify({ method: 'event', params })}\n`)
   }
 
-  for await (const line of input) {
-    if (line.trim() === '') continue
-    let request: RpcRequest
-    try {
-      request = JSON.parse(line) as RpcRequest
-    } catch {
-      send({ error: { code: 'PROTOCOL', message: 'request is not valid JSON' } })
-      continue
+  const needContext = (): CliContext => {
+    if (context === null) throw new RuntimeError('CONFIG', 'call initialize first')
+    return context
+  }
+
+  /** Session rewrites and compaction must not race an active turn. */
+  const requireIdle = (what: string): void => {
+    if (busy) throw new RuntimeError('BUSY', `${what} is not allowed while a prompt is running`)
+  }
+
+  const askTool = (request: PermissionRequest): Promise<boolean> => {
+    const requestId = `tool_${String(++turnSeq)}_${String(Date.now())}`
+    event({ type: 'permission-request', requestId, kind: 'tool', tool: request.tool, summary: request.summary, detail: request.detail ?? '' })
+    return new Promise<boolean>(resolve => {
+      pending.set(requestId, { kind: 'tool', resolve: value => { resolve(value === true) } })
+    })
+  }
+
+  const askPlan = (plan: string): Promise<PlanApproval> => {
+    const requestId = `plan_${String(++turnSeq)}_${String(Date.now())}`
+    event({ type: 'plan-request', requestId, kind: 'plan', plan })
+    return new Promise<PlanApproval>(resolve => {
+      pending.set(requestId, { kind: 'plan', resolve: value => { resolve(value as PlanApproval) } })
+    })
+  }
+
+  const refreshSystem = async (): Promise<void> => {
+    if (context === null) return
+    const system = await buildSystemPrompt(context.cwd, permission)
+    if (messages.length === 0) messages.push(system)
+    else messages[0] = system
+  }
+
+  const applyPermission = async (raw: string): Promise<PermissionMode> => {
+    const mode = aliasPermission(raw)
+    if (mode === null) throw new RuntimeError('CONFIG', `unknown permission "${raw}" (${permissionHelp()})`)
+    permission = mode
+    await refreshSystem()
+    event({ type: 'permission-changed', permission })
+    return permission
+  }
+
+  const setModel = async (value: string): Promise<{ model: ModelConfig; contextWindow: number; contextWindowLimit: number }> => {
+    const choice = modelChoices().find(row => row.label === value || `${row.provider}/${row.model}` === value)
+    if (choice === undefined) throw new RuntimeError('CONFIG', `unknown model "${value}"`)
+    const apiKey = await apiKeyFor(choice.provider, context?.cwd)
+    if (apiKey === '') throw new RuntimeError('AUTH', `no API key for ${choice.provider}`)
+    const ctx = needContext()
+    await saveModel({ provider: choice.provider, model: choice.model, baseUrl: choice.baseUrl })
+    ctx.config = {
+      ...ctx.config,
+      model: { provider: choice.provider, model: choice.model, baseUrl: choice.baseUrl },
+      apiKey,
+      contextWindow: effectiveContextWindow(ctx.config.contextWindowLimit, choice.contextWindow),
+    } satisfies ResolvedConfig
+    ctx.provider = new OpenAIProvider({ ...ctx.config.model, apiKey })
+    event({ type: 'config', model: ctx.config.model, permission, contextWindow: ctx.config.contextWindow, contextWindowLimit: ctx.config.contextWindowLimit })
+    return { model: ctx.config.model, contextWindow: ctx.config.contextWindow, contextWindowLimit: ctx.config.contextWindowLimit }
+  }
+
+  const compact = async (focus: string, reason: string): Promise<{ ok: boolean; summary: string; tokens: number }> => {
+    const ctx = needContext()
+    if (messages.length <= 1) return { ok: false, summary: '', tokens: estimateMessagesTokens(messages) }
+    event({ type: 'compacting', reason })
+    const target = Math.max(400, Math.floor(ctx.config.contextWindow * 0.15))
+    const request = buildCompactionMessages(messages, target, focus)
+    const result = await ctx.provider.stream(request, [], {}, undefined)
+    const summary = result.content.trim()
+    if (summary === '') throw new RuntimeError('EMPTY', 'compaction produced an empty summary')
+    if (sessionId !== null) await ctx.store.appendCompaction(sessionId, { summary, focus })
+    messages = compactedMessages(messages[0]!, summary)
+    return { ok: true, summary, tokens: estimateMessagesTokens(messages) }
+  }
+
+  const maybeCompact = async (): Promise<void> => {
+    const ctx = needContext()
+    const used = estimateMessagesTokens(messages)
+    if (!shouldCompact(used, ctx.config.contextWindow)) return
+    await compact('', `上下文 ~${String(used)} / ${String(ctx.config.contextWindow)}，自动压缩`)
+  }
+
+  const loadSession = async (id: string): Promise<ChatMessage[]> => {
+    const ctx = needContext()
+    const stored = await ctx.store.load(id)
+    sessionId = stored.meta.id
+    const system = await buildSystemPrompt(ctx.cwd, permission)
+    messages = resumeFromCheckpoint(system, stored.messages, stored.checkpoint)
+    event({ type: 'session', session: sessionId })
+    return messages
+  }
+
+  const newSession = async (): Promise<string | null> => {
+    const ctx = needContext()
+    sessionId = null
+    messages = [await buildSystemPrompt(ctx.cwd, permission)]
+    event({ type: 'session', session: null })
+    return null
+  }
+
+  /** Allocate the session lazily so an untouched conversation leaves no empty file. */
+  const ensureSession = async (firstMessage = ''): Promise<string> => {
+    if (sessionId !== null) return sessionId
+    const ctx = needContext()
+    const meta = await ctx.store.create({ cwd: ctx.cwd, model: ctx.config.model.model })
+    const title = firstMessage.trim().split('\n')[0]?.trim().slice(0, 40) ?? ''
+    if (title !== '') await ctx.store.retitle(meta.id, title)
+    sessionId = meta.id
+    event({ type: 'session', session: sessionId })
+    return sessionId
+  }
+
+  const startPrompt = (id: string | number | undefined, message: string): void => {
+    const ctx = needContext()
+    if (busy) {
+      send({ id, error: { code: 'BUSY', message: 'a prompt is already running' } })
+      return
     }
+    if (message.trim() === '') {
+      send({ id, error: { code: 'CONFIG', message: 'prompt.params.message is required' } })
+      return
+    }
+    busy = true
+    active = new AbortController()
+    const controller = active
+    const turnId = `turn-${String(++turnSeq)}`
+
+    void (async () => {
+      try {
+        await ensureSession(message)
+        await maybeCompact()
+        // Start the persisted slice after compaction: the summary is already
+        // represented by the checkpoint line and must not be appended twice.
+        const before = messages.length
+        event({ type: 'turn-start', turnId })
+        messages.push({ role: 'user', content: message })
+        const result = await runLoop({
+          provider: ctx.provider,
+          messages,
+          tools: () => toolsForPermission(permission),
+          toolContext: { cwd: ctx.cwd, permission, confirm: askTool, approvePlan: askPlan },
+          signal: controller.signal,
+          onEvent: frame => event(frame),
+        })
+        if (sessionId !== null) await ctx.store.append(sessionId, messages.slice(before))
+        // Go idle before announcing the boundary: a client that immediately
+        // sends the next prompt must not race the finally block.
+        busy = false
+        active = null
+        event({ type: 'turn-end', turnId, text: result.text, steps: result.steps, toolCalls: result.toolCalls })
+        send({ id, result: { text: result.text, steps: result.steps, toolCalls: result.toolCalls, usage: result.usage } })
+      } catch (error) {
+        busy = false
+        active = null
+        const code = isRuntimeError(error) ? error.code : 'INTERNAL'
+        const text = describeError(error)
+        event({ type: 'turn-error', turnId, code, message: text })
+        send({ id, error: { code, message: text } })
+      }
+    })()
+  }
+
+  /** `shutdown` is graceful: let the active turn finish, then force-abort at 30 s. */
+  const waitIdle = async (): Promise<void> => {
+    const deadline = Date.now() + 30_000
+    while (busy) {
+      if (Date.now() >= deadline) {
+        for (const entry of pending.values()) {
+          entry.resolve(entry.kind === 'plan' ? { approved: false, feedback: 'shutdown' } : false)
+        }
+        pending.clear()
+        active?.abort(new RuntimeError('CANCELED', 'shutdown timed out'))
+        break
+      }
+      await new Promise<void>(resolve => setTimeout(resolve, 25))
+    }
+  }
+
+  const handle = async (request: RpcRequest): Promise<void> => {
     const id = request.id
+    const params = request.params ?? {}
     try {
       switch (request.method) {
         case 'initialize': {
+          requireIdle('initialize')
           context = await createContext(parsed)
-          const resumed = await startMessages(context, typeof request.params?.['session'] === 'string' ? request.params['session'] : null)
-          messages = resumed.messages
-          sessionId = resumed.id
+          permission = typeof params['permission'] === 'string'
+            ? aliasPermission(params['permission']) ?? context.config.permission
+            : context.config.permission
+          const requested = typeof params['session'] === 'string' && params['session'] !== '' ? params['session'] : null
+          const create = params['newSession'] === true
+          if (requested !== null) await loadSession(requested)
+          else if (create) await newSession()
+          else {
+            sessionId = null
+            messages = [await buildSystemPrompt(context.cwd, permission)]
+          }
           send({
             id,
             result: {
               name: 'dsh-min',
               version: VERSION,
               model: context.config.model,
-              permission: context.config.permission,
+              permission,
               cwd: context.cwd,
-              tools: context.tools.map(tool => tool.function.name),
+              session: sessionId,
+              messages,
+              contextWindow: context.config.contextWindow,
+              contextWindowLimit: context.config.contextWindowLimit,
+              tools: toolsForPermission(permission).map(tool => tool.function.name),
             },
           })
           break
@@ -75,58 +302,129 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         case 'ping':
           send({ id, result: { pong: true } })
           break
-        case 'cancel':
+        case 'cancel': {
+          const running = active !== null
+          for (const entry of pending.values()) {
+            entry.resolve(entry.kind === 'plan' ? { approved: false, feedback: 'canceled' } : false)
+          }
+          pending.clear()
           active?.abort(new RuntimeError('CANCELED', 'canceled by rpc'))
-          send({ id, result: { canceled: active !== null } })
-          break
-        case 'shutdown':
-          input.close()
-          send({ id, result: { bye: true } })
-          return 0
-        case 'prompt': {
-          if (busy) {
-            send({ id, error: { code: 'BUSY', message: 'a prompt is already running' } })
-            break
-          }
-          const message = request.params?.['message']
-          if (typeof message !== 'string' || message.trim() === '') {
-            send({ id, error: { code: 'CONFIG', message: 'prompt.params.message is required' } })
-            break
-          }
-          if (context === null) {
-            send({ id, error: { code: 'CONFIG', message: 'call initialize first' } })
-            break
-          }
-          busy = true
-          active = new AbortController()
-          const controller = active
-          const before = messages.length
-          messages.push({ role: 'user', content: message })
-          try {
-            const result = await runLoop({
-              provider: context.provider,
-              messages,
-              tools: context.tools,
-              toolContext: { cwd: context.cwd, permission: context.config.permission },
-              signal: controller.signal,
-              onEvent: event,
-            })
-            if (sessionId !== null) await context.store.append(sessionId, messages.slice(before))
-            send({ id, result: { text: result.text, steps: result.steps, toolCalls: result.toolCalls, usage: result.usage } })
-          } catch (error) {
-            send({ id, error: { code: isRuntimeError(error) ? error.code : 'INTERNAL', message: describeError(error) } })
-          } finally {
-            busy = false
-            active = null
-          }
+          send({ id, result: { canceled: running } })
           break
         }
+        case 'prompt':
+          startPrompt(id, String(params['message'] ?? ''))
+          break
+        case 'permission': {
+          const requestId = String(params['requestId'] ?? '')
+          const entry = pending.get(requestId)
+          if (entry === undefined) {
+            send({ id, error: { code: 'PROTOCOL', message: 'no pending approval' } })
+            break
+          }
+          pending.delete(requestId)
+          const allow = params['allow'] === true
+          if (entry.kind === 'plan') {
+            const feedback = typeof params['feedback'] === 'string' ? params['feedback'] : ''
+            if (allow) {
+              await applyPermission('acceptEdits')
+              entry.resolve({ approved: true })
+            } else {
+              entry.resolve({ approved: false, ...(feedback === '' ? {} : { feedback }) })
+            }
+          } else {
+            entry.resolve(allow)
+          }
+          send({ id, result: { ok: true } })
+          break
+        }
+        case 'permission.set':
+          send({ id, result: { permission: await applyPermission(String(params['mode'] ?? '')) } })
+          break
+        case 'model.set':
+          requireIdle('model switch')
+          send({ id, result: await setModel(String(params['value'] ?? '')) })
+          break
+        case 'session.new':
+          requireIdle('new session')
+          send({ id, result: { session: await newSession(), messages } })
+          break
+        case 'session.load':
+          requireIdle('load session')
+          send({ id, result: { session: sessionId, messages: await loadSession(String(params['session'] ?? '')) } })
+          break
+        case 'session.list':
+          send({ id, result: await needContext().store.list() })
+          break
+        case 'session.delete': {
+          requireIdle('delete session')
+          const target = String(params['session'] ?? '')
+          await needContext().store.remove(target)
+          if (sessionId === target) {
+            sessionId = null
+            messages = [await buildSystemPrompt(needContext().cwd, permission)]
+            event({ type: 'session', session: null })
+          }
+          send({ id, result: { ok: true } })
+          break
+        }
+        case 'session.rename': {
+          requireIdle('rename session')
+          const target = String(params['session'] ?? '')
+          const title = String(params['title'] ?? '').trim()
+          if (title === '') throw new RuntimeError('CONFIG', 'title is empty')
+          await needContext().store.retitle(target, title)
+          send({ id, result: { ok: true } })
+          break
+        }
+        case 'session.trace': {
+          const stored = await needContext().store.load(String(params['session'] ?? sessionId ?? ''))
+          send({ id, result: { meta: stored.meta, messages: stored.messages, checkpoint: stored.checkpoint } })
+          break
+        }
+        case 'config.get': {
+          const ctx = needContext()
+          send({ id, result: { model: ctx.config.model, permission, cwd: ctx.cwd, session: sessionId, contextWindow: ctx.config.contextWindow, contextWindowLimit: ctx.config.contextWindowLimit } })
+          break
+        }
+        case 'compact': {
+          requireIdle('compact')
+          const focus = String(params['focus'] ?? '').slice(0, 2000)
+          send({ id, result: await compact(focus, '手动压缩') })
+          break
+        }
+        case 'shutdown':
+          await waitIdle()
+          input.close()
+          send({ id, result: { bye: true } })
+          break
         default:
           send({ id, error: { code: 'PROTOCOL', message: `unknown method: ${String(request.method)}` } })
       }
     } catch (error) {
-      send({ id, error: { code: isRuntimeError(error) ? error.code : 'INTERNAL', message: describeError(error) } })
+      const code = isRuntimeError(error) ? error.code : 'INTERNAL'
+      send({ id, error: { code, message: describeError(error) } })
     }
   }
+
+  let chain: Promise<void> = Promise.resolve()
+  input.on('line', line => {
+    if (line.trim() === '') return
+    let request: RpcRequest
+    try {
+      request = JSON.parse(line) as RpcRequest
+    } catch {
+      send({ error: { code: 'PROTOCOL', message: 'request is not valid JSON' } })
+      return
+    }
+    // Serialize frame handling so `initialize` wins; `prompt` returns at once,
+    // which keeps `permission` answerable while the turn is still running.
+    chain = chain.then(() => handle(request)).catch(error => {
+      send({ error: { code: isRuntimeError(error) ? error.code : 'INTERNAL', message: describeError(error) } })
+    })
+  })
+  await new Promise<void>(resolve => { input.once('close', () => { resolve() }) })
+  const closing = active as AbortController | null
+  closing?.abort(new RuntimeError('CANCELED', 'rpc closed'))
   return 0
 }

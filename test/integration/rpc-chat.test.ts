@@ -1,0 +1,328 @@
+// RPC chat 协议集成：真实子进程 + 假 OpenAI SSE，覆盖流式、会话持久化、工具审批。
+import { test, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+
+const ROOT = process.cwd()
+const servers: ReturnType<typeof createServer>[] = []
+const children: ChildProcessWithoutNullStreams[] = []
+const dirs: string[] = []
+
+after(async () => {
+  for (const child of children) { try { child.kill() } catch { /* gone */ } }
+  for (const server of servers) server.close()
+  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+})
+
+interface RpcFrame { id?: number; result?: unknown; error?: { code: string; message: string }; method?: string; params?: Record<string, unknown> }
+
+class Client {
+  private next = 1
+  private pending = new Map<number, (frame: RpcFrame) => void>()
+  readonly events: Record<string, unknown>[] = []
+  private waiters: { match: (event: Record<string, unknown>) => boolean; resolve: (event: Record<string, unknown>) => void }[] = []
+  private readonly child: ChildProcessWithoutNullStreams
+
+  constructor(child: ChildProcessWithoutNullStreams) {
+    this.child = child
+    const reader = createInterface({ input: child.stderr })
+    reader.on('line', line => { if (line.trim() !== '') process.stderr.write(`[rpc] ${line}\n`) })
+    const out = createInterface({ input: child.stdout, crlfDelay: Infinity })
+    out.on('line', line => this.receive(line))
+  }
+
+  request(method: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    const id = this.next++
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, frame => {
+        if (frame.error !== undefined) reject(new Error(`${frame.error.code}: ${frame.error.message}`))
+        else resolve((frame.result ?? {}) as Record<string, unknown>)
+      })
+      this.child.stdin.write(`${JSON.stringify({ id, method, params })}\n`)
+    })
+  }
+
+  waitEvent(match: (event: Record<string, unknown>) => boolean): Promise<Record<string, unknown>> {
+    const existing = this.events.find(match)
+    if (existing !== undefined) return Promise.resolve(existing)
+    return new Promise(resolve => {
+      const waiter = { match, resolve }
+      this.waiters.push(waiter)
+      setTimeout(() => {
+        const index = this.waiters.indexOf(waiter)
+        if (index !== -1) this.waiters.splice(index, 1)
+        resolve({ type: 'timeout' })
+      }, 10_000).unref?.()
+    })
+  }
+
+  private receive(line: string): void {
+    if (line.trim() === '') return
+    const frame = JSON.parse(line) as RpcFrame
+    if (frame.method === 'event') {
+      const event = frame.params ?? {}
+      this.events.push(event)
+      const index = this.waiters.findIndex(waiter => waiter.match(event))
+      if (index !== -1) {
+        const waiter = this.waiters.splice(index, 1)[0]!
+        waiter.resolve(event)
+      }
+      return
+    }
+    if (frame.id === undefined) return
+    const resolve = this.pending.get(frame.id)
+    if (resolve === undefined) return
+    this.pending.delete(frame.id)
+    resolve(frame)
+  }
+}
+
+async function serve(handler: (request: number, res: ServerResponse) => void): Promise<string> {
+  let count = 0
+  const server = createServer((_req: IncomingMessage, res: ServerResponse) => {
+    count += 1
+    handler(count, res)
+  })
+  servers.push(server)
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('no port')
+  return `http://127.0.0.1:${String(address.port)}`
+}
+
+function sse(res: ServerResponse, chunks: unknown[]): void {
+  res.writeHead(200, { 'content-type': 'text/event-stream' })
+  for (const chunk of chunks) res.write(`data: ${JSON.stringify(chunk)}\n\n`)
+  res.end('data: [DONE]\n\n')
+}
+
+function textTurn(text: string): unknown[] {
+  return [
+    { choices: [{ delta: { content: text } }] },
+    { choices: [{ delta: { content: '' }, finish_reason: 'stop' }] },
+    { choices: [], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } },
+  ]
+}
+
+/** 慢回合：先发一个增量，保持连接 800ms，用来观察 prompt 进行中的并发请求。 */
+function slowSse(res: ServerResponse, text: string): void {
+  res.writeHead(200, { 'content-type': 'text/event-stream' })
+  res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`)
+  setTimeout(() => {
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '' }, finish_reason: 'stop' }] })}\n\n`)
+    res.end('data: [DONE]\n\n')
+  }, 800)
+}
+
+test('流式回复 → 会话落盘 → 工具审批 → 工具执行', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-home-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-cwd-'))
+  dirs.push(home, workspace)
+
+  const baseUrl = await serve((request, res) => {
+    if (request === 1) { sse(res, textTurn('你好')); return }
+    if (request === 2) {
+      sse(res, [
+        { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'write', arguments: '' } }] } }] },
+        { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{"path":"note.txt","content":"hello"}' } }] }, finish_reason: 'tool_calls' }] },
+      ])
+      return
+    }
+    sse(res, textTurn('已写入'))
+  })
+
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      USERPROFILE: home,
+      HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'deepseek',
+      DSH_MIN_MODEL: 'test-model',
+      DSH_MIN_BASE_URL: baseUrl,
+      DSH_MIN_PERMISSION: 'ask',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  children.push(child)
+  const client = new Client(child)
+
+  const init = await client.request('initialize', { permission: 'ask', newSession: true })
+  assert.equal(init.session, null)
+  assert.equal(init.permission, 'ask')
+  assert.ok(Array.isArray(init.messages))
+
+  const first = client.request('prompt', { message: '打个招呼' })
+  const deltas = await client.waitEvent(event => event.type === 'text-delta')
+  assert.equal(deltas.text, '你好')
+  const firstReply = await first
+  assert.equal(firstReply.text, '你好')
+  assert.equal((firstReply.usage as Record<string, number>).totalTokens, 5)
+  const sessionEvent = await client.waitEvent(event => event.type === 'session' && event.session !== null)
+  const sessionId = String(sessionEvent.session)
+  assert.equal(sessionId.length, 8)
+
+  const list = await client.request('session.list')
+  assert.equal((list as unknown as unknown[]).length, 1)
+  const stored = await readFile(join(home, 'sessions', `${sessionId}.jsonl`), 'utf8')
+  assert.match(stored, /打个招呼/)
+  assert.match(stored, /你好/)
+
+  const second = client.request('prompt', { message: '写个文件' })
+  const permission = await client.waitEvent(event => event.type === 'permission-request')
+  assert.equal(permission.tool, 'write')
+  assert.equal(typeof permission.requestId, 'string')
+  await client.request('permission', { requestId: permission.requestId, allow: true })
+  const secondReply = await second
+  assert.equal(secondReply.toolCalls, 1)
+  assert.equal((await readFile(join(workspace, 'note.txt'), 'utf8')).trim(), 'hello')
+
+  const compact = await client.request('compact', { focus: '保留结论' })
+  assert.equal(compact.ok, true)
+  assert.equal(typeof compact.summary, 'string')
+
+  const trace = await client.request('session.trace', { session: sessionId })
+  assert.ok(Array.isArray(trace.messages))
+  assert.equal((trace.checkpoint as Record<string, unknown>).focus, '保留结论')
+  await client.request('shutdown')
+})
+
+test('plan 模式 → exit_plan_mode 审批 → 切到 acceptEdits 并继续', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-plan-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-plan-cwd-'))
+  dirs.push(home, workspace)
+
+  const baseUrl = await serve((request, res) => {
+    if (request === 1) {
+      sse(res, [
+        { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_plan', type: 'function', function: { name: 'exit_plan_mode', arguments: '{"plan":"1. 读代码\\n2. 改一处"}' } }] }, finish_reason: 'tool_calls' }] }
+      ])
+      return
+    }
+    sse(res, textTurn('计划已批准'))
+  })
+
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'deepseek',
+      DSH_MIN_MODEL: 'test-model',
+      DSH_MIN_BASE_URL: baseUrl,
+      DSH_MIN_PERMISSION: 'plan'
+    },
+    stdio: ['pipe', 'pipe', 'pipe']
+  })
+  children.push(child)
+  const client = new Client(child)
+
+  const init = await client.request('initialize', { permission: 'plan', newSession: true })
+  assert.equal(init.permission, 'plan')
+  assert.deepEqual(init.tools, ['read', 'exit_plan_mode'])
+
+  const turn = client.request('prompt', { message: '给个计划' })
+  const plan = await client.waitEvent(event => event.type === 'plan-request')
+  assert.match(String(plan.plan), /改一处/)
+  await client.request('permission', { requestId: plan.requestId, allow: true })
+  const changed = await client.waitEvent(event => event.type === 'permission-changed')
+  assert.equal(changed.permission, 'acceptEdits')
+  const reply = await turn
+  assert.equal(reply.text, '计划已批准')
+  await client.request('shutdown')
+})
+
+test('prompt 进行中拒绝会话改写与压缩，结束后恢复', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-busy-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-busy-cwd-'))
+  dirs.push(home, workspace)
+
+  const baseUrl = await serve((_request, res) => slowSse(res, '慢回复'))
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'deepseek',
+      DSH_MIN_MODEL: 'test-model',
+      DSH_MIN_BASE_URL: baseUrl,
+      DSH_MIN_PERMISSION: 'ask'
+    },
+    stdio: ['pipe', 'pipe', 'pipe']
+  })
+  children.push(child)
+  const client = new Client(child)
+
+  await client.request('initialize', { permission: 'ask', newSession: true })
+  const turn = client.request('prompt', { message: '慢慢说' })
+  await client.waitEvent(event => event.type === 'text-delta' && event.text === '慢回复')
+
+  await assert.rejects(client.request('session.new'), (error: Error) => /BUSY/.test(error.message))
+  await assert.rejects(client.request('initialize', { permission: 'ask' }), (error: Error) => /BUSY/.test(error.message))
+  await assert.rejects(client.request('compact'), (error: Error) => /BUSY/.test(error.message))
+
+  await client.waitEvent(event => event.type === 'turn-end')
+  assert.equal((await turn).text, '慢回复')
+  const after = await client.request('session.new')
+  assert.equal(after.session, null)
+  await client.request('shutdown')
+})
+
+test('回合前自动压缩：摘要只进检查点，不重复写进转录', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-autocompact-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-autocompact-cwd-'))
+  dirs.push(home, workspace)
+
+  const baseUrl = await serve((request, res) => {
+    if (request === 1) { sse(res, textTurn('第一轮回复')); return }
+    if (request === 2) { sse(res, textTurn('压缩摘要正文')); return }
+    sse(res, textTurn('第二轮回复'))
+  })
+
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'deepseek',
+      DSH_MIN_MODEL: 'test-model',
+      DSH_MIN_BASE_URL: baseUrl,
+      DSH_MIN_PERMISSION: 'ask',
+      DSH_MIN_CONTEXT_WINDOW: '8000'
+    },
+    stdio: ['pipe', 'pipe', 'pipe']
+  })
+  children.push(child)
+  const client = new Client(child)
+
+  const init = await client.request('initialize', { permission: 'ask', newSession: true })
+  assert.equal(init.contextWindow, 8000)
+  await client.request('prompt', { message: `第一轮${'长'.repeat(8000)}` })
+  const sessionEvent = await client.waitEvent(event => event.type === 'session' && event.session !== null)
+  const sessionId = String(sessionEvent.session)
+
+  // 第二回合开始前已超过 8000 token 的 90%，自动压缩一次。
+  await client.request('prompt', { message: '第二轮' })
+  const compacting = await client.waitEvent(event => event.type === 'compacting')
+  assert.match(String(compacting.reason), /自动压缩/)
+
+  const raw = await readFile(join(home, 'sessions', `${sessionId}.jsonl`), 'utf8')
+  assert.equal((raw.match(/会话摘要/g) ?? []).length, 0)
+  const trace = await client.request('session.trace', { session: sessionId })
+  assert.match(String((trace.checkpoint as Record<string, unknown>).summary), /压缩摘要正文/)
+  await client.request('shutdown')
+})

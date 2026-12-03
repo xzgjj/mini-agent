@@ -86,7 +86,7 @@ test('rpc：initialize → prompt → shutdown', async () => {
   const result = await runCli(['--mode', 'rpc', '--base-url', await sseServer()], { home: await home(), stdin: input })
   assert.equal(result.code, 0, result.stderr)
   const replies = result.stdout.trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
-  assert.equal((replies[0]?.['result'] as Record<string, unknown>)['name'], 'dsh-min')
+  assert.equal((replies.find(reply => reply['id'] === 1)?.['result'] as Record<string, unknown>)['name'], 'dsh-min')
   assert.ok(replies.some(reply => reply['method'] === 'event'))
   const prompt = replies.find(reply => reply['id'] === 2)
   assert.equal((prompt?.['result'] as Record<string, unknown>)['text'], 'pong')

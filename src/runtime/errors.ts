@@ -13,6 +13,7 @@ type RuntimeErrorCode =
   | 'PROVIDER'
   | 'TIMEOUT'
   | 'CANCELED'
+  | 'BUSY'
   | 'TOOL'
   | 'PERMISSION'
   | 'EMPTY'
@@ -27,6 +28,7 @@ const EXIT: Readonly<Record<RuntimeErrorCode, number>> = {
   PROVIDER: 9,
   TIMEOUT: 7,
   CANCELED: 6,
+  BUSY: 4,
   TOOL: 9,
   PERMISSION: 9,
   EMPTY: 5,

@@ -51,7 +51,7 @@ type StoredLine =
 export class SessionStore {
   readonly root: string
 
-  constructor(root = join(homedir(), '.dsh-min', 'sessions')) {
+  constructor(root = join(process.env['DSH_MIN_HOME'] ?? join(homedir(), '.dsh-min'), 'sessions')) {
     this.root = root
   }
 
@@ -81,7 +81,8 @@ export class SessionStore {
 
   /** Persist a derived title (first user line). */
   async retitle(id: string, title: string): Promise<void> {
-    await appendFile(this.path(id), `${JSON.stringify({ type: 'title', title })}\n`, 'utf8').catch(() => undefined)
+    const resolved = await this.resolve(id)
+    await appendFile(this.path(resolved), `${JSON.stringify({ type: 'title', title })}\n`, 'utf8').catch(() => undefined)
   }
 
   /**
@@ -164,9 +165,22 @@ export class SessionStore {
       if (!name.endsWith('.jsonl')) continue
       try {
         const raw = await readFile(join(this.root, name), 'utf8')
-        const first = raw.split('\n', 1)[0] ?? ''
-        const parsed = JSON.parse(first) as HeaderLine
-        if (parsed.type === 'header') metas.push(parsed)
+        const lines = raw.split('\n').filter(line => line.trim() !== '')
+        let header: HeaderLine | null = null
+        let title = ''
+        const firstMessages: ChatMessage[] = []
+        for (const line of lines) {
+          let parsed: StoredLine
+          try {
+            parsed = JSON.parse(line) as StoredLine
+          } catch {
+            continue // torn write: ignore the last partial line
+          }
+          if (parsed.type === 'header') header = parsed
+          else if (parsed.type === 'title') title = parsed.title
+          else if (parsed.type === 'message' && parsed.message.role === 'user' && firstMessages.length === 0) firstMessages.push(parsed.message)
+        }
+        if (header !== null) metas.push({ ...header, title: title === '' ? deriveTitle(firstMessages) : title })
       } catch {
         continue
       }
