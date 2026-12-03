@@ -17,7 +17,7 @@
 
 | 步骤 | 命令 | 抓什么 |
 | --- | --- | --- |
-| 语法 | `node scripts/check.mjs` | 所有 TS/MJS 能否被 Node 解析 |
+| 语法 | `node scripts/check.mjs` | `src/**` 每个 TS 文件能否被 Node strip-only 加载器真实 import |
 | 四层测试 | `npm run test` | unit / contract / integration / e2e + vitest 历史层 |
 | 契约 | `cli contract --json` | 8 错误码 / 11 事件闭集合 |
 | 提问契约 | `scripts/questions-gate.mjs` | 9 码 + schema 固定 |
@@ -34,3 +34,12 @@
 ## 4 数字来源
 
 所有阈值以 `scripts/ci/ci-config.json` 为唯一事实来源；代码里的超时/上限必须能指回上游（DSH 常量）或实测记录（见各阶段 SPEC 的「配置」表）。
+
+## 5 0.4.0 产品化分支的 diff 预算
+
+`diffBudget` 保持 `40` 文件 / `3000` 行，契约测试硬性禁止放宽。`branch-1` 对 `origin/main` 的合并差异是 **55 个非 docs 文件、5302 行**（docs 已整批退出追踪并从预算豁免），因此：
+
+- 单分支整体 PR 无法通过 diff 预算，这是治理规则生效，不是代码失败。
+- 每个阶段相对上一阶段的增量均在预算内（P4 实测 12 文件 / 557 行），应按 P0→P4 拆成 stacked PR 逐个合并。
+- 本地最终校验用 `GITHUB_BASE_REF=<上一阶段提交>` 跑 `npm run ci`；改动受保护规则文件的阶段需 `PR_LABELS=approved-rules-change`（仓库 owner 已批准）。
+- 禁止为了过预算而调大 `maxFiles`/`maxChangedLines` 或修改 `tests/contract/ci-contract.test.mjs`。
