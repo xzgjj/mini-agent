@@ -190,15 +190,18 @@ export async function toolsCommand(parsed: ParsedArgs): Promise<number> {
       deny: runtime.schemas('deny').map(tool => tool.function.name),
     },
   }
-  if (parsed.flags.has('json')) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
-  else {
-    for (const source of payload.sources) {
-      process.stdout.write(`${source.id.padEnd(10)} ${source.kind.padEnd(8)} ${String(source.tools).padStart(2)} 个 · ${source.state}${source.detail === undefined ? '' : ` · ${source.detail}`}\n`)
+  try {
+    if (parsed.flags.has('json')) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+    else {
+      for (const source of payload.sources) {
+        process.stdout.write(`${source.id.padEnd(10)} ${source.kind.padEnd(8)} ${String(source.tools).padStart(2)} 个 · ${source.state}${source.detail === undefined ? '' : ` · ${source.detail}`}\n`)
+      }
+      process.stdout.write(`\nplan  ${payload.visible.plan.join(', ')}\nask   ${payload.visible.ask.join(', ')}\ndeny  ${payload.visible.deny.join(', ')}\n`)
     }
-    process.stdout.write(`\nplan  ${payload.visible.plan.join(', ')}\nask   ${payload.visible.ask.join(', ')}\ndeny  ${payload.visible.deny.join(', ')}\n`)
+    return 0
+  } finally {
+    await runtime.dispose()
   }
-  await runtime.dispose()
-  return 0
 }
 
 interface GenerationFlags {

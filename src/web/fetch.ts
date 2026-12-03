@@ -93,6 +93,7 @@ export async function assertPublicUrl(raw: string): Promise<URL> {
 
 /** Fetch with manual redirects, re-validating every hop, and bounded output. */
 export async function fetchPage(raw: string, signal?: AbortSignal): Promise<WebFetchResult> {
+  if (signal?.aborted === true) throw new RuntimeError('CANCELED', 'web_fetch canceled before start')
   const controller = new AbortController()
   const timeout = setTimeout(() => { controller.abort(new RuntimeError('TIMEOUT', 'web_fetch timed out')) }, FETCH_TIMEOUT_MS)
   const onAbort = (): void => { controller.abort(new RuntimeError('CANCELED', 'web_fetch canceled')) }
@@ -150,9 +151,15 @@ function isRedirect(status: number): boolean {
 }
 
 async function readBody(url: URL, response: Response): Promise<WebFetchResult> {
-  if (!response.ok) throw new RuntimeError('PROVIDER', `web_fetch HTTP ${String(response.status)} for ${url.toString()}`)
+  if (!response.ok) {
+    await response.body?.cancel()
+    throw new RuntimeError('PROVIDER', `web_fetch HTTP ${String(response.status)} for ${url.toString()}`)
+  }
   const contentType = response.headers.get('content-type') ?? ''
-  if (!isTextual(contentType)) throw new RuntimeError('TOOL', `web_fetch refuses non-text content: ${contentType}`)
+  if (!isTextual(contentType)) {
+    await response.body?.cancel()
+    throw new RuntimeError('TOOL', `web_fetch refuses non-text content: ${contentType}`)
+  }
   const bytes = await readLimited(response)
   const raw = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
   const text = contentType.includes('html') ? htmlToText(raw) : raw.trim()

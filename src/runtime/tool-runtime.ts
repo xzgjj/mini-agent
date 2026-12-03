@@ -241,6 +241,11 @@ export async function createToolRuntime(options: {
   const mcp = options.mcpServers === undefined ? [] : await createMcpSources(options.mcpServers, cwd)
   const cli = options.cliTools === undefined ? [] : [new CliToolSource(options.cliTools)]
   const runtime = new ToolRuntime([new BuiltinToolSource(), new WebToolSource(options.webSearch), ...mcp, ...cli])
-  await runtime.refresh()
-  return runtime
+  try {
+    await runtime.refresh()
+    return runtime
+  } catch (error) {
+    await runtime.dispose()
+    throw error
+  }
 }

@@ -1,7 +1,7 @@
 // @ 文件与 / 命令补全：token 边界、替换、目录排序与工作区边界。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -50,6 +50,19 @@ test('fileItems 隐藏点文件、目录优先，且拒绝逃出 cwd', async () 
     assert.deepEqual((await fileItems(cwd, '.')).map(item => item.value), ['.env'])
   } finally {
     await rm(cwd, { recursive: true, force: true })
+  }
+})
+
+test('fileItems 不跟随逃出 cwd 的目录符号链接', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'dsh-min-complete-link-'))
+  const outside = await mkdtemp(join(tmpdir(), 'dsh-min-complete-out-'))
+  try {
+    await writeFile(join(outside, 'secret.txt'), '')
+    await symlink(outside, join(cwd, 'escape'), 'junction')
+    assert.deepEqual(await fileItems(cwd, 'escape/'), [])
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+    await rm(outside, { recursive: true, force: true })
   }
 })
 

@@ -105,6 +105,7 @@ const READ_COMMANDS = Object.freeze([
   ['whoami', '--json'],
   ['doctor', '--json'],
   ['contract', '--json'],
+  ['tools'],
   ['update', '--check']
 ])
 

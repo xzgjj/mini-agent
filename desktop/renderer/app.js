@@ -263,7 +263,8 @@ async function sendPrompt() {
   const input = $('prompt')
   const text = input.value.trim()
   if (text === '' || state.busy) return
-  if (text.startsWith('/') && !text.includes(' ')) {
+  const command = text.startsWith('/') ? text.split(/\s+/u)[0] : ''
+  if (command !== '' && Completion.SLASH_COMMANDS.some(item => item.name === command)) {
     closeCompletion()
     input.value = ''
     autoGrow()
@@ -357,6 +358,7 @@ function renderCompletion() {
     return button
   })
   $('composer-menu-list').replaceChildren(...nodes)
+  nodes[completion.index]?.scrollIntoView({ block: 'nearest' })
 }
 
 function moveCompletion(delta) {
@@ -397,10 +399,11 @@ function applyCompletion(index = null, execute = false) {
 
 async function executeSlash(command) {
   const name = String(command).split(/\s+/u)[0]
+  const rest = String(command).trim().slice(name.length).trim()
   if (name === '/help') pushSystem(`可用命令：${Completion.SLASH_COMMANDS.map(item => item.name).join(' · ')}`)
   else if (name === '/new') await newSession()
   else if (name === '/model' || name === '/permission') await openSettings()
-  else if (name === '/compact') await compact()
+  else if (name === '/compact') await compact(rest)
   else if (name === '/trace') showView(traceVisible ? 'chat' : 'trace')
   else if (name === '/tools') await showTools()
   else if (name === '/exit') await api.window.close()
@@ -744,10 +747,10 @@ async function revealWorkspace(group) {
   }
 }
 
-async function compact() {
+async function compact(focus = '') {
   if (!guardIdle('压缩上下文')) return
   try {
-    const result = await api.agent.compact('')
+    const result = await api.agent.compact(focus)
     if (result.ok !== true) toast('没有可压缩的对话')
     else toast(`已压缩：${Chat.formatTokens(result.tokens)}`)
     await refreshSessions()

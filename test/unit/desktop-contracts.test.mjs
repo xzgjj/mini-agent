@@ -29,6 +29,7 @@ describe('桌面 IPC 契约', () => {
     assertCliRun('sessions', ['show', 'a1b2c3d4'])
     assertCliRun('model', ['list'])
     assertCliRun('doctor', ['--json'])
+    assertCliRun('tools', [])
     assertCliRun('update', ['--check'])
     assert.throws(() => assertCliRun('bash', ['-c', 'whoami']), /not allowed/)
     assert.throws(() => assertCliRun('sessions', ['rm', '../../etc']), /not allowed/)

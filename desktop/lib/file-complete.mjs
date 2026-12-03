@@ -39,8 +39,9 @@ async function withinWorkspace(workspace, dirPart) {
   const target = resolve(workspace, dirPart === '' ? '.' : dirPart)
   if (!isWithin(workspace, target)) return null
   try {
+    const realWorkspace = await realpath(workspace)
     const realTarget = await realpath(target)
-    return isWithin(workspace, realTarget) ? realTarget : null
+    return isWithin(realWorkspace, realTarget) ? realTarget : null
   } catch {
     return null
   }

@@ -79,6 +79,12 @@ test('fetchPage 读取 HTML 正文并返回来源 URL 与截断标记', async ()
   }
 })
 
+test('fetchPage 已取消的信号在发请求前失败', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(fetchPage('http://93.184.216.34/x', controller.signal), /canceled before start/)
+})
+
 test('web_search 结果包含 URL 与验证提示；无 key 返回 AUTH', async () => {
   const search: WebSearchProvider = { search: async () => ({ sources: [{ url: 'https://a.test', title: 'A', snippet: 'S' }] }) }
   const source = new WebToolSource(search)

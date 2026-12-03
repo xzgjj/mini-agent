@@ -1,6 +1,7 @@
 // MCP stdio：初始化、工具发现、调用、命名与坏服务器的降级。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 import { resolve } from 'node:path'
 
 import { McpStdioClient, mcpPublicName } from '../../src/mcp/client.ts'
@@ -33,6 +34,9 @@ test('stdio client initializes, lists tools and calls one', async () => {
     const result = await client.callTool('echo', { text: 'hi' }, 5_000)
     assert.equal(result.content, 'echo:hi')
     assert.deepEqual(result.structured, { ok: true })
+    const signal = AbortSignal.timeout(60_000)
+    assert.equal((await client.callTool('echo', { text: 'once' }, 5_000, signal)).content, 'echo:once')
+    assert.equal(getEventListeners(signal, 'abort').length, 0)
   } finally {
     await client.close()
   }

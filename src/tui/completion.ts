@@ -2,7 +2,7 @@
  * Pure completion helpers for the TUI and desktop: a trailing `@path` token
  * and a leading `/command` token. Candidate listing never escapes the cwd.
  */
-import { readdir } from 'node:fs/promises'
+import { readdir, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 export interface CompletionToken {
@@ -72,11 +72,19 @@ export async function fileItems(cwd: string, query: string, limit = 20): Promise
   const prefix = slash < 0 ? normalized : normalized.slice(slash + 1)
   if (isAbsolute(dirPart)) return []
   const target = resolve(cwd, dirPart === '' ? '.' : dirPart)
-  const rel = relative(cwd, target)
-  if (rel.startsWith('..') || isAbsolute(rel)) return []
+  if (!within(cwd, target)) return []
+  let realTarget
+  let realCwd
+  try {
+    realTarget = await realpath(target)
+    realCwd = await realpath(cwd)
+  } catch {
+    return []
+  }
+  if (!within(realCwd, realTarget)) return []
   let entries
   try {
-    entries = await readdir(target, { withFileTypes: true })
+    entries = await readdir(realTarget, { withFileTypes: true })
   } catch {
     return []
   }
@@ -103,4 +111,9 @@ export function applyFileToken(_token: CompletionToken, item: CompletionItem): {
 export function applySlashToken(item: CompletionItem): string {
   const needsSpace = item.value === '/model' || item.value === '/context' || item.value === '/permission' || item.value === '/compact' || item.value === '/session'
   return needsSpace ? `${item.value} ` : item.value
+}
+
+function within(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate)
+  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel))
 }

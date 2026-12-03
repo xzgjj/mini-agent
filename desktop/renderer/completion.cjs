@@ -51,7 +51,7 @@
     const path = String(item?.path ?? '')
     const needsQuote = /\s/u.test(path)
     const text = needsQuote ? `@"${path}"` : `@${path}`
-    return { text, cursor: text.length, keepOpen: item?.directory === true && needsQuote === false }
+    return { text, cursor: text.length, keepOpen: item?.directory === true }
   }
 
   function applySlashToken(item) {

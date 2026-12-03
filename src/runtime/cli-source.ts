@@ -92,6 +92,7 @@ function parseArgs(rawArgs: string, tool: string): string[] {
 }
 
 async function run(command: string, args: string[], cwd: string, signal?: AbortSignal): Promise<ToolExecution> {
+  if (signal?.aborted === true) throw new RuntimeError('CANCELED', `${command} canceled before start`)
   return await new Promise((resolvePromise, reject) => {
     const child = spawn(command, args, { cwd: resolve(cwd), shell: false, windowsHide: true })
     let stdout = ''
@@ -124,8 +125,8 @@ async function run(command: string, args: string[], cwd: string, signal?: AbortS
       finished = true
       cleanup()
       const parts = [stdout.trim(), stderr.trim()].filter(part => part !== '')
-      const text = parts.join('\n') === '' ? '(no output)' : parts.join('\n')
-      resolvePromise({ content: `exit ${String(code ?? 'null')}\n${clip(text)}`, isError: code !== 0 })
+      const text = parts.length === 0 ? '(no output)' : clip(parts.join('\n'))
+      resolvePromise({ content: `exit ${String(code ?? 'null')}\n${text}`, isError: code !== 0 })
     })
   })
 }

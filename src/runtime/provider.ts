@@ -40,6 +40,7 @@ export class OpenAIProvider {
     callbacks: StreamCallbacks = {},
     signal?: AbortSignal,
   ): Promise<ProviderResult> {
+    if (signal?.aborted === true) throw new RuntimeError('CANCELED', 'canceled before request')
     const controller = new AbortController()
     const onAbort = (): void => controller.abort(new RuntimeError('CANCELED', 'canceled'))
     signal?.addEventListener('abort', onAbort, { once: true })
@@ -99,7 +100,7 @@ export class OpenAIProvider {
       return finalizeStream(state)
     } catch (error) {
       if (isRuntimeError(error)) throw error
-      if (signal?.aborted === true) throw new RuntimeError('CANCELED', 'canceled', error)
+      if (wasAborted(signal)) throw new RuntimeError('CANCELED', 'canceled', error)
       const reason = controller.signal.reason
       if (isRuntimeError(reason)) throw reason
       throw new RuntimeError('TRANSPORT', `request failed: ${error instanceof Error ? error.message : String(error)}`, error)
@@ -146,6 +147,11 @@ export class OpenAIProvider {
     }
     return new RuntimeError('PROVIDER', `HTTP ${String(response.status)}: ${detail}`)
   }
+}
+
+/** Live abort probe; keeps the post-await check from being flow-narrowed away. */
+function wasAborted(signal?: AbortSignal): boolean {
+  return signal?.aborted === true
 }
 
 /** ChatMessage → wire message (tool calls are snake_case upstream). */

@@ -30,6 +30,16 @@ test('参数按 argv 原样传递，shell 元字符不被解释', async () => {
   assert.match(result.content, /\$\(echo hacked\)/)
 })
 
+test('已取消的信号在启动子进程前就返回 CANCELED', async () => {
+  const source = new CliToolSource(config(true))
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(
+    source.execute('cli__echo', '{}', { cwd: process.cwd(), permission: 'allow', signal: controller.signal }),
+    /canceled before start/,
+  )
+})
+
 test('变更型 CLI 工具在 ask 下需要审批，无 hook 或拒绝都明确失败', async () => {
   const source = new CliToolSource(config(false))
   await assert.rejects(source.execute('cli__echo', '{}', { cwd: process.cwd(), permission: 'ask' }), /not approved/)

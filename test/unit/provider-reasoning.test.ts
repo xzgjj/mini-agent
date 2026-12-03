@@ -55,6 +55,24 @@ test('max 推理映射为 reasoning_effort，不发送 thinking', async () => {
   assert.equal('thinking' in seen.body, false)
 })
 
+test('已取消的信号在发请求前返回 CANCELED，且不调用 fetch', async () => {
+  let called = false
+  const client = new OpenAIProvider({
+    provider: 'deepseek',
+    model: 'deepseek-flash',
+    baseUrl: 'https://api.deepseek.com',
+    apiKey: 'test',
+    maxTokens: 256_000,
+    reasoningEffort: 'max',
+  }, {
+    fetchImpl: (async () => { called = true; return new Response('') }) as typeof fetch,
+  })
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(client.stream([{ role: 'user', content: 'hi' }], [], {}, controller.signal), /canceled before request/)
+  assert.equal(called, false)
+})
+
 test('工具调用的 assistant 消息回传 reasoning_content', async () => {
   const seen = await run('max', [
     { role: 'user', content: 'read a' },

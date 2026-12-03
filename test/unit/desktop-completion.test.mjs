@@ -35,6 +35,11 @@ test('file token application quotes spaces and keeps directories open', () => {
     cursor: 5,
     keepOpen: true,
   })
+  assert.deepEqual(Completion.applyFileToken(token, { path: 'my dir/', directory: true }), {
+    text: '@"my dir/"',
+    cursor: 10,
+    keepOpen: true,
+  })
 })
 
 test('workspace file completion lists direct children only and honors boundary', async () => {
@@ -65,6 +70,9 @@ test('workspace file completion refuses a symlink that escapes the root', async 
     await writeFile(join(outside, 'secret.txt'), '')
     await symlink(outside, join(root, 'escape'), 'junction')
     assert.deepEqual((await completeFiles(root, 'escape/')).items, [])
+    const linkRoot = join(outside, 'linked-root')
+    await symlink(root, linkRoot, 'junction')
+    assert.deepEqual((await completeFiles(linkRoot, '')).items.map(item => item.path), ['escape'])
   } finally {
     await rm(root, { recursive: true, force: true })
     await rm(outside, { recursive: true, force: true })

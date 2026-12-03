@@ -55,11 +55,14 @@ export class McpStdioClient {
       windowsHide: true,
     })
     this.child.on('error', error => { this.failAll(new RuntimeError('PROVIDER', `MCP process failed: ${error.message}`)) })
+    this.child.stdin.on('error', error => { this.failAll(new RuntimeError('PROVIDER', `MCP stdin failed: ${error.message}`)) })
+    this.child.stdout.on('error', error => { this.failAll(new RuntimeError('PROVIDER', `MCP stdout failed: ${error.message}`)) })
     this.child.on('exit', (code, signal) => {
       this.failAll(new RuntimeError('PROVIDER', `MCP process exited (${code ?? 'signal'} ${signal ?? ''})${this.stderrTail === '' ? '' : `: ${this.stderrTail}`}`))
     })
     const lines = createInterface({ input: this.child.stdout })
     lines.on('line', line => { this.onLine(line) })
+    this.child.stderr.on('error', error => { this.failAll(new RuntimeError('PROVIDER', `MCP stderr failed: ${error.message}`)) })
     this.child.stderr.on('data', (chunk: Buffer) => {
       this.stderrTail = (this.stderrTail + chunk.toString('utf8')).slice(-400)
     })
@@ -142,10 +145,14 @@ export class McpStdioClient {
       }, timeoutMs)
       signal?.addEventListener('abort', onAbort, { once: true })
       this.pending.set(id, { resolve, reject, timer, cleanup })
-      this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`, error => {
-        if (error === null || error === undefined) return
-        take()?.reject(new RuntimeError('PROVIDER', `MCP write failed: ${error.message}`))
-      })
+      try {
+        this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`, error => {
+          if (error === null || error === undefined) return
+          take()?.reject(new RuntimeError('PROVIDER', `MCP write failed: ${error.message}`))
+        })
+      } catch (error) {
+        take()?.reject(new RuntimeError('PROVIDER', `MCP write failed: ${error instanceof Error ? error.message : String(error)}`))
+      }
     })
   }
 
@@ -161,6 +168,7 @@ export class McpStdioClient {
     if (entry === undefined) return
     this.pending.delete(parsed.id)
     clearTimeout(entry.timer)
+    entry.cleanup()
     if (parsed.error !== undefined) {
       entry.reject(new RuntimeError('PROVIDER', `MCP error${parsed.error.code === undefined ? '' : ` ${String(parsed.error.code)}`}: ${parsed.error.message ?? 'unknown'}`))
       return
