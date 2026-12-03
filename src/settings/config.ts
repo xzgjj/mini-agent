@@ -11,6 +11,7 @@ import { join } from 'node:path'
 
 import { RuntimeError } from '../runtime/errors.ts'
 import type { PermissionMode } from '../runtime/types.ts'
+import { credentialRef, resolveCredential } from './credentials.ts'
 
 export interface ModelConfig {
   provider: string
@@ -80,17 +81,20 @@ export async function loadConfig(overrides: { model?: string; baseUrl?: string; 
     home: homeDir(),
     model: { provider, baseUrl, model },
     permission,
-    apiKey: resolveApiKey(provider),
+    apiKey: await resolveApiKey(provider),
     theme: file.theme ?? 'dsh',
   }
 }
 
-/** Environment-only secret lookup; P3 prepends the credentials file. */
-export function resolveApiKey(provider: string): string {
+/**
+ * Secret lookup: generic override, then the DSH-compatible credential layers.
+ * `DEEPSEEK_API_KEY` is both the env name and the credentials-file ref, so the
+ * same key works for `dsh-min` and DSH without duplication.
+ */
+async function resolveApiKey(provider: string, cwd = process.cwd()): Promise<string> {
   const generic = process.env['DSH_MIN_API_KEY']
   if (generic !== undefined && generic !== '') return generic
-  const named = provider === 'deepseek' ? process.env['DEEPSEEK_API_KEY'] : process.env['OPENAI_API_KEY']
-  return named ?? ''
+  return (await resolveCredential(credentialRef(provider), cwd)).value
 }
 
 /** Persist a model selection, preserving unrelated keys. */

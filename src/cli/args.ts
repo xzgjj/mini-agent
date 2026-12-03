@@ -10,7 +10,7 @@ export interface ParsedArgs {
 
 /** Flags that never consume the next token. */
 const BOOLEAN_FLAGS = new Set([
-  'json', 'yaml', 'check', 'quiet', 'yolo', 'no-tui', 'force', 'all', 'help', 'version', 'latest', 'save',
+  'json', 'yaml', 'check', 'quiet', 'yolo', 'no-tui', 'force', 'all', 'help', 'version', 'latest', 'save', 'status',
 ])
 
 /** Parse `argv` (without node/script). Throws on malformed flags. */

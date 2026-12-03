@@ -3,7 +3,7 @@ import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -50,6 +50,7 @@ function runCli(args: string[], options: { home: string; baseUrl?: string; key?:
       env: {
         ...process.env,
         DSH_MIN_HOME: options.home,
+        DSH_HOME: join(options.home, 'dsh'),
         DSH_MIN_API_KEY: options.key ?? 'test-key',
         NO_COLOR: '1',
       },
@@ -108,4 +109,21 @@ test('doctor --json 能在无 key 时给出结构化报告', async () => {
   assert.equal(result.code, 0, result.stderr)
   const report = JSON.parse(result.stdout) as Record<string, string>
   assert.equal(report['apiKey'], 'missing')
+})
+
+test('复用 DSH 凭据文件：不设 DSH_MIN_API_KEY 也能跑', async () => {
+  const dir = await home()
+  await mkdir(join(dir, 'dsh'), { recursive: true })
+  await writeFile(join(dir, 'dsh', '.credentials.yaml'), 'DEEPSEEK_API_KEY: from-dsh\n', { encoding: 'utf8', mode: 0o600 })
+  const result = await runCli(['-p', 'hi', '--mode', 'json', '--base-url', await sseServer()], { home: dir, key: '' })
+  assert.equal(result.code, 0, result.stderr)
+  assert.match(result.stdout, /"text":"pong"/)
+})
+
+test('login --key 写入共享凭据文件（0600 由实现保证）', async () => {
+  const dir = await home()
+  const result = await runCli(['login', '--key', 'sk-test-login'], { home: dir, key: '' })
+  assert.equal(result.code, 0, result.stderr)
+  const text = await readFile(join(dir, 'dsh', '.credentials.yaml'), 'utf8')
+  assert.match(text, /DEEPSEEK_API_KEY: sk-test-login/)
 })

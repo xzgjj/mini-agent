@@ -28,6 +28,7 @@ function step(label, args) {
 }
 
 step('check (syntax)', ['scripts/check.mjs'])
+step('strip import', ['scripts/check-strip.mjs'])
 step('docs policy', ['scripts/docs-policy.mjs'])
 
 const testOutput = step('test (four tiers)', [

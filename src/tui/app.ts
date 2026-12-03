@@ -25,6 +25,7 @@ const HELP = [
 class TuiApp {
   private readonly out = process.stdout
   private readonly input = process.stdin
+  private readonly context: Awaited<ReturnType<typeof createContext>>
   private readonly entries: TuiEntry[] = []
   private messages: ChatMessage[] = []
   private streaming = ''
@@ -44,9 +45,10 @@ class TuiApp {
   private finish: (() => void) | null = null
 
   constructor(
-    private readonly context: Awaited<ReturnType<typeof createContext>>,
+    context: Awaited<ReturnType<typeof createContext>>,
     parsed: ParsedArgs,
   ) {
+    this.context = context
     this.permission = parsed.flags.has('yolo') ? 'allow' : context.config.permission
   }
 

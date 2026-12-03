@@ -12,11 +12,11 @@ import {
   configPath,
   homeDir,
   loadConfig,
-  resolveApiKey,
   saveModel,
 } from '../settings/config.ts'
 import type { ParsedArgs } from './args.ts'
 import { VERSION } from '../version.ts'
+import { credentialRef, describeCredential } from '../settings/credentials.ts'
 
 /** `sessions [list|show|rm|new]` */
 export async function sessionsCommand(parsed: ParsedArgs): Promise<number> {
@@ -111,6 +111,7 @@ export async function doctorCommand(parsed: ParsedArgs): Promise<number> {
   const sessions = await store.list()
   const git = spawnSync('git', ['--version'], { encoding: 'utf8' })
   const configExists = await access(configPath()).then(() => true, () => false)
+  const credential = await describeCredential(credentialRef(config.model.provider))
   const rows: [string, string][] = [
     ['version', VERSION],
     ['node', process.version],
@@ -119,7 +120,8 @@ export async function doctorCommand(parsed: ParsedArgs): Promise<number> {
     ['provider', config.model.provider],
     ['model', config.model.model],
     ['baseUrl', config.model.baseUrl],
-    ['apiKey', resolveApiKey(config.model.provider) === '' ? 'missing' : 'configured'],
+    ['apiKey', config.apiKey === '' ? 'missing' : 'configured'],
+    ['credential', `${credential.ref} (${credential.source})`],
     ['permission', config.permission],
     ['sessions', `${String(sessions.length)} in ${store.root}`],
     ['git', git.status === 0 ? git.stdout.trim() : 'not available'],
