@@ -40,7 +40,7 @@ export function resolveBase(argv) {
 // 返回与 base 的变更文件列表（A/M/D/R），无 git 或无 base 时返回 null（调用方决定 skip 策略）
 export function changedFiles(base) {
   if (!base) return null;
-  const out = git(["diff", "--name-status", "-M", base, "--"]).trim();
+  const out = git(["-c", "core.quotepath=false", "diff", "--name-status", "-M", base, "--"]).trim();
   if (!out) return [];
   return out.split("\n").map((line) => {
     const [status, ...rest] = line.split("\t");

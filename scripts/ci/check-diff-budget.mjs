@@ -26,11 +26,13 @@ export function countChangedLines(base, entries, config) {
   const counted = entries.filter((e) => !matches(e.path, config.diffBudget.exemptPaths));
   if (!counted.length) return 0;
   const out = execFileSync(
-    ["git", "diff", "--shortstat", base, "--", ...counted.map((e) => e.path)],
+    "git",
+    ["diff", "--shortstat", base, "--", ...counted.map((e) => e.path)],
     { cwd: ROOT, encoding: "utf8" },
   ).trim();
-  const m = out.match(/(\d+) changed/);
-  return m ? Number(m[1]) : 0;
+  const inserted = out.match(/(\d+) insertions?/);
+  const deleted = out.match(/(\d+) deletions?/);
+  return (inserted ? Number(inserted[1]) : 0) + (deleted ? Number(deleted[1]) : 0);
 }
 
 function main() {
