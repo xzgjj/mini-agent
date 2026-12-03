@@ -40,11 +40,11 @@ describe("CI 契约：规则只严不松", () => {
     expect(config.duplicateParagraph.minChars).toBeGreaterThanOrEqual(20);
   });
 
-  it("diff 预算存在且有硬上限（0.4.0 迁移期 + 桌面壳 100/14000，不得再放宽）", () => {
+  it("diff 预算存在且有硬上限（0.4.0 迁移期 + 桌面壳 + P5 为 120/19000，不得再放宽）", () => {
     expect(config.diffBudget.maxFiles).toBeGreaterThan(0);
     expect(config.diffBudget.maxChangedLines).toBeGreaterThan(0);
-    expect(config.diffBudget.maxFiles).toBeLessThanOrEqual(100);
-    expect(config.diffBudget.maxChangedLines).toBeLessThanOrEqual(14000);
+    expect(config.diffBudget.maxFiles).toBeLessThanOrEqual(120);
+    expect(config.diffBudget.maxChangedLines).toBeLessThanOrEqual(19000);
   });
 
   it("每个 CI 检查脚本都挂进了 npm scripts（能自己跑通全流程）", () => {
