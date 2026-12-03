@@ -1,0 +1,55 @@
+/**
+ * Build a runnable distribution: payload + thin launcher + archive.
+ *
+ * No bundler and no dependency install: the shipped tree runs under Node's
+ * default type stripping. The launcher is optional and only built when the
+ * in-box C# compiler exists.
+ */
+import { spawnSync } from 'node:child_process'
+import { cp, mkdir, readFile, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
+const ROOT = resolve(import.meta.dirname, '..')
+const DIST = join(ROOT, 'dist')
+const RELEASE = join(ROOT, 'release')
+const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'))
+const version = String(pkg.version)
+
+await rm(DIST, { recursive: true, force: true })
+await rm(RELEASE, { recursive: true, force: true })
+await mkdir(join(DIST, 'bin'), { recursive: true })
+await mkdir(join(DIST, 'scripts'), { recursive: true })
+await mkdir(RELEASE, { recursive: true })
+
+await cp(join(ROOT, 'bin'), join(DIST, 'bin'), { recursive: true })
+await cp(join(ROOT, 'src'), join(DIST, 'src'), { recursive: true })
+for (const file of ['package.json', 'README.md', 'LICENSE']) {
+  await cp(join(ROOT, file), join(DIST, file))
+}
+for (const file of ['install.ps1', 'install.sh']) {
+  await cp(join(ROOT, 'scripts', file), join(DIST, 'scripts', file))
+}
+
+let launcher = false
+if (process.platform === 'win32') {
+  const csc = join(process.env['WINDIR'] ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
+  if (existsSync(csc)) {
+    const result = spawnSync('pwsh', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(ROOT, 'scripts', 'build-launcher.ps1'), '-Out', 'dist/dsh-min.exe'], { cwd: ROOT, stdio: 'inherit' })
+    if (result.status !== 0) throw new Error('launcher build failed')
+    launcher = true
+  } else {
+    console.warn('build: csc.exe not found, skipping the Windows launcher')
+  }
+}
+
+const archive = join(RELEASE, `dsh-min-${version}-${process.platform}-${process.arch}.zip`)
+if (process.platform === 'win32') {
+  const result = spawnSync('pwsh', ['-NoProfile', '-Command', `Compress-Archive -Path '${DIST}\\*' -DestinationPath '${archive}' -Force`], { stdio: 'inherit' })
+  if (result.status !== 0) throw new Error('zip failed')
+} else {
+  const result = spawnSync('tar', ['-czf', archive.replace(/\.zip$/, '.tar.gz'), '-C', DIST, '.'], { stdio: 'inherit' })
+  if (result.status !== 0) throw new Error('tar failed')
+}
+
+console.log(`build: dist ready (${launcher ? 'with' : 'without'} launcher), archive at ${archive}`)

@@ -34,7 +34,7 @@
 | `test/unit/` | 单元测试 | node | `--test test/unit/` | fast, isolated |
 | `test/contract/` | 契约/回归测试 | node | `--test test/contract/` | fast, protected |
 | `test/integration/` | 集成测试 | node | `--test test/integration/` | slow, needs-filesystem |
-| `test/e2e/` | 端到端（CLI/桌面壳） | node | `--test test/e2e/` | slow, needs-display |
+| `test/e2e/` | 端到端（CLI/桌面壳） | node | `--test test/e2e/` | slow, needs-filesystem |
 | `test/vm/` | 沙箱/系统级测试 | node | `--test test/vm/` | slow, needs-vm, serial |
 | `tests/contract/` | 契约/回归测试（历史路径，CI 保护规则沿用） | vitest | `run tests/contract/` | fast, protected |
 | `tests/unit/` | 单元测试（历史路径，CI 检查脚本自测） | vitest | `run tests/unit/` | fast, isolated |
@@ -59,3 +59,19 @@ node --test test/unit/
 node --test test/contract/
 node --test test/integration/
 ```
+
+## 0.4.0 新增覆盖（P1–P4）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| SSE 累积 / 工具参数拼接 | `test/unit/runtime-sse.test.ts` | unit | 文本、推理、usage、坏块边界 |
+| 四工具与路径边界 | `test/unit/runtime-tools.test.ts` | unit | read 截断、edit 唯一性、审批、bash 超时 |
+| 回合循环 | `test/unit/runtime-loop.test.ts` | unit | 工具回填、空回复、取消、失败不杀回合 |
+| 会话存储 | `test/unit/runtime-store.test.ts` | unit | JSONL 往返、前缀、歧义、标题 |
+| CLI 参数 | `test/unit/cli-args.test.ts` | unit | 布尔/值/短选项、缺值=2 |
+| 中文宽度 / 按键 / 渲染 | `test/unit/tui-*.test.ts` | unit | CJK、ANSI、方向键、覆盖层、输入窗口 |
+| DSH 凭据 | `test/unit/credentials.test.ts` | unit | 四层顺序、脱敏、注释、并发锁 |
+| Provider 真 socket | `test/integration/provider-http.test.ts` | integration | 成功、401、400 context、坏块、空闲超时 |
+| 四模式与退出码 | `test/e2e/cli-modes.test.ts` | e2e | print/json/rpc、2/9、凭据复用、login 落盘 |
+
+新增测试必须先落进上表 Scope；本表只登记 Scope，不逐文件复制。

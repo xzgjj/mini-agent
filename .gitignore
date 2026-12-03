@@ -26,6 +26,7 @@ dist/
 build/
 out/
 .output/
+release/
 tmp/
 temp/
 .cache/
