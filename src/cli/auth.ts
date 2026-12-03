@@ -37,6 +37,9 @@ export async function authCommand(parsed: ParsedArgs): Promise<number> {
   }
 
   let value = textFlag(parsed, 'key')
+  if (parsed.flags.has('key-stdin')) {
+    value = await readKeyFromStdin()
+  }
   if (value === null) {
     if (process.stdin.isTTY !== true) throw new RuntimeError('CONFIG', 'non-interactive login needs --key <value>')
     const rl = createInterface({ input: process.stdin, output: process.stderr })
@@ -51,4 +54,16 @@ export async function authCommand(parsed: ParsedArgs): Promise<number> {
   process.stdout.write(`已写入 ${credentialsPath()} · ${ref}（0600）\n`)
   process.stdout.write('DSH 与本工具共用该条目；环境变量优先级更高。\n')
   return 0
+}
+
+/** Read one line from a pipe without echoing it (desktop login path). */
+async function readKeyFromStdin(): Promise<string> {
+  if (process.stdin.isTTY === true) throw new RuntimeError('CONFIG', '--key-stdin is for piped input; use the interactive prompt')
+  const rl = createInterface({ input: process.stdin, terminal: false })
+  try {
+    for await (const line of rl) return line.trim()
+    return ''
+  } finally {
+    rl.close()
+  }
 }

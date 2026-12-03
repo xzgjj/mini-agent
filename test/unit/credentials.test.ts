@@ -3,7 +3,9 @@ import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
 import {
   credentialRef,
@@ -95,4 +97,28 @@ test('并发 set 两个键不会丢写（锁串行化）', async () => {
   const text = await readFile(credentialsPath(root), 'utf8')
   assert.match(text, /ONE: 1/)
   assert.match(text, /TWO: 2/)
+})
+
+test('login --key-stdin 从管道写入且不回显', async () => {
+  const root = await home()
+  const bin = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'dsh-min.mjs')
+  const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolveRun, reject) => {
+    const child = spawn(process.execPath, [bin, 'login', '--provider', 'deepseek', '--key-stdin'], {
+      env: { ...process.env, DSH_HOME: root, DEEPSEEK_API_KEY: '' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', chunk => { stdout += String(chunk) })
+    child.stderr.on('data', chunk => { stderr += String(chunk) })
+    child.on('error', reject)
+    child.on('close', code => resolveRun({ code, stdout, stderr }))
+    child.stdin.end(`sk-pipe-${process.pid}\n`)
+  })
+
+  assert.equal(result.code, 0, result.stderr)
+  const text = await readFile(credentialsPath(root), 'utf8')
+  assert.match(text, new RegExp(`DEEPSEEK_API_KEY: sk-pipe-${String(process.pid)}`))
+  assert.ok(!result.stdout.includes('sk-pipe-'), 'stdout 不应回显密钥')
+  assert.ok(!result.stderr.includes('sk-pipe-'), 'stderr 不应回显密钥')
 })

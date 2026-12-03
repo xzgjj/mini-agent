@@ -37,7 +37,7 @@ import { clearSequence, frameText, formatEntry, layoutLive, type StatusView, typ
 
 const HELP = [
   '/model 切模型  /config 配置  /compact 压缩上下文  /context 用量  /permission 权限  /new 新会话  /clear 清屏  /exit 退出',
-  'Shift+Tab 循环权限 manual → accept edits → plan · plan 下模型用 exit_plan_mode 交计划待批 · Esc 中断 · Ctrl+C 两次退出 · Ctrl+J 换行',
+  'Shift+Tab 权限 · Esc 中断 · Ctrl+C 两次退出 · Ctrl+J 换行',
 ].join('\n')
 
 const CTRL_C_WINDOW_MS = 1500

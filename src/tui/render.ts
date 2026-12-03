@@ -71,7 +71,7 @@ export function formatEntry(entry: TuiEntry, width: number): string[] {
 
 /** Status bar; inverse video keeps it visible without a border. */
 export function renderStatus(status: StatusView, width: number): string {
-  const left = `${status.busy ? '●' : '○'} dsh-min · ${status.model}`
+  const left = `${status.busy ? '●' : '○'} mini-agent · ${status.model}`
   const right = `${status.permission} · ${String(status.tokens)} tok · ${status.session || 'new'} · ${baseName(status.cwd)}`
   const gap = Math.max(1, width - displayWidth(left) - displayWidth(right) - 2)
   const line = ` ${left}${' '.repeat(gap)}${right} `
