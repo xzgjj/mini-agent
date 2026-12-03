@@ -9,12 +9,16 @@ import { RuntimeError } from '../runtime/errors.ts'
 import { SessionStore } from '../runtime/store.ts'
 import {
   PROVIDERS,
+  clearContextWindow,
   configPath,
   homeDir,
   loadConfig,
   modelChoices,
+  saveContextWindow,
+  saveGeneration,
   saveModel,
 } from '../settings/config.ts'
+import type { ReasoningEffort } from '../settings/config.ts'
 import type { ParsedArgs } from './args.ts'
 import { VERSION } from '../version.ts'
 import { credentialRef, describeCredential } from '../settings/credentials.ts'
@@ -73,7 +77,11 @@ export async function modelCommand(parsed: ParsedArgs): Promise<number> {
   const action = parsed.positionals[0] ?? 'show'
   if (action === 'list') {
     for (const choice of modelChoices()) {
-      process.stdout.write(`${choice.provider.padEnd(10)} ${choice.model.padEnd(18)} ${choice.baseUrl}\n`)
+      const window = choice.contextWindow === null ? 'unknown' : String(choice.contextWindow)
+      const output = choice.maxTokens === null ? 'unknown' : String(choice.maxTokens)
+      process.stdout.write(
+        `${choice.provider.padEnd(10)} ${choice.model.padEnd(20)} ${window.padEnd(9)} ${output.padEnd(9)} ${choice.modelLabel}\n`,
+      )
     }
     return 0
   }
@@ -82,18 +90,24 @@ export async function modelCommand(parsed: ParsedArgs): Promise<number> {
     const payload = {
       provider: config.model.provider,
       model: config.model.model,
+      modelLabel: config.modelLabel,
       baseUrl: config.model.baseUrl,
       permission: config.permission,
       apiKey: config.apiKey === '' ? 'missing' : 'configured',
+      contextWindowLimit: config.contextWindowLimit,
+      contextWindow: config.contextWindow,
+      maxTokens: config.maxTokens,
+      reasoningEffort: config.reasoningEffort,
       configPath: configPath(),
     }
     if (parsed.flags.has('json')) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
-    else for (const [key, value] of Object.entries(payload)) process.stdout.write(`${key.padEnd(12)} ${value}\n`)
+    else for (const [key, value] of Object.entries(payload)) process.stdout.write(`${key.padEnd(18)} ${value}\n`)
     return 0
   }
   if (action === 'set') {
     const value = parsed.positionals[1]
     if (value === undefined) throw new RuntimeError('CONFIG', 'model set needs <provider/model> or <model>')
+    const flags = readGenerationFlags(parsed)
     if (value.includes('/')) {
       const [provider, ...rest] = value.split('/')
       const model = rest.join('/')
@@ -104,9 +118,93 @@ export async function modelCommand(parsed: ParsedArgs): Promise<number> {
       await saveModel({ model: value })
       process.stdout.write(`已切换到模型 ${value}\n`)
     }
+    await applyGenerationFlags(flags)
     return 0
   }
   throw new RuntimeError('CONFIG', `unknown model action: ${action} (show|list|set)`)
+}
+
+/** `context [show|set <tokens>|reset]` — one manual context ceiling. */
+export async function contextCommand(parsed: ParsedArgs): Promise<number> {
+  const action = parsed.positionals[0] ?? 'show'
+  if (action === 'set') {
+    const raw = parsed.positionals[1]
+    if (raw === undefined) throw new RuntimeError('CONFIG', 'context set needs <tokens>')
+    const value = positiveInt(raw, 'context set')
+    if (value < 8_000) throw new RuntimeError('CONFIG', 'context set needs at least 8000 tokens')
+    await saveContextWindow(value)
+    process.stdout.write(`上下文上限 → ${String(value)}\n`)
+    return 0
+  }
+  if (action === 'reset') {
+    await clearManualContext()
+    process.stdout.write('上下文上限已恢复默认 1M\n')
+    return 0
+  }
+  if (action === 'show') {
+    const config = await loadConfig()
+    const payload = {
+      model: config.model.model,
+      modelLabel: config.modelLabel,
+      contextWindowLimit: config.contextWindowLimit,
+      contextWindow: config.contextWindow,
+      maxTokens: config.maxTokens,
+      reasoningEffort: config.reasoningEffort,
+      configPath: configPath(),
+    }
+    if (parsed.flags.has('json')) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+    else for (const [key, value] of Object.entries(payload)) process.stdout.write(`${key.padEnd(18)} ${value}\n`)
+    return 0
+  }
+  throw new RuntimeError('CONFIG', `unknown context action: ${action} (show|set|reset)`)
+}
+
+async function clearManualContext(): Promise<void> {
+  await clearContextWindow()
+}
+
+interface GenerationFlags {
+  context: number | null
+  maxTokens: number | null
+  reasoning: ReasoningEffort | null
+}
+
+function readGenerationFlags(parsed: ParsedArgs): GenerationFlags {
+  const maxRaw = textFlagValue(parsed, 'max-tokens')
+  const reasoningRaw = textFlagValue(parsed, 'reasoning')
+  const contextRaw = textFlagValue(parsed, 'context-window')
+  const context = contextRaw === null ? null : positiveInt(contextRaw, '--context-window')
+  const maxTokensValue = maxRaw === null ? null : positiveInt(maxRaw, '--max-tokens')
+  const reasoning = reasoningRaw === null ? null : parseReasoning(reasoningRaw)
+  if (context !== null && context < 8_000) throw new RuntimeError('CONFIG', '--context-window needs at least 8000 tokens')
+  if (maxTokensValue !== null && maxTokensValue < 256) throw new RuntimeError('CONFIG', '--max-tokens needs at least 256 tokens')
+  return { context, maxTokens: maxTokensValue, reasoning }
+}
+
+async function applyGenerationFlags(flags: GenerationFlags): Promise<void> {
+  if (flags.context !== null) await saveContextWindow(flags.context)
+  if (flags.maxTokens !== null || flags.reasoning !== null) {
+    await saveGeneration({
+      ...(flags.maxTokens === null ? {} : { maxTokens: flags.maxTokens }),
+      ...(flags.reasoning === null ? {} : { reasoningEffort: flags.reasoning }),
+    })
+  }
+}
+
+function textFlagValue(parsed: ParsedArgs, name: string): string | null {
+  const value = parsed.flags.get(name)
+  return typeof value === 'string' && value.trim() !== '' ? value : null
+}
+
+function positiveInt(raw: string, label: string): number {
+  const value = Number(raw)
+  if (!Number.isInteger(value) || value < 1) throw new RuntimeError('CONFIG', `${label} must be a positive integer`)
+  return value
+}
+
+function parseReasoning(raw: string): ReasoningEffort {
+  if (raw === 'off' || raw === 'high' || raw === 'max') return raw
+  throw new RuntimeError('CONFIG', '--reasoning must be off|high|max')
 }
 
 /** `doctor` — environment report; never prints secret values. */
@@ -124,8 +222,12 @@ export async function doctorCommand(parsed: ParsedArgs): Promise<number> {
     ['config', configExists ? configPath() : `${configPath()} (missing, defaults in use)`],
     ['provider', config.model.provider],
     ['model', config.model.model],
+    ['modelLabel', config.modelLabel],
     ['baseUrl', config.model.baseUrl],
     ['apiKey', config.apiKey === '' ? 'missing' : 'configured'],
+    ['contextWindow', `${String(config.contextWindow)} (limit ${String(config.contextWindowLimit)})`],
+    ['maxTokens', String(config.maxTokens)],
+    ['reasoning', config.reasoningEffort],
     ['credential', `${credential.ref} (${credential.source})`],
     ['permission', config.permission],
     ['sessions', `${String(sessions.length)} in ${store.root}`],

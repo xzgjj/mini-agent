@@ -24,19 +24,26 @@ import { executeTool, toolsForPermission } from '../runtime/tools.ts'
 import type { ChatMessage, PermissionMode, PlanApproval, ToolContext } from '../runtime/types.ts'
 import {
   apiKeyFor,
+  clearContextWindow,
   configPath,
   effectiveContextWindow,
+  effectiveMaxTokens,
+  loadConfig,
   modelChoices,
+  modelLabel,
+  modelMaxTokens,
   modelWindow,
+  saveContextWindow,
   saveModel,
   type ModelChoice,
   type ModelConfig,
+  type ReasoningEffort,
 } from '../settings/config.ts'
 import { decodeKeys, type Key } from './keys.ts'
 import { clearSequence, frameText, formatEntry, layoutLive, type StatusView, type TuiEntry } from './render.ts'
 
 const HELP = [
-  '/model 切模型  /config 配置  /compact 压缩上下文  /context 用量  /permission 权限  /new 新会话  /clear 清屏  /exit 退出',
+  '/model 切模型  /config 配置  /compact 压缩上下文  /context [set N|reset] 用量/窗口  /permission 权限  /new 新会话  /clear 清屏  /exit 退出',
   'Shift+Tab 权限 · Esc 中断 · Ctrl+C 两次退出 · Ctrl+J 换行',
 ].join('\n')
 
@@ -64,8 +71,11 @@ class TuiApp {
   private sessionId = ''
   private permission: PermissionMode
   private keyConfigured: boolean
-  private readonly contextLimit: number
+  private contextLimit: number
   private contextWindow: number
+  private maxTokensLimit: number
+  private maxTokens: number
+  private reasoning: ReasoningEffort
   private lastHeight = 0
   private cursorUp = 0
   private ctrlCAt = 0
@@ -83,6 +93,9 @@ class TuiApp {
     this.keyConfigured = context.config.apiKey !== ''
     this.contextLimit = context.config.contextWindowLimit
     this.contextWindow = context.config.contextWindow
+    this.maxTokensLimit = context.config.maxTokensLimit
+    this.maxTokens = context.config.maxTokens
+    this.reasoning = context.config.reasoningEffort
   }
 
   /** Boot the screen, restore an optional session, then enter the read loop. */
@@ -455,6 +468,14 @@ class TuiApp {
         void this.compactRun('手动压缩', rest.join(' '))
         return
       case '/context':
+        if (rest[0] === 'set') {
+          void this.setContext(rest[1])
+          return
+        }
+        if (rest[0] === 'reset') {
+          void this.resetContext()
+          return
+        }
         this.showContext()
         break
       case '/session':
@@ -477,15 +498,17 @@ class TuiApp {
   private showConfig(): void {
     const rows = [
       `provider    ${this.model.provider}`,
-      `model       ${this.model.model}`,
+      `model       ${this.model.model} (${modelLabel(this.model.provider, this.model.model)})`,
       `baseUrl     ${this.model.baseUrl}`,
       `permission  ${permissionLabel(this.permission)} (${this.permission})`,
       `context     ${this.contextLine()}`,
+      `output      ${formatTokens(this.maxTokens)} (limit ${formatTokens(this.maxTokensLimit)})`,
+      `reasoning   ${this.reasoning}`,
       `home        ${this.context.config.home}`,
       `config      ${configPath(this.context.config.home)}`,
       `apiKey      ${this.keyConfigured ? 'configured' : 'missing'}`,
       `theme       ${this.context.config.theme}`,
-      'env 覆盖：DSH_MIN_PROVIDER / DSH_MIN_MODEL / DSH_MIN_BASE_URL / DSH_MIN_PERMISSION / DSH_MIN_CONTEXT_WINDOW',
+      'env 覆盖：DSH_MIN_PROVIDER / DSH_MIN_MODEL / DSH_MIN_BASE_URL / DSH_MIN_PERMISSION / DSH_MIN_CONTEXT_WINDOW / DSH_MIN_MAX_TOKENS / DSH_MIN_REASONING',
     ]
     this.commit({ role: 'system', text: rows.join('\n') })
   }
@@ -507,9 +530,37 @@ class TuiApp {
       text: [
         `窗口 ${formatTokens(this.contextWindow)}（${this.contextLine()}）`,
         `估算已用 ~${formatTokens(used)}（${String(percent)}%）· ${String(this.messages.length)} 条消息 · 自动压缩阈值 ${String(COMPACT_RATIO * 100)}%`,
-        '手动压缩：/compact [关注点]；压缩后保留一条摘要，历史文件可按需重读。',
+        '设置：/context set <tokens> · /context reset；手动压缩：/compact [关注点]',
       ].join('\n'),
     })
+  }
+
+  /** `/context set N`: persist a manual cap and refresh the live budget. */
+  private async setContext(raw: string | undefined): Promise<void> {
+    const value = Number(raw ?? '')
+    if (!Number.isInteger(value) || value < 8_000) {
+      this.commit({ role: 'system', text: '/context set 需要 >= 8000 的整数 token' })
+      return
+    }
+    await saveContextWindow(value)
+    await this.reloadContext()
+    this.commit({ role: 'system', text: `上下文上限 → ${formatTokens(value)}；有效窗口 ${formatTokens(this.contextWindow)}` })
+  }
+
+  /** `/context reset`: remove the manual cap, falling back to the model ceiling. */
+  private async resetContext(): Promise<void> {
+    await clearContextWindow()
+    await this.reloadContext()
+    this.commit({ role: 'system', text: `上下文上限已恢复默认；有效窗口 ${formatTokens(this.contextWindow)}` })
+  }
+
+  private async reloadContext(): Promise<void> {
+    const config = await loadConfig()
+    this.contextLimit = config.contextWindowLimit
+    this.contextWindow = config.contextWindow
+    this.maxTokensLimit = config.maxTokensLimit
+    this.maxTokens = config.maxTokens
+    this.reasoning = config.reasoningEffort
   }
 
   /** Best available context estimate: last provider usage vs. a local count. */
@@ -622,12 +673,20 @@ class TuiApp {
       await this.applyModel({
         provider: provider ?? '',
         model,
+        modelLabel: preset?.modelLabel ?? model,
         baseUrl: preset?.baseUrl ?? this.model.baseUrl,
         contextWindow: preset?.contextWindow ?? modelWindow(provider ?? '', model),
+        maxTokens: preset?.maxTokens ?? modelMaxTokens(provider ?? '', model),
         label: value,
       })
     } else {
-      await this.applyModel({ ...this.model, contextWindow: modelWindow(this.model.provider, value), label: value })
+      await this.applyModel({
+        ...this.model,
+        modelLabel: value,
+        contextWindow: modelWindow(this.model.provider, value),
+        maxTokens: modelMaxTokens(this.model.provider, value),
+        label: value,
+      })
     }
   }
 
@@ -639,13 +698,19 @@ class TuiApp {
       return
     }
     this.model = { provider: choice.provider, model: choice.model, baseUrl: choice.baseUrl }
-    this.provider = new OpenAIProvider({ ...this.model, apiKey })
+    this.maxTokens = effectiveMaxTokens(this.maxTokensLimit, choice.maxTokens)
+    this.provider = new OpenAIProvider({
+      ...this.model,
+      apiKey,
+      maxTokens: this.maxTokens,
+      reasoningEffort: choice.provider === 'deepseek' ? this.reasoning : 'off',
+    })
     this.keyConfigured = true
     this.contextWindow = effectiveContextWindow(this.contextLimit, choice.contextWindow)
     await saveModel(this.model)
     this.commit({
       role: 'system',
-      text: `模型 → ${choice.provider}/${choice.model}（窗口 ${formatTokens(this.contextWindow)}，已写入 config.json，下一回合生效）`,
+      text: `模型 → ${choice.provider}/${choice.model}（${choice.modelLabel} · 窗口 ${formatTokens(this.contextWindow)} · 输出 ${formatTokens(this.maxTokens)}，已写入 config.json，下一回合生效）`,
     })
   }
 

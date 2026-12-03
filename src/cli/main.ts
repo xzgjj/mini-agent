@@ -6,7 +6,7 @@
  */
 import { UsageError, intFlag, parseArgv, textFlag } from './args.ts'
 import { authCommand } from './auth.ts'
-import { doctorCommand, modelCommand, sessionsCommand, updateCommand, whoamiCommand } from './commands.ts'
+import { contextCommand, doctorCommand, modelCommand, sessionsCommand, updateCommand, whoamiCommand } from './commands.ts'
 import { runPrint } from './print.ts'
 import { runRepl } from './repl.ts'
 import { runRpc } from './rpc.ts'
@@ -25,9 +25,12 @@ const HELP = `dsh-min — 零依赖终端 Agent（不装 DSH 也能跑）
 
 模式参数:
   -p, --print <文本>            单回合输入
-  -m, --model <provider/model>  模型路由
+  -m, --model <provider/model>  模型路由（默认 deepseek/deepseek-flash）
   --provider <名字>             deepseek | openai | 自定义
   --base-url <URL>              OpenAI 兼容 /v1 端点
+  --context-window <tokens>     上下文设置上限（默认 1M，按模型上限收窄）
+  --max-tokens <tokens>         单次输出上限（默认 256K）
+  --reasoning off|high|max      推理档位（默认 max）
   --permission ask|acceptEdits|plan|allow|deny   工具审批模式（默认 ask）
   --yolo                        等同 --permission allow（bypass）
   -s, --session <id>            继续已有会话（前缀可唯一匹配）
@@ -37,7 +40,8 @@ const HELP = `dsh-min — 零依赖终端 Agent（不装 DSH 也能跑）
 
 管理命令:
   sessions [list|show|rm|new]   会话
-  model [show|list|set]         模型与端点
+  model [show|list|set]         模型、上下文、输出与推理档位
+  context [show|set|reset]      手动上下文上限
   login | logout | whoami       凭据（复用 DSH 凭据文件）
   doctor [--json]               环境诊断
   update [--check]              升级指引
@@ -77,6 +81,8 @@ export async function main(argv: readonly string[]): Promise<number> {
         return await sessionsCommand(parsed)
       case 'model':
         return await modelCommand(parsed)
+      case 'context':
+        return await contextCommand(parsed)
       case 'doctor':
         return await doctorCommand(parsed)
       case 'update':

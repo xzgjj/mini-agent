@@ -14,7 +14,8 @@
 | 独立 Agent | 否 | `dsh-min` / `dsh-min.exe` | 自带 OpenAI 兼容 provider、工具、会话、TUI、凭据 |
 | 桥（兼容保留） | 是 | `dsh-min run --host <module>` | 把一轮消息送进 DSH 的 agent 循环，`turn/end` 结算 |
 
-独立路径的模型默认走 DeepSeek：`https://api.deepseek.com` + `deepseek-chat`，可被配置或参数覆盖。
+独立路径的模型默认走 DeepSeek：`https://api.deepseek.com` + `deepseek/deepseek-flash`
+（`DeepSeek-V4.1-Flash`，1M 上下文 / 256K 输出），可被配置或参数覆盖。
 
 ## 安装（四选一）
 
@@ -109,7 +110,8 @@ dsh-min --mode rpc             # stdin/stdout 协议，供编辑器/脚本接入
 | `-p, --print <text>` | 单回合 |
 | `--mode interactive\|json\|rpc` | 模式选择 |
 | `sessions [list\|show\|rm\|new]` | 会话浏览与删除 |
-| `model [show\|list\|set]` | 模型/端点 |
+| `model [show\|list\|set]` | 模型/端点/输出/推理 |
+| `context [show\|set\|reset]` | 手动上下文上限 |
 | `login / logout / whoami` | 凭据（DSH 共用） |
 | `doctor [--json]` | Node、配置、凭据来源、会话数、git |
 | `update [--check]` | 升级指引 |
@@ -120,12 +122,14 @@ dsh-min --mode rpc             # stdin/stdout 协议，供编辑器/脚本接入
 
 | 参数 | 默认 | 来源 |
 | --- | --- | --- |
-| `--model` | `deepseek-chat` | provider preset |
+| `--model` | `deepseek/deepseek-flash` | provider preset / `model set` |
 | `--base-url` | `https://api.deepseek.com` | provider preset |
 | `--permission` | `ask` | `ask`/`acceptEdits`/`plan`/`allow`/`deny`（也接受 `default`、`bypassPermissions` 别名） |
 | `--yolo` | 关 | 等同 `--permission allow`（bypass） |
 | `--timeout` | `1200000` ms | DSH 回合看门狗 `1_200_000` |
-| 上下文窗口 | 1M（min(1M, 模型上限)；预设模型 128K） | `contextWindow` / `DSH_MIN_CONTEXT_WINDOW` |
+| 上下文窗口 | 1M（min(设置, 模型上限)） | `contextWindow` / `DSH_MIN_CONTEXT_WINDOW` |
+| 输出上限 | 256K（min(设置, 模型上限)） | `maxTokens` / `DSH_MIN_MAX_TOKENS` |
+| 推理档位 | `max` | `reasoningEffort` / `DSH_MIN_REASONING` |
 | 流空闲超时 | `300000` ms | DSH stream-idle |
 | 凭据写锁 | `2000` ms | DSH credential store |
 

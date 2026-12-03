@@ -16,6 +16,7 @@ const ERROR_BODY_LIMIT = 4096
 interface WireMessage {
   role: string
   content: string | null
+  reasoning_content?: string
   tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[]
   tool_call_id?: string
 }
@@ -116,14 +117,23 @@ export class OpenAIProvider {
 
   /** Request body; only fields this runtime actually understands. */
   private body(messages: readonly ChatMessage[], tools: readonly ToolSchema[]): Record<string, unknown> {
+    const reasoning = this.config.provider === 'deepseek' ? this.reasoningFields() : {}
     return {
       model: this.config.model,
       messages: messages.map(toWire),
       stream: true,
       stream_options: { include_usage: true },
-      max_tokens: MAX_TOKENS,
+      max_tokens: this.config.maxTokens ?? MAX_TOKENS,
+      ...reasoning,
       ...(tools.length === 0 ? {} : { tools }),
     }
+  }
+
+  /** DSH DeepSeek mapping: max/high use `reasoning_effort`, off disables thinking. */
+  private reasoningFields(): Record<string, unknown> {
+    const effort = this.config.reasoningEffort ?? 'max'
+    if (effort === 'off') return { thinking: { type: 'disabled' } }
+    return { reasoning_effort: effort }
   }
 
   /** Map HTTP failures onto the small runtime vocabulary. */
@@ -147,6 +157,9 @@ function toWire(message: ChatMessage): WireMessage {
       type: 'function',
       function: { name: call.name, arguments: call.arguments },
     }))
+    if (message.reasoningContent !== undefined && message.reasoningContent !== '') {
+      wire.reasoning_content = message.reasoningContent
+    }
   }
   if (message.toolCallId !== undefined) wire.tool_call_id = message.toolCallId
   return wire

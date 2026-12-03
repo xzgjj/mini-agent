@@ -38,11 +38,18 @@ export async function createContext(parsed: ParsedArgs): Promise<CliContext> {
     model = modelFlag.slice(slash + 1)
   }
   const permission = parsePermission(readText(parsed, 'permission') ?? (parsed.flags.has('yolo') ? 'allow' : null))
+  const contextWindow = numberFlag(parsed, 'context-window')
+  const maxTokens = numberFlag(parsed, 'max-tokens')
+  const reasoningFlag = readText(parsed, 'reasoning')
+  const reasoning = reasoningFlag === null ? undefined : parseReasoning(reasoningFlag)
   const config = await loadConfig({
     ...(model === undefined ? {} : { model }),
     ...(provider === undefined ? {} : { provider }),
     ...(readText(parsed, 'base-url') === null ? {} : { baseUrl: readText(parsed, 'base-url')! }),
     ...(permission === null ? {} : { permission }),
+    ...(contextWindow === null ? {} : { contextWindow }),
+    ...(maxTokens === null ? {} : { maxTokens }),
+    ...(reasoning === undefined ? {} : { reasoningEffort: reasoning }),
   })
   if (config.apiKey === '') {
     throw new RuntimeError('AUTH', 'no API key: set DEEPSEEK_API_KEY / DSH_MIN_API_KEY, or run `dsh-min login`')
@@ -51,12 +58,32 @@ export async function createContext(parsed: ParsedArgs): Promise<CliContext> {
   const system = await buildSystemPrompt(cwd, permission ?? config.permission)
   return {
     config,
-    provider: new OpenAIProvider({ ...config.model, apiKey: config.apiKey }),
+    provider: new OpenAIProvider({
+      provider: config.model.provider,
+      baseUrl: config.model.baseUrl,
+      model: config.model.model,
+      apiKey: config.apiKey,
+      maxTokens: config.maxTokens,
+      reasoningEffort: config.reasoningEffort,
+    }),
     store: new SessionStore(),
     cwd,
     tools: DEFAULT_TOOLS,
     system,
   }
+}
+
+function numberFlag(parsed: ParsedArgs, name: string): number | null {
+  const raw = readText(parsed, name)
+  if (raw === null) return null
+  const value = Number(raw)
+  if (!Number.isInteger(value) || value < 1) throw new RuntimeError('CONFIG', `--${name} must be a positive integer`)
+  return value
+}
+
+function parseReasoning(raw: string): 'off' | 'high' | 'max' {
+  if (raw === 'off' || raw === 'high' || raw === 'max') return raw
+  throw new RuntimeError('CONFIG', '--reasoning must be off|high|max')
 }
 
 /** `ask|acceptEdits|plan|allow|deny` plus aliases; null means "use config". */

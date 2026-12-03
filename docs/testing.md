@@ -42,6 +42,16 @@
 
 桌面冒烟默认跳过，只有显式设置 `DESKTOP_E2E=1` 才启动 GUI；CLI e2e 不需要显示环境。
 
+## 模型与上下文的测试对应
+
+| 行为 | 测试 |
+|---|---|
+| 模型目录、1M 窗口、256K 输出、显示名 | `test/unit/context-window.test.ts` |
+| `config.json` 原子写回与手动上限重置 | `test/unit/config-generation.test.ts` |
+| DeepSeek 请求体：`max_tokens`、`thinking`/`reasoning_effort`、`reasoning_content` 回传 | `test/unit/provider-reasoning.test.ts` |
+| `dsh-min context set/show/reset` 的 CLI 接线 | `test/e2e/cli.test.ts`（`context` 用例） |
+| RPC `context.set` 持久化与 reset | `test/integration/rpc-chat.test.ts` |
+
 ## 层级选择指引
 
 - **单元（unit）**：单个函数/模块，依赖全部打桩。CI 每次提交必跑。

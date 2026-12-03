@@ -17,6 +17,8 @@ export interface ChatMessage {
   content: string | null
   toolCalls?: ToolCall[]
   toolCallId?: string
+  /** DeepSeek V4 requires this back on tool-call assistant turns only. */
+  reasoningContent?: string
 }
 
 export interface ToolSchema {
@@ -35,9 +37,14 @@ export interface Usage {
 }
 
 export interface ProviderConfig {
+  /** Provider route, used only for wire-specific options such as reasoning. */
+  provider?: string
   baseUrl: string
   apiKey: string
   model: string
+  /** Per-request output cap; omitted keeps the adapter's 4096 fallback. */
+  maxTokens?: number
+  reasoningEffort?: 'off' | 'high' | 'max'
   /** Extra request headers, e.g. an organization id. */
   headers?: Record<string, string>
 }

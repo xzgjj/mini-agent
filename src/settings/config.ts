@@ -20,17 +20,25 @@ export interface ModelConfig {
   model: string
 }
 
+/** Reasoning modes exposed by the current DeepSeek V4.1 route. */
+export type ReasoningEffort = 'off' | 'high' | 'max'
+
 interface FileConfig {
   model?: Partial<ModelConfig>
   permission?: PermissionMode
   theme?: string
   /** Upper bound for the context budget; the model's own limit still wins. */
   contextWindow?: number
+  /** Per-request output cap; the model's own cap still wins. */
+  maxTokens?: number
+  reasoningEffort?: ReasoningEffort
 }
 
 export interface ResolvedConfig {
   home: string
   model: ModelConfig
+  /** Human label for the selected catalog row, e.g. DeepSeek-V4.1-Flash. */
+  modelLabel: string
   permission: PermissionMode
   apiKey: string
   theme: string
@@ -38,30 +46,37 @@ export interface ResolvedConfig {
   contextWindowLimit: number
   /** Effective budget: min(config, model max). */
   contextWindow: number
+  /** Configured output cap before the model limit is applied. */
+  maxTokensLimit: number
+  /** Effective output cap: min(config, model max). */
+  maxTokens: number
+  reasoningEffort: ReasoningEffort
 }
 
-/** One model preset with the vendor's context ceiling. */
+/** One model preset with the vendor's context and output ceiling. */
 interface ModelPreset {
   name: string
+  label: string
   contextWindow: number
+  maxTokens: number
 }
 
-/** Provider presets; DeepSeek is the default because this project grew out of DSH. */
+/** Provider presets; DeepSeek V4.1 Flash is the current default. */
 export const PROVIDERS: Readonly<Record<string, { baseUrl: string; model: string; models: readonly ModelPreset[] }>> = {
   deepseek: {
     baseUrl: 'https://api.deepseek.com',
-    model: 'deepseek-chat',
+    model: 'deepseek-flash',
     models: [
-      { name: 'deepseek-chat', contextWindow: 128_000 },
-      { name: 'deepseek-reasoner', contextWindow: 128_000 },
+      { name: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash', contextWindow: 1_000_000, maxTokens: 256_000 },
+      { name: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro', contextWindow: 1_000_000, maxTokens: 256_000 },
     ],
   },
   openai: {
     baseUrl: 'https://api.openai.com',
     model: 'gpt-4o-mini',
     models: [
-      { name: 'gpt-4o-mini', contextWindow: 128_000 },
-      { name: 'gpt-4o', contextWindow: 128_000 },
+      { name: 'gpt-4o-mini', label: 'GPT-4o mini', contextWindow: 128_000, maxTokens: 16_384 },
+      { name: 'gpt-4o', label: 'GPT-4o', contextWindow: 128_000, maxTokens: 16_384 },
     ],
   },
 }
@@ -69,24 +84,51 @@ export const PROVIDERS: Readonly<Record<string, { baseUrl: string; model: string
 /** Default cap the user asked for; a smaller model limit overrides it. */
 export const DEFAULT_CONTEXT_WINDOW = 1_000_000
 
+/** Output budget aligned with the DSH DeepSeek adapter default. */
+export const DEFAULT_MAX_TOKENS = 256_000
+
+/** DSH's current desktop default; `off` and `high` remain selectable. */
+const DEFAULT_REASONING_EFFORT: ReasoningEffort = 'max'
+
 /** min(configured, model max); unknown model keeps the configured cap. */
 export function effectiveContextWindow(configured: number, modelMax: number | null): number {
   if (modelMax === null || modelMax <= 0) return configured
   return Math.min(configured, modelMax)
 }
 
+/** min(configured, model max); unknown model keeps the configured cap. */
+export function effectiveMaxTokens(configured: number, modelMax: number | null): number {
+  if (modelMax === null || modelMax <= 0) return configured
+  return Math.min(configured, modelMax)
+}
+
 /** Vendor ceiling for one model, or null for custom/unknown models. */
 export function modelWindow(provider: string, model: string): number | null {
-  const preset = PROVIDERS[provider]?.models.find(entry => entry.name === model)
-  return preset?.contextWindow ?? null
+  return presetFor(provider, model)?.contextWindow ?? null
+}
+
+/** Per-request output ceiling for one model, or null for unknown models. */
+export function modelMaxTokens(provider: string, model: string): number | null {
+  return presetFor(provider, model)?.maxTokens ?? null
+}
+
+/** Display label for one catalog row; custom ids are shown as-is. */
+export function modelLabel(provider: string, model: string): string {
+  return presetFor(provider, model)?.label ?? model
+}
+
+function presetFor(provider: string, model: string): ModelPreset | undefined {
+  return PROVIDERS[provider]?.models.find(entry => entry.name === model)
 }
 
 /** One row of the `/model` picker; ordered provider-major like `model list`. */
 export interface ModelChoice {
   provider: string
   model: string
+  modelLabel: string
   baseUrl: string
   contextWindow: number | null
+  maxTokens: number | null
   label: string
 }
 
@@ -98,8 +140,10 @@ export function modelChoices(): ModelChoice[] {
       rows.push({
         provider,
         model: model.name,
+        modelLabel: model.label,
         baseUrl: preset.baseUrl,
         contextWindow: model.contextWindow,
+        maxTokens: model.maxTokens,
         label: `${provider}/${model.name}`,
       })
     }
@@ -133,7 +177,15 @@ async function readFileConfig(home = homeDir()): Promise<FileConfig> {
 }
 
 /** Merge all layers into one resolved view. */
-export async function loadConfig(overrides: { model?: string; baseUrl?: string; provider?: string; permission?: PermissionMode } = {}): Promise<ResolvedConfig> {
+export async function loadConfig(overrides: {
+  model?: string
+  baseUrl?: string
+  provider?: string
+  permission?: PermissionMode
+  contextWindow?: number
+  maxTokens?: number
+  reasoningEffort?: ReasoningEffort
+} = {}): Promise<ResolvedConfig> {
   const file = await readFileConfig()
   const provider = overrides.provider ?? file.model?.provider ?? process.env['DSH_MIN_PROVIDER'] ?? 'deepseek'
   const preset = PROVIDERS[provider]
@@ -144,17 +196,47 @@ export async function loadConfig(overrides: { model?: string; baseUrl?: string; 
   const permission = normalizePermission(
     overrides.permission ?? file.permission ?? process.env['DSH_MIN_PERMISSION'],
   )
-  const limitRaw = Number(process.env['DSH_MIN_CONTEXT_WINDOW'] ?? file.contextWindow ?? DEFAULT_CONTEXT_WINDOW)
-  const contextWindowLimit = Number.isFinite(limitRaw) && limitRaw >= 8_000 ? Math.floor(limitRaw) : DEFAULT_CONTEXT_WINDOW
+  const contextRaw = overrides.contextWindow ?? numberFromEnv('DSH_MIN_CONTEXT_WINDOW') ?? file.contextWindow ?? DEFAULT_CONTEXT_WINDOW
+  const contextWindowLimit = validPositive(contextRaw, DEFAULT_CONTEXT_WINDOW, 8_000)
+  const maxRaw = overrides.maxTokens ?? numberFromEnv('DSH_MIN_MAX_TOKENS') ?? file.maxTokens ?? DEFAULT_MAX_TOKENS
+  const maxTokensLimit = validPositive(maxRaw, DEFAULT_MAX_TOKENS, 256)
+  const reasoningEffort = normalizeReasoning(
+    overrides.reasoningEffort ?? file.reasoningEffort ?? process.env['DSH_MIN_REASONING'],
+    provider,
+  )
   return {
     home: homeDir(),
     model: { provider, baseUrl, model },
+    modelLabel: modelLabel(provider, model),
     permission,
     apiKey: await resolveApiKey(provider),
     theme: file.theme ?? 'dsh',
     contextWindowLimit,
     contextWindow: effectiveContextWindow(contextWindowLimit, modelWindow(provider, model)),
+    maxTokensLimit,
+    maxTokens: effectiveMaxTokens(maxTokensLimit, modelMaxTokens(provider, model)),
+    reasoningEffort,
   }
+}
+
+function numberFromEnv(name: string): number | null {
+  const raw = process.env[name]
+  if (raw === undefined || raw.trim() === '') return null
+  const value = Number(raw)
+  return Number.isFinite(value) ? value : null
+}
+
+/** Guard config values once; invalid input falls back instead of shipping nonsense. */
+function validPositive(value: number, fallback: number, min: number): number {
+  return Number.isFinite(value) && value >= min ? Math.floor(value) : fallback
+}
+
+/** One normalization point for reasoning modes. */
+function normalizeReasoning(raw: string | undefined, provider: string): ReasoningEffort {
+  if (provider !== 'deepseek') return 'off'
+  if (raw === 'off' || raw === 'high' || raw === 'max') return raw
+  if (raw === undefined || raw === '') return DEFAULT_REASONING_EFFORT
+  throw new RuntimeError('CONFIG', `invalid reasoning "${raw}" (off|high|max)`)
 }
 
 /** One normalization point for CLI flags, config.json and environment. */
@@ -184,8 +266,34 @@ export async function apiKeyFor(provider: string, cwd = process.cwd()): Promise<
 /** Persist a model selection, preserving unrelated keys. */
 export async function saveModel(model: Partial<ModelConfig>, home = homeDir()): Promise<void> {
   const current = await readFileConfig(home)
-  const next: FileConfig = { ...current, model: { ...current.model, ...model } }
-  await writeAtomic(configPath(home), `${JSON.stringify(next, null, 2)}\n`)
+  await writeConfig(home, { ...current, model: { ...current.model, ...model } })
+}
+
+/** Persist a manual context ceiling; omitted values stay untouched. */
+export async function saveContextWindow(contextWindow: number, home = homeDir()): Promise<void> {
+  const current = await readFileConfig(home)
+  await writeConfig(home, { ...current, contextWindow: Math.floor(contextWindow) })
+}
+
+/** Forget a manual context ceiling so the 1M default applies again. */
+export async function clearContextWindow(home = homeDir()): Promise<void> {
+  const current = await readFileConfig(home)
+  const rest = { ...current }
+  delete rest.contextWindow
+  await writeConfig(home, rest)
+}
+
+/** Persist output and reasoning defaults; `reasoningEffort` is validated by loadConfig. */
+export async function saveGeneration(
+  values: { maxTokens?: number; reasoningEffort?: ReasoningEffort },
+  home = homeDir(),
+): Promise<void> {
+  const current = await readFileConfig(home)
+  await writeConfig(home, { ...current, ...values })
+}
+
+async function writeConfig(home: string, config: FileConfig): Promise<void> {
+  await writeAtomic(configPath(home), `${JSON.stringify(config, null, 2)}\n`)
 }
 
 /** Write via temp+rename so a crash cannot leave half a config. */

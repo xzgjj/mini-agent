@@ -7,17 +7,30 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { it } from 'node:test'
-import { resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..', '..')
 const CLI = resolve(ROOT, 'src/cli.ts')
+const MAIN = resolve(ROOT, 'bin/dsh-min.mjs')
 
 /** Run the CLI and return its status plus both streams. */
-function cli(args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(process.execPath, ['--experimental-strip-types', CLI, ...args], {
+function cli(args: string[], env: NodeJS.ProcessEnv = {}): { status: number | null; stdout: string; stderr: string } {
+  return run(CLI, args, env)
+}
+
+/** Run the real `dsh-min` entry, which routes the typed CLI commands. */
+function dsh(args: string[], env: NodeJS.ProcessEnv = {}): { status: number | null; stdout: string; stderr: string } {
+  return run(MAIN, args, env)
+}
+
+function run(entry: string, args: string[], env: NodeJS.ProcessEnv): { status: number | null; stdout: string; stderr: string } {
+  const result = spawnSync(process.execPath, ['--experimental-strip-types', entry, ...args], {
     cwd: ROOT,
     encoding: 'utf8',
+    env: { ...process.env, ...env },
   })
   return { status: result.status, stdout: result.stdout, stderr: result.stderr }
 }
@@ -72,6 +85,26 @@ it('run --json returns the projected turn', () => {
   assert.equal(output.usage.contextWindow, 128_000)
   assert.equal(output.questionsAsked, 0)
   assert.match(output.reply, /已连通/)
+})
+
+it('context set/show/reset round-trips through config.json', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-e2e-context-'))
+  const env = { DSH_MIN_HOME: home, DSH_MIN_API_KEY: 'test-key' }
+  try {
+    const set = dsh(['context', 'set', '64000'], env)
+    assert.equal(set.status, 0, set.stderr)
+    const show = dsh(['context', 'show', '--json'], env)
+    assert.equal(show.status, 0, show.stderr)
+    const payload = JSON.parse(show.stdout) as { contextWindowLimit: number; contextWindow: number }
+    assert.equal(payload.contextWindowLimit, 64_000)
+    assert.equal(payload.contextWindow, 64_000)
+    const reset = dsh(['context', 'reset'], env)
+    assert.equal(reset.status, 0, reset.stderr)
+    const after = JSON.parse(dsh(['context', 'show', '--json'], env).stdout) as { contextWindowLimit: number }
+    assert.equal(after.contextWindowLimit, 1_000_000)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
 })
 
 /** `ask --request` fixture: two questions, one skipping. */

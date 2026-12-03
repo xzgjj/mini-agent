@@ -27,10 +27,14 @@ import { toolsForPermission } from '../runtime/tools.ts'
 import type { ChatMessage, PermissionMode, PermissionRequest, PlanApproval } from '../runtime/types.ts'
 import {
   apiKeyFor,
+  clearContextWindow,
+  DEFAULT_CONTEXT_WINDOW,
   effectiveContextWindow,
   modelChoices,
+  saveContextWindow,
   saveModel,
   type ModelConfig,
+  type ReasoningEffort,
   type ResolvedConfig,
 } from '../settings/config.ts'
 import { VERSION } from '../version.ts'
@@ -65,7 +69,16 @@ type ChatEvent =
   | { type: 'turn-start'; turnId: string }
   | { type: 'turn-end'; turnId: string; text: string; steps: number; toolCalls: number }
   | { type: 'turn-error'; turnId: string; code: string; message: string }
-  | { type: 'config'; model: ModelConfig; permission: PermissionMode; contextWindow: number; contextWindowLimit: number }
+  | {
+      type: 'config'
+      model: ModelConfig
+      modelLabel: string
+      permission: PermissionMode
+      contextWindow: number
+      contextWindowLimit: number
+      maxTokens: number
+      reasoningEffort: ReasoningEffort
+    }
 
 /** Serve RPC until stdin closes or `shutdown`. */
 export async function runRpc(parsed: ParsedArgs): Promise<number> {
@@ -89,6 +102,21 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   const needContext = (): CliContext => {
     if (context === null) throw new RuntimeError('CONFIG', 'call initialize first')
     return context
+  }
+
+  /** One config frame shape for model/context switches and desktop state. */
+  const emitConfig = (): void => {
+    const ctx = needContext()
+    event({
+      type: 'config',
+      model: ctx.config.model,
+      modelLabel: ctx.config.modelLabel,
+      permission,
+      contextWindow: ctx.config.contextWindow,
+      contextWindowLimit: ctx.config.contextWindowLimit,
+      maxTokens: ctx.config.maxTokens,
+      reasoningEffort: ctx.config.reasoningEffort,
+    })
   }
 
   /** Session rewrites and compaction must not race an active turn. */
@@ -138,12 +166,39 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     ctx.config = {
       ...ctx.config,
       model: { provider: choice.provider, model: choice.model, baseUrl: choice.baseUrl },
+      modelLabel: choice.modelLabel,
       apiKey,
       contextWindow: effectiveContextWindow(ctx.config.contextWindowLimit, choice.contextWindow),
+      maxTokens: Math.min(ctx.config.maxTokensLimit, choice.maxTokens ?? ctx.config.maxTokensLimit),
     } satisfies ResolvedConfig
-    ctx.provider = new OpenAIProvider({ ...ctx.config.model, apiKey })
-    event({ type: 'config', model: ctx.config.model, permission, contextWindow: ctx.config.contextWindow, contextWindowLimit: ctx.config.contextWindowLimit })
+    ctx.provider = new OpenAIProvider({
+      ...ctx.config.model,
+      apiKey,
+      maxTokens: ctx.config.maxTokens,
+      reasoningEffort: choice.provider === 'deepseek' ? ctx.config.reasoningEffort : 'off',
+    })
+    emitConfig()
     return { model: ctx.config.model, contextWindow: ctx.config.contextWindow, contextWindowLimit: ctx.config.contextWindowLimit }
+  }
+
+  const setContext = async (raw: string, reset: boolean): Promise<{ contextWindow: number; contextWindowLimit: number }> => {
+    requireIdle('context switch')
+    const ctx = needContext()
+    if (reset) {
+      await clearContextWindow()
+    } else {
+      const value = Number(raw)
+      if (!Number.isInteger(value) || value < 8_000) throw new RuntimeError('CONFIG', 'context needs an integer >= 8000')
+      await saveContextWindow(value)
+    }
+    const limit = reset ? DEFAULT_CONTEXT_WINDOW : Number(raw)
+    ctx.config = {
+      ...ctx.config,
+      contextWindowLimit: limit,
+      contextWindow: effectiveContextWindow(limit, modelChoices().find(row => row.provider === ctx.config.model.provider && row.model === ctx.config.model.model)?.contextWindow ?? null),
+    } satisfies ResolvedConfig
+    emitConfig()
+    return { contextWindow: ctx.config.contextWindow, contextWindowLimit: ctx.config.contextWindowLimit }
   }
 
   const compact = async (focus: string, reason: string): Promise<{ ok: boolean; summary: string; tokens: number }> => {
@@ -288,12 +343,15 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
               name: 'dsh-min',
               version: VERSION,
               model: context.config.model,
+              modelLabel: context.config.modelLabel,
               permission,
               cwd: context.cwd,
               session: sessionId,
               messages,
               contextWindow: context.config.contextWindow,
               contextWindowLimit: context.config.contextWindowLimit,
+              maxTokens: context.config.maxTokens,
+              reasoningEffort: context.config.reasoningEffort,
               tools: toolsForPermission(permission).map(tool => tool.function.name),
             },
           })
@@ -345,6 +403,9 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
           requireIdle('model switch')
           send({ id, result: await setModel(String(params['value'] ?? '')) })
           break
+        case 'context.set':
+          send({ id, result: await setContext(String(params['value'] ?? ''), params['reset'] === true) })
+          break
         case 'session.new':
           requireIdle('new session')
           send({ id, result: { session: await newSession(), messages } })
@@ -384,7 +445,20 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         }
         case 'config.get': {
           const ctx = needContext()
-          send({ id, result: { model: ctx.config.model, permission, cwd: ctx.cwd, session: sessionId, contextWindow: ctx.config.contextWindow, contextWindowLimit: ctx.config.contextWindowLimit } })
+          send({
+            id,
+            result: {
+              model: ctx.config.model,
+              modelLabel: ctx.config.modelLabel,
+              permission,
+              cwd: ctx.cwd,
+              session: sessionId,
+              contextWindow: ctx.config.contextWindow,
+              contextWindowLimit: ctx.config.contextWindowLimit,
+              maxTokens: ctx.config.maxTokens,
+              reasoningEffort: ctx.config.reasoningEffort,
+            },
+          })
           break
         }
         case 'compact': {

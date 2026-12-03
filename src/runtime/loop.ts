@@ -82,6 +82,10 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
         role: 'assistant',
         content: result.content === '' ? null : result.content,
         ...(result.toolCalls.length === 0 ? {} : { toolCalls: result.toolCalls }),
+        // DeepSeek requires reasoning_content only when this turn carries tool calls.
+        ...(result.toolCalls.length === 0 || result.reasoning === ''
+          ? {}
+          : { reasoningContent: result.reasoning }),
       })
 
       if (result.toolCalls.length === 0) {

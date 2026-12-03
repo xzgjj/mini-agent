@@ -119,6 +119,43 @@ function slowSse(res: ServerResponse, text: string): void {
   }, 800)
 }
 
+test('context.set 持久化手动上限，context.set reset 删除它', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-context-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-context-cwd-'))
+  dirs.push(home, workspace)
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      USERPROFILE: home,
+      HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'deepseek',
+      DSH_MIN_MODEL: 'test-model',
+      DSH_MIN_BASE_URL: 'http://127.0.0.1:9',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  children.push(child)
+  const client = new Client(child)
+  await client.request('initialize', { permission: 'ask', newSession: true })
+
+  const set = await client.request('context.set', { value: 64_000 })
+  assert.equal(set.contextWindow, 64_000)
+  assert.equal(set.contextWindowLimit, 64_000)
+  const frame = await client.waitEvent(event => event.type === 'config')
+  assert.equal(frame.maxTokens, 256_000)
+
+  const raw = JSON.parse(await readFile(join(home, 'config.json'), 'utf8')) as Record<string, unknown>
+  assert.equal(raw['contextWindow'], 64_000)
+
+  const reset = await client.request('context.set', { reset: true })
+  assert.equal(reset.contextWindow, 1_000_000)
+  assert.equal((JSON.parse(await readFile(join(home, 'config.json'), 'utf8')) as Record<string, unknown>)['contextWindow'], undefined)
+})
+
 test('流式回复 → 会话落盘 → 工具审批 → 工具执行', async () => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-home-'))
   const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-cwd-'))
