@@ -12,6 +12,7 @@
  *    `paint` leaves the cursor inside the input box for IME anchoring.
  */
 import type { ParsedArgs } from '../cli/args.ts'
+import { textFlag } from '../cli/args.ts'
 import { buildSystemPrompt, createContext } from '../cli/context.ts'
 import { describeError, isRuntimeError } from '../runtime/errors.ts'
 import { runLoop, type LoopEvent } from '../runtime/loop.ts'
@@ -43,6 +44,7 @@ class TuiApp {
   private readonly out = process.stdout
   private readonly input = process.stdin
   private readonly context: Awaited<ReturnType<typeof createContext>>
+  private readonly parsed: ParsedArgs
   private model: ModelConfig
   private provider: OpenAIProvider
   private messages: ChatMessage[] = []
@@ -68,22 +70,35 @@ class TuiApp {
 
   constructor(context: Awaited<ReturnType<typeof createContext>>, parsed: ParsedArgs) {
     this.context = context
+    this.parsed = parsed
     this.model = context.config.model
     this.provider = context.provider
     this.permission = parsed.flags.has('yolo') ? 'allow' : context.config.permission
     this.keyConfigured = context.config.apiKey !== ''
   }
 
-  /** Boot the screen and enter the read loop. */
+  /** Boot the screen, restore an optional session, then enter the read loop. */
   async run(): Promise<void> {
-    const meta = await this.context.store.create({ cwd: this.context.cwd, model: this.model.model })
-    this.sessionId = meta.id
-    this.messages = [this.context.system]
+    const system = await buildSystemPrompt(this.context.cwd, this.permission)
+    const resume = textFlag(this.parsed, 'session')
+    const stored = resume === null ? null : await this.context.store.load(resume)
+    if (stored === null) {
+      const meta = await this.context.store.create({ cwd: this.context.cwd, model: this.model.model })
+      this.sessionId = meta.id
+      this.messages = [system]
+    } else {
+      this.sessionId = stored.meta.id
+      this.messages = resumeMessages(system, stored.messages)
+    }
     this.input.setRawMode(true)
     this.input.resume()
     this.input.setEncoding('utf8')
     this.out.write('\u001B[?25h\u001B[?2004h')
     this.commit({ role: 'system', text: `dsh-min ${this.model.model} · ${this.context.cwd}\n${HELP}` })
+    if (stored !== null) {
+      this.commit({ role: 'system', text: `已恢复会话 ${stored.meta.id}（${String(stored.messages.length)} 条消息）` })
+      for (const message of stored.messages) this.commitStored(message)
+    }
     this.input.on('data', (chunk: string) => this.onData(chunk))
     this.out.on('resize', () => this.repaint())
     await new Promise<void>(resolve => {
@@ -557,6 +572,12 @@ class TuiApp {
     this.paint()
   }
 
+  /** Replay a stored message without touching the live model history again. */
+  private commitStored(message: ChatMessage): void {
+    const role = message.role === 'system' ? 'system' : message.role
+    this.commit({ role, text: message.content ?? '' })
+  }
+
   /** Coalesce streaming redraws to a 32 ms frame. */
   private schedulePaint(): void {
     if (this.paintTimer !== null) return
@@ -643,8 +664,12 @@ class TuiApp {
   }
 }
 
-/** Entry point used by `main` when stdin/stdout are TTYs. */
-export async function runTui(parsed: ParsedArgs): Promise<number> {
+/** System prompt is rebuilt for the current mode; stored turns follow it. */
+export function resumeMessages(system: ChatMessage, stored: readonly ChatMessage[]): ChatMessage[] {
+  return [system, ...stored.filter(message => message.role !== 'system')]
+}
+
+/** Entry point used by `main` when stdin/stdout are TTYs. */export async function runTui(parsed: ParsedArgs): Promise<number> {
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return 2
   const context = await createContext(parsed)
   const app = new TuiApp(context, parsed)
