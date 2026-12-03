@@ -13,6 +13,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { CHANNELS, SESSION_ID, assertApproval, assertModelValue, assertPermissionMode, assertPrompt, assertSessionId, assertTitle, assertWorkspaceId, assertWriteData } from './lib/contracts.mjs'
+import { completeFiles } from './lib/file-complete.mjs'
 import { AgentClient } from './lib/agent-client.mjs'
 import { CliBridge } from './lib/cli-bridge.mjs'
 import { authorizeDirectory } from './lib/paths.mjs'
@@ -134,6 +135,16 @@ function hardenWindow(target) {
 
 async function runSmoke() {
   await delay(1800)
+  const completion = process.env.DESKTOP_SMOKE_COMPLETION
+  if (completion !== undefined && completion !== '' && win !== null) {
+    await win.webContents.executeJavaScript(`(() => {
+      const input = document.getElementById('prompt')
+      input.value = ${JSON.stringify(completion)}
+      input.setSelectionRange(input.value.length, input.value.length)
+      input.dispatchEvent(new Event('input'))
+    })()`)
+    await delay(600)
+  }
   const prompt = process.env.DESKTOP_SMOKE_PROMPT
   if (prompt !== undefined && prompt !== '' && win !== null) {
     await win.webContents.executeJavaScript(`(() => {
@@ -162,7 +173,12 @@ async function probeUi() {
     trace: !document.getElementById('trace-view').hidden,
     live: document.getElementById('live-label').textContent,
     session: document.getElementById('chat-title').textContent,
-    error: document.querySelector('.system-row.is-danger')?.textContent ?? ''
+    error: document.querySelector('.system-row.is-danger')?.textContent ?? '',
+    completion: {
+      visible: !document.getElementById('composer-menu').hidden,
+      title: document.getElementById('composer-menu-title').textContent,
+      items: [...document.querySelectorAll('.composer-menu-item')].map(node => node.textContent)
+    }
   }))()`)
 }
 
@@ -242,6 +258,7 @@ function registerIpc() {
   handle(CHANNELS.appWorkspaceActivate, async payload => await workspaceActivate(payload))
   handle(CHANNELS.appWorkspaceReveal, async payload => await workspaceReveal(payload))
   handle(CHANNELS.appTrace, async payload => await trace(payload?.session))
+  handle(CHANNELS.fsComplete, async payload => await completeFiles(workspace, payload?.query))
   handle(CHANNELS.windowMinimize, () => { win?.minimize(); return { ok: true } })
   handle(CHANNELS.windowToggle, () => {
     if (win === null) return { ok: false }

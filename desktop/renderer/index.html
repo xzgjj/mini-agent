@@ -77,6 +77,10 @@
         </div>
 
         <div class="composer">
+          <div class="composer-menu" id="composer-menu" hidden>
+            <div class="composer-menu-title" id="composer-menu-title"></div>
+            <ul class="composer-menu-list" id="composer-menu-list"></ul>
+          </div>
           <textarea id="prompt" rows="1" placeholder="问 mini-agent，Enter 发送，Shift+Enter 换行"></textarea>
           <div class="composer-actions">
             <span class="composer-hint" id="composer-hint">Shift+Enter 换行 · Esc 停止</span>
@@ -184,6 +188,7 @@
 
   <script src="workspace-state.cjs"></script>
   <script src="chat-state.cjs"></script>
+  <script src="completion.cjs"></script>
   <script src="app.js"></script>
 </body>
 </html>

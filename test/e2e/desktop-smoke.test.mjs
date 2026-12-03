@@ -59,6 +59,14 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
     assert.equal(result.ui.trace, false)
   })
 
+  it('输入 @ 会打开工作区文件补全面板', async () => {
+    if (!existsSync(ELECTRON)) return
+    const result = parse(await smoke({ DESKTOP_SMOKE_COMPLETION: '@src' }))
+    assert.equal(result.ui.completion.visible, true)
+    assert.match(result.ui.completion.title, /@ 文件/u)
+    assert.ok(result.ui.completion.items.some(item => item.includes('src/')), `补全项：${result.ui.completion.items.join(',')}`)
+  })
+
   it('消息经 UI 发送后流式落成气泡并建立会话', async () => {
     if (!existsSync(ELECTRON)) return
     const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-home-'))

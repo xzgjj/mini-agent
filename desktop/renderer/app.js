@@ -8,6 +8,7 @@
 const api = window.miniAgent
 const Chat = window.ChatState
 const Workspaces = window.WorkspaceState
+const Completion = window.Completion
 const $ = id => document.getElementById(id)
 
 let state = Chat.emptyState()
@@ -17,6 +18,8 @@ let settings = null
 let workspace = ''
 let frame = null
 let traceVisible = false
+let completion = null
+let completionSeq = 0
 
 function toast(message, isError = false) {
   const node = $('toast')
@@ -260,8 +263,16 @@ async function sendPrompt() {
   const input = $('prompt')
   const text = input.value.trim()
   if (text === '' || state.busy) return
+  if (text.startsWith('/') && !text.includes(' ')) {
+    closeCompletion()
+    input.value = ''
+    autoGrow()
+    await executeSlash(text)
+    return
+  }
   input.value = ''
   autoGrow()
+  closeCompletion()
   state.lastError = null
   state.messages = [...state.messages, { id: `u${String(Date.now())}`, role: 'user', text }]
   state.busy = true
@@ -273,6 +284,135 @@ async function sendPrompt() {
     if (state.lastError === null) pushSystem(`发送失败：${errorText(error)}`, 'danger')
   } finally {
     input.focus()
+  }
+}
+
+/** Open/refresh the composer panel from the token under the caret. */
+function refreshCompletion(force = false) {
+  const input = $('prompt')
+  if (state.busy) {
+    closeCompletion()
+    return
+  }
+  const slash = Completion.slashToken(input.value, input.selectionStart)
+  if (slash !== null) {
+    const items = Completion.slashItems(slash.query)
+    if (items.length === 0) closeCompletion()
+    else showCompletion('slash', slash, items)
+    return
+  }
+  const token = Completion.atToken(input.value, input.selectionStart)
+  if (token === null) {
+    closeCompletion()
+    return
+  }
+  if (!force && completion !== null && completion.kind === 'file' && completion.token.start === token.start && completion.token.query === token.query) return
+  const seq = completionSeq + 1
+  completionSeq = seq
+  void api.fs.complete(token.query).then(result => {
+    if (seq !== completionSeq) return
+    const current = Completion.atToken(input.value, input.selectionStart)
+    if (current === null || current.start !== token.start || current.query !== token.query) return
+    const items = result?.items ?? []
+    if (items.length === 0) closeCompletion()
+    else showCompletion('file', token, items)
+  }).catch(() => closeCompletion())
+}
+
+function showCompletion(kind, token, items) {
+  completion = { kind, token, items, index: 0 }
+  renderCompletion()
+}
+
+function closeCompletion() {
+  completionSeq += 1
+  completion = null
+  renderCompletion()
+}
+
+function renderCompletion() {
+  const menu = $('composer-menu')
+  if (menu === null) return
+  menu.hidden = completion === null
+  if (completion === null) {
+    $('composer-menu-list').replaceChildren()
+    return
+  }
+  $('composer-menu-title').textContent = completion.kind === 'slash' ? '命令（↑↓ 选择 · Tab 补全 · Enter 执行）' : '@ 文件（↑↓ 选择 · Tab/Enter 插入）'
+  const nodes = completion.items.map((item, index) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = `composer-menu-item${index === completion.index ? ' is-active' : ''}`
+    button.textContent = item.name ?? item.path
+    if (item.description !== undefined) {
+      const hint = document.createElement('span')
+      hint.className = 'muted'
+      hint.textContent = item.description
+      button.append(hint)
+    }
+    button.addEventListener('mousedown', event => event.preventDefault())
+    button.addEventListener('click', () => {
+      applyCompletion(index, completion.kind === 'slash')
+    })
+    return button
+  })
+  $('composer-menu-list').replaceChildren(...nodes)
+}
+
+function moveCompletion(delta) {
+  if (completion === null) return false
+  completion.index = Math.max(0, Math.min(completion.items.length - 1, completion.index + delta))
+  renderCompletion()
+  return true
+}
+
+function applyCompletion(index = null, execute = false) {
+  if (completion === null) return
+  const item = completion.items[index ?? completion.index]
+  if (item === undefined) return
+  const input = $('prompt')
+  const before = input.value.slice(0, completion.token.start)
+  const after = input.value.slice(completion.token.end)
+  if (completion.kind === 'slash') {
+    const name = item.name
+    closeCompletion()
+    input.value = ''
+    autoGrow()
+    if (execute) void executeSlash(name)
+    else {
+      input.value = `${before}${Completion.applySlashToken(item)}${after}`
+      input.setSelectionRange(input.value.length, input.value.length)
+      input.focus()
+    }
+    return
+  }
+  const applied = Completion.applyFileToken(completion.token, item)
+  input.value = `${before}${applied.text}${after}`
+  const caret = before.length + applied.cursor
+  input.setSelectionRange(caret, caret)
+  input.focus()
+  closeCompletion()
+  if (applied.keepOpen) refreshCompletion()
+}
+
+async function executeSlash(command) {
+  const name = String(command).split(/\s+/u)[0]
+  if (name === '/help') pushSystem(`可用命令：${Completion.SLASH_COMMANDS.map(item => item.name).join(' · ')}`)
+  else if (name === '/new') await newSession()
+  else if (name === '/model' || name === '/permission') await openSettings()
+  else if (name === '/compact') await compact()
+  else if (name === '/trace') showView(traceVisible ? 'chat' : 'trace')
+  else if (name === '/tools') await showTools()
+  else if (name === '/exit') await api.window.close()
+  else toast(`未知命令：${name}`, true)
+}
+
+async function showTools() {
+  try {
+    const result = await api.cli.run('tools', [])
+    pushSystem(result.stdout || result.stderr || 'tools 无输出', result.code === 0 ? 'muted' : 'danger')
+  } catch (error) {
+    pushSystem(`读取工具失败：${errorText(error)}`, 'danger')
   }
 }
 
@@ -826,14 +966,51 @@ function bindChrome() {
 
 function bindComposer() {
   const input = $('prompt')
-  input.addEventListener('keydown', event => {
-    if (event.isComposing || event.keyCode === 229) return
-    if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey) {
-      event.preventDefault()
-      void sendPrompt()
-    }
+  input.addEventListener('keydown', onComposerKey)
+  input.addEventListener('input', () => {
+    autoGrow()
+    refreshCompletion()
   })
-  input.addEventListener('input', autoGrow)
+  input.addEventListener('click', () => refreshCompletion())
+}
+
+function onComposerKey(event) {
+  if (event.isComposing || event.keyCode === 229) return
+  if (handleOpenCompletion(event)) return
+  if (event.key === 'Tab') {
+    event.preventDefault()
+    refreshCompletion(true)
+    return
+  }
+  if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey) {
+    event.preventDefault()
+    void sendPrompt()
+  }
+}
+
+function handleOpenCompletion(event) {
+  if (completion === null) return false
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    event.preventDefault()
+    moveCompletion(event.key === 'ArrowUp' ? -1 : 1)
+    return true
+  }
+  if (event.key === 'Tab') {
+    event.preventDefault()
+    applyCompletion(null, false)
+    return true
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeCompletion()
+    return true
+  }
+  if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey) {
+    event.preventDefault()
+    applyCompletion(null, completion.kind === 'slash')
+    return true
+  }
+  return false
 }
 
 function autoGrow() {

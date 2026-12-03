@@ -25,8 +25,9 @@ test('Ctrl+J 是换行，不是提交', () => {
   assert.deepEqual(decodeKeys('\n'), [{ type: 'newline' }])
 })
 
-test('Shift+Tab 与 Home/End 的 VT 变体', () => {
+test('Shift+Tab 与 Home/End 的 VT 变体；Tab 单独识别', () => {
   assert.deepEqual(decodeKeys('\u001B[Z'), [{ type: 'shift-tab' }])
+  assert.deepEqual(decodeKeys('\t'), [{ type: 'tab' }])
   assert.deepEqual(decodeKeys('\u001B[1~\u001B[4~'), [{ type: 'home' }, { type: 'end' }])
 })
 

@@ -24,6 +24,7 @@ const CHANNELS = Object.freeze({
   agentSessionRename: 'desktop:agent:session:rename',
   agentTrace: 'desktop:agent:trace',
   agentEvent: 'desktop:agent:event',
+  fsComplete: 'desktop:fs:complete',
   cliRun: 'desktop:cli:run',
   cliLogin: 'desktop:cli:login',
   appState: 'desktop:app:state',
@@ -94,6 +95,9 @@ contextBridge.exposeInMainWorld('miniAgent', {
     remove: id => ipcRenderer.invoke(CHANNELS.appWorkspaceRemove, { id }),
     activate: payload => ipcRenderer.invoke(CHANNELS.appWorkspaceActivate, payload),
     reveal: id => ipcRenderer.invoke(CHANNELS.appWorkspaceReveal, { id })
+  },
+  fs: {
+    complete: query => ipcRenderer.invoke(CHANNELS.fsComplete, { query })
   },
   window: {
     minimize: () => ipcRenderer.invoke(CHANNELS.windowMinimize),

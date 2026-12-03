@@ -26,6 +26,7 @@ export const CHANNELS = Object.freeze({
   agentSessionRename: 'desktop:agent:session:rename',
   agentTrace: 'desktop:agent:trace',
   agentEvent: 'desktop:agent:event',
+  fsComplete: 'desktop:fs:complete',
   cliRun: 'desktop:cli:run',
   cliLogin: 'desktop:cli:login',
   appState: 'desktop:app:state',
@@ -89,6 +90,14 @@ export function assertModelValue(value) {
 export function assertTitle(value) {
   if (typeof value !== 'string' || value.trim() === '' || value.length > 80) throw new TypeError('invalid title')
   return value.trim()
+}
+
+/** Completion query is a short relative path fragment; NUL/control chars are refused. */
+export function assertCompletionQuery(value) {
+  if (typeof value !== 'string') throw new TypeError('completion query must be a string')
+  if (value.length > 200) throw new TypeError('completion query must be <= 200 chars')
+  if ([...value].some(char => { const code = char.codePointAt(0) ?? 0; return code < 32 || code === 127 })) throw new TypeError('completion query has control characters')
+  return value
 }
 
 const READ_COMMANDS = Object.freeze([

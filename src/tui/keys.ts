@@ -20,6 +20,7 @@ export type Key =
   | { type: 'ctrl-u' }
   | { type: 'ctrl-w' }
   | { type: 'shift-tab' }
+  | { type: 'tab' }
   | { type: 'escape' }
   | { type: 'paste'; text: string }
 
@@ -77,6 +78,9 @@ export function decodeKeys(chunk: string): Key[] {
     switch (char) {
       case '\r':
         keys.push({ type: 'enter' })
+        break
+      case '\t':
+        keys.push({ type: 'tab' })
         break
       case '\n':
         keys.push({ type: 'newline' })

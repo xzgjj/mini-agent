@@ -102,6 +102,11 @@ dsh-min --mode rpc             # stdin/stdout 协议，供编辑器/脚本接入
 
 非 TTY 环境不会假装能开 TUI：直接返回用法错误 2，提示改用 `-p` 或 `--mode rpc`。
 
+TUI 与桌面端共用同一套输入规则：行首或空白后输入 `@` 打开当前工作区的直接子项，
+含空格路径用 `@"..."` 插入；输入以 `/` 开头且未含空格时打开命令面板，`Tab` 补全、
+方向键选择、`Esc` 关闭。桌面端 `/` 面板执行 `/help`、`/new`、`/model`、`/permission`、
+`/compact`、`/trace`、`/tools`、`/exit`。
+
 ## 命令表（完整契约见 `docs/CLI.md`）
 
 | 命令 | 作用 |

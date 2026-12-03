@@ -8,6 +8,7 @@ import {
   CHANNELS,
   SESSION_ID,
   assertCliRun,
+  assertCompletionQuery,
   assertLoginStatus,
   assertSize,
   assertWriteData
@@ -51,6 +52,13 @@ describe('桌面 IPC 契约', () => {
     assert.equal(assertWriteData('hello'), 'hello')
     assert.throws(() => assertWriteData(42), /string/)
     assert.throws(() => assertWriteData('x'.repeat(64_001)), /too large/)
+  })
+
+  it('补全查询拒绝控制字符与超长片段', () => {
+    assert.equal(assertCompletionQuery('src/a'), 'src/a')
+    assert.throws(() => assertCompletionQuery('a\u0000b'), /control/)
+    assert.throws(() => assertCompletionQuery('x'.repeat(201)), /200/)
+    assert.throws(() => assertCompletionQuery(42), /string/)
   })
 
   it('会话 id 只接受十六进制', () => {

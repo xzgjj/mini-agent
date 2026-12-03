@@ -40,6 +40,7 @@ import {
   type ReasoningEffort,
 } from '../settings/config.ts'
 import { decodeKeys, type Key } from './keys.ts'
+import { applyFileToken, applySlashToken, atToken, fileItems, slashItems, slashToken, type CompletionItem, type CompletionToken } from './completion.ts'
 import { clearSequence, frameText, formatEntry, layoutLive, type StatusView, type TuiEntry } from './render.ts'
 
 const HELP = [
@@ -66,6 +67,8 @@ class TuiApp {
   private historyIndex = 0
   private overlay: { prompt: string; resolve: (value: boolean) => void } | null = null
   private menu: { choices: ModelChoice[]; index: number } | null = null
+  private completion: { kind: 'slash' | 'file'; token: CompletionToken; items: CompletionItem[]; index: number } | null = null
+  private completionSeq = 0
   private busy = false
   private tokens = 0
   private sessionId = ''
@@ -141,6 +144,10 @@ class TuiApp {
       return
     }
     this.ctrlCAt = 0
+    if (this.completion !== null && this.completionKey(key)) {
+      this.paint()
+      return
+    }
     if (this.menu !== null) {
       this.menuKey(key)
       return
@@ -208,14 +215,25 @@ class TuiApp {
       case 'shift-tab':
         this.cyclePermission()
         return
+      case 'tab':
+        this.refreshCompletion(true)
+        break
       default:
         break
+    }
+    if (key.type === 'text' || key.type === 'paste' || key.type === 'backspace' || key.type === 'delete' || key.type === 'left' || key.type === 'right' || key.type === 'home' || key.type === 'end') {
+      this.refreshCompletion()
     }
     this.paint()
   }
 
   /** Ctrl+C: dismiss, abort, clear, or arm exit — Claude Code's order. */
   private interrupt(): void {
+    if (this.completion !== null) {
+      this.completion = null
+      this.paint()
+      return
+    }
     if (this.menu !== null) {
       this.menu = null
       this.paint()
@@ -287,6 +305,8 @@ class TuiApp {
   private setInput(value: string, cursor = value.length): void {
     this.text = value
     this.cursor = Math.max(0, Math.min(cursor, value.length))
+    this.completion = null
+    this.completionSeq += 1
   }
 
   private insert(value: string): void {
@@ -670,6 +690,89 @@ class TuiApp {
     }
   }
 
+  /** Keys while the completion panel is open; text keys fall through after closing it. */
+  private completionKey(key: Key): boolean {
+    const completion = this.completion
+    if (completion === null) return false
+    if (key.type === 'up') {
+      completion.index = Math.max(0, completion.index - 1)
+      return true
+    }
+    if (key.type === 'down') {
+      completion.index = Math.min(completion.items.length - 1, completion.index + 1)
+      return true
+    }
+    if (key.type === 'enter' || key.type === 'tab') {
+      this.applyCompletion()
+      return true
+    }
+    if (key.type === 'escape') {
+      this.completion = null
+      return true
+    }
+    this.completion = null
+    return false
+  }
+
+  /** Open or refresh the slash/file panel for the token under the cursor. */
+  private refreshCompletion(force = false): void {
+    if (this.busy || this.overlay !== null) {
+      this.completion = null
+      return
+    }
+    const slash = slashToken(this.text, this.cursor)
+    if (slash !== null) {
+      const items = slashItems(slash.query)
+      this.setCompletion('slash', slash, items)
+      return
+    }
+    const file = atToken(this.text, this.cursor)
+    if (file === null) {
+      this.completion = null
+      return
+    }
+    if (!force && this.completion !== null && this.completion.kind === 'file' && this.completion.token.start === file.start && this.completion.token.query === file.query) return
+    const seq = this.completionSeq + 1
+    this.completionSeq = seq
+    void fileItems(this.context.cwd, file.query).then(items => {
+      if (seq !== this.completionSeq || this.closed) return
+      const current = atToken(this.text, this.cursor)
+      if (current === null || current.start !== file.start || current.query !== file.query) return
+      this.setCompletion('file', file, items)
+      this.schedulePaint()
+    })
+  }
+
+  private setCompletion(kind: 'slash' | 'file', token: CompletionToken, items: CompletionItem[]): void {
+    if (items.length === 0) {
+      this.completion = null
+      return
+    }
+    this.completion = { kind, token, items, index: 0 }
+  }
+
+  /** Replace the token with the selected candidate. Directories keep the panel open. */
+  private applyCompletion(): void {
+    const completion = this.completion
+    if (completion === null) return
+    const item = completion.items[completion.index]
+    if (item === undefined) return
+    const before = this.text.slice(0, completion.token.start)
+    const after = this.text.slice(completion.token.end)
+    if (completion.kind === 'slash') {
+      const inserted = applySlashToken(item)
+      this.text = `${before}${inserted}${after}`
+      this.cursor = before.length + inserted.length
+      this.completion = null
+      return
+    }
+    const applied = applyFileToken(completion.token, item)
+    this.text = `${before}${applied.text}${after}`
+    this.cursor = before.length + applied.cursor
+    this.completion = null
+    if (applied.keepOpen) this.refreshCompletion()
+  }
+
   private openModelMenu(): void {
     const choices = modelChoices()
     const index = Math.max(0, choices.findIndex(choice => choice.provider === this.model.provider && choice.model === this.model.model))
@@ -785,13 +888,19 @@ class TuiApp {
       cwd: this.context.cwd,
       busy: this.busy,
     }
-    const menu = this.menu === null
-      ? null
-      : {
-          title: '模型（↑↓ 选择 · Enter 切换 · Esc 取消）',
-          index: this.menu.index,
-          items: this.menu.choices.map(choice => `${choice.label}${choice.provider === this.model.provider && choice.model === this.model.model ? '  ← 当前' : ''}`),
+    const menu = this.completion !== null
+      ? {
+          title: this.completion.kind === 'slash' ? '命令（↑↓ 选择 · Tab/Enter 补全 · Esc 取消）' : '@ 文件（↑↓ 选择 · Tab/Enter 补全 · Esc 取消）',
+          index: this.completion.index,
+          items: this.completion.items.map(item => item.label),
         }
+      : this.menu === null
+        ? null
+        : {
+            title: '模型（↑↓ 选择 · Enter 切换 · Esc 取消）',
+            index: this.menu.index,
+            items: this.menu.choices.map(choice => `${choice.label}${choice.provider === this.model.provider && choice.model === this.model.model ? '  ← 当前' : ''}`),
+          }
     const layout = layoutLive({
       status,
       streaming: this.streaming,
@@ -825,6 +934,7 @@ class TuiApp {
 
   private exit(): void {
     this.abort?.abort()
+    void this.context.toolRuntime.dispose()
     this.closed = true
     this.input.pause()
     this.shutdown()
