@@ -2,11 +2,16 @@
   "$schema": "./node_modules/knip/schema.json",
   "entry": [
     "scripts/ci/*.mjs",
+    "scripts/*.mjs",
     "tests/**/*.test.mjs",
     "test/**/*.test.mjs",
+    "test/**/*.test.ts",
+    "src/index.ts",
+    "src/cli.ts",
+    "src/demo.ts",
     "vitest.config.ts",
     "eslint.config.mjs"
   ],
   "ignoreDependencies": ["globals"],
-  "ignore": []
+  "ignore": [".snapshots/**"]
 }

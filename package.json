@@ -1,28 +1,39 @@
 {
-  "name": "dsh-pi-agent",
-  "version": "0.0.1",
+  "name": "mini-agent",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22"
   },
-  "description": "基于 DeepSeek Harness 的自有 Agent 桌面产品（会话制 + 工件工作台）",
+  "description": "Minimal multi-turn agent bridge for DeepSeek Harness (dsh), with harness-tier tests and CI gates",
   "scripts": {
-    "test": "node --test \"test/**/*.test.mjs\" && vitest run",
+    "test": "node --test \"test/**/*.test.mjs\" && node --experimental-strip-types --test \"test/unit/**/*.test.ts\" \"test/contract/**/*.test.ts\" \"test/integration/**/*.test.ts\" \"test/e2e/**/*.test.ts\" && vitest run",
     "test:watch": "vitest",
+    "test:unit": "node --experimental-strip-types --test \"test/unit/**/*.test.ts\"",
+    "test:contract": "node --experimental-strip-types --test \"test/contract/**/*.test.ts\"",
+    "test:integration": "node --experimental-strip-types --test \"test/integration/**/*.test.ts\"",
+    "test:e2e": "node --experimental-strip-types --test \"test/e2e/**/*.test.ts\"",
+    "test:registry": "node scripts/ci/check-test-registry.mjs",
+    "test:ci": "vitest run tests/",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "unused": "knip",
     "check:docs": "node scripts/ci/check-doc-budget.mjs && node scripts/ci/check-doc-duplicates.mjs",
     "check:diff": "node scripts/ci/check-diff-budget.mjs",
     "check:guard": "node scripts/ci/check-protected-tests.mjs && node scripts/ci/check-protected-paths.mjs",
+    "check:syntax": "node scripts/check.mjs",
+    "check:agent": "node scripts/ci.mjs",
     "check": "npm run check:docs && npm run typecheck && npm run lint && npm run unused && npm run test:registry && npm run test",
-    "ci": "npm run check && npm run check:diff && npm run check:guard",
-    "test:registry": "node scripts/ci/check-test-registry.mjs",
-    "test:ci": "vitest run tests/"
+    "ci": "npm run check && npm run check:diff && npm run check:guard && npm run check:agent",
+    "demo": "node --experimental-strip-types src/demo.ts",
+    "cli": "node --experimental-strip-types src/cli.ts",
+    "snapshot": "node scripts/snapshot.mjs save",
+    "snapshots": "node scripts/snapshot.mjs list"
   },
   "devDependencies": {
     "@eslint/js": "^9.18.0",
+    "@types/node": "^22.10.0",
     "eslint": "^9.18.0",
     "globals": "^15.14.0",
     "knip": "^5.41.0",
@@ -35,13 +46,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/xzgjj/dsh-pi-agent.git"
+    "url": "git+https://github.com/xzgjj/mini-agent.git"
   },
-  "keywords": [],
-  "author": "",
-  "license": "MIT",
-  "bugs": {
-    "url": "https://github.com/xzgjj/dsh-pi-agent/issues"
-  },
-  "homepage": "https://github.com/xzgjj/dsh-pi-agent#readme"
+  "license": "MIT"
 }

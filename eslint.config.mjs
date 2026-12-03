@@ -2,10 +2,24 @@ import js from "@eslint/js";
 import globals from "globals";
 
 export default [
-  { ignores: ["node_modules/**", "coverage/**", "dist/**", ".workbuddy/**"] },
+  {
+    ignores: [
+      "node_modules/**",
+      "coverage/**",
+      "dist/**",
+      ".workbuddy/**",
+      ".snapshots/**",
+      // TypeScript 源码由 `tsc --noEmit` + knip + 四层测试把关；
+      // eslint 只承担 JS/CI 脚本的复杂度闸门（与 ci-config.codeQuality 一致）。
+      "src/**/*.ts",
+      "test/**/*.ts",
+      "tests/**/*.ts",
+      "scripts/**/*.ts",
+    ],
+  },
   js.configs.recommended,
   {
-    files: ["**/*.mjs", "**/*.ts"],
+    files: ["**/*.mjs"],
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: "module",

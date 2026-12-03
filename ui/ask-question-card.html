@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ask_user_question · 提问卡片</title>
+<style>
+  /* 零依赖：只用系统字体与内联样式，配色对齐截图（浅灰底、白色卡片、深色主按钮）。 */
+  :root {
+    --ink: #16181d;
+    --ink-soft: #4a4f59;
+    --ink-faint: #8b909b;
+    --line: #e8e9ee;
+    --card: #ffffff;
+    --slab: #f6f7f9;
+    --slab-on: #eef1ff;
+    --accent: #3b5bff;
+    --accent-weak: #e8ecff;
+    --primary: #16181d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 56px 20px 96px;
+    background: #f2f3f5;
+    color: var(--ink);
+    font: 14px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .card {
+    width: min(680px, 100%);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    padding: 22px 24px 18px;
+    box-shadow: 0 1px 2px rgba(16, 20, 32, .04), 0 12px 32px rgba(16, 20, 32, .06);
+  }
+  .eyebrow-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .eyebrow { color: var(--ink-faint); font-size: 13px; letter-spacing: .01em; }
+  .close {
+    border: 0; background: none; color: var(--ink-faint); cursor: pointer;
+    width: 28px; height: 28px; border-radius: 8px; font-size: 18px; line-height: 1;
+  }
+  .close:hover { background: var(--slab); color: var(--ink); }
+  .detail { margin: 10px 0 0; color: var(--ink-soft); font-size: 13px; white-space: pre-wrap; }
+  .title { margin: 10px 0 16px; font-size: 20px; line-height: 1.5; font-weight: 600; }
+  .options { display: grid; gap: 8px; }
+  .option {
+    display: grid; grid-template-columns: 26px 1fr; gap: 10px; align-items: start;
+    width: 100%; text-align: left; cursor: pointer;
+    padding: 12px 14px; border: 1px solid transparent; border-radius: 12px;
+    background: var(--slab); color: inherit; font: inherit;
+    transition: background .12s ease, border-color .12s ease;
+  }
+  .option:hover { background: #eff1f5; }
+  .option[aria-checked="true"] { background: var(--slab-on); border-color: #c9d2ff; }
+  .mark {
+    display: grid; place-items: center;
+    width: 26px; height: 26px; border-radius: 8px;
+    background: #e9ebf0; color: var(--ink-soft);
+    font-size: 12px; font-weight: 600;
+  }
+  .option[aria-checked="true"] .mark { background: var(--accent); color: #fff; }
+  .option.multi .mark { border-radius: 7px; }
+  .option.multi[aria-checked="true"] .mark::after { content: "✓"; font-size: 13px; }
+  .option.multi[aria-checked="true"] .mark-number { display: none; }
+  .label-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .label { font-size: 14px; font-weight: 600; }
+  .badge {
+    font-size: 11px; font-weight: 600; color: var(--accent);
+    background: var(--accent-weak); border-radius: 6px; padding: 1px 6px;
+  }
+  .desc { color: var(--ink-soft); font-size: 13px; margin-top: 2px; }
+  .custom-row {
+    display: flex; align-items: center; gap: 8px; margin-top: 10px;
+    padding: 10px 12px; border-radius: 12px; background: var(--slab);
+  }
+  .custom-row svg { width: 16px; height: 16px; flex: none; color: var(--ink-faint); }
+  .custom-row input {
+    flex: 1; border: 0; outline: 0; background: none; color: var(--ink); font: inherit;
+  }
+  .custom-row input::placeholder { color: var(--ink-faint); }
+  .error { color: #d14343; font-size: 12px; min-height: 18px; margin-top: 8px; }
+  .footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line);
+  }
+  .pager { display: flex; align-items: center; gap: 6px; color: var(--ink-faint); }
+  .pager button {
+    border: 0; background: none; color: var(--ink-faint); cursor: pointer;
+    width: 26px; height: 26px; border-radius: 8px; font-size: 15px;
+  }
+  .pager button:hover:not(:disabled) { background: var(--slab); color: var(--ink); }
+  .pager button:disabled { cursor: default; opacity: .35; }
+  .pager .index { font-size: 12px; min-width: 46px; text-align: center; }
+  .actions { display: flex; align-items: center; gap: 8px; }
+  .btn {
+    border-radius: 10px; padding: 9px 18px; font: inherit; font-size: 13px; cursor: pointer;
+    border: 1px solid var(--line); background: #fff; color: var(--ink);
+  }
+  .btn:hover { background: var(--slab); }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .btn.primary:hover { background: #262a33; }
+  .btn.ghost { border-color: transparent; background: none; }
+  .btn.ghost:hover { background: var(--slab); }
+  .trace {
+    width: min(680px, 100%); margin-top: 16px; padding: 14px 16px;
+    border-radius: 14px; background: #fff; border: 1px solid var(--line);
+    font: 12px/1.7 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--ink-soft);
+    white-space: pre-wrap; max-height: 220px; overflow: auto;
+  }
+  .trace strong { color: var(--ink); font-weight: 600; }
+</style>
+</head>
+<body>
+<div style="width:min(680px,100%)">
+  <div class="card" id="card" role="group" aria-live="polite"></div>
+  <div class="trace" id="trace"><strong>帧日志</strong>（与 host/apiproxy 的 question/* 帧同形）</div>
+</div>
+
+<script>
+/**
+ * 提问卡片：静态 HTML + 零依赖，行为对齐 Harness 的 QuestionComposer。
+ *
+ * 对外接口只有一个：window.askUserQuestions(questions, options) → Promise<{answers}>。
+ * questions 用协议原样（id / question / header / detail / options / multiSelect），
+ * 返回的 answers 也原样（跳过的题 selected: []），可直接交给 question broker。
+ */
+(function () {
+  'use strict'
+
+  const RECOMMENDED = [/\(Recommended\)$/i, /（推荐）$/]
+
+  /** 把 "(Recommended)" / "（推荐）" 从标签末尾摘掉，同时告诉调用方它是不是推荐项。 */
+  function parseRecommendedLabel(raw) {
+    for (const pattern of RECOMMENDED) {
+      if (pattern.test(raw)) {
+        const label = raw.replace(pattern, '').trim()
+        return { label: label === '' ? raw : label, recommended: true }
+      }
+    }
+    return { label: raw, recommended: false }
+  }
+
+  const state = {
+    questions: [],
+    drafts: new Map(),
+    index: 0,
+    settled: false,
+    onClose: null,
+    emit: null,
+  }
+
+  const el = {
+    card: document.getElementById('card'),
+    trace: document.getElementById('trace'),
+  }
+
+  function log(label, payload) {
+    const line = document.createElement('div')
+    line.textContent = label + ' ' + JSON.stringify(payload)
+    el.trace.appendChild(line)
+    if (typeof state.emit === 'function') state.emit(label, payload)
+  }
+
+  /** 一题的草稿：选中标签集合 + 自定义文本 + 是否已跳过。 */
+  function draftOf(question) {
+    if (!state.drafts.has(question.id)) state.drafts.set(question.id, { selected: [], custom: '', skipped: false })
+    return state.drafts.get(question.id)
+  }
+
+  /** 「有答案」：选了标签或填了自定义文本。 */
+  function isAnswered(question) {
+    const draft = draftOf(question)
+    return draft.selected.length > 0 || draft.custom.trim() !== ''
+  }
+
+  /** 「已了结」：有答案或已显式跳过；提交只认这一条，跳过才算真的跳过。 */
+  function isSettled(question) {
+    return isAnswered(question) || draftOf(question).skipped === true
+  }
+
+  function paint() {
+    const question = state.questions[state.index]
+    const total = state.questions.length
+    const draft = draftOf(question)
+    const multi = question.multiSelect === true
+    const hasOptions = Array.isArray(question.options) && question.options.length > 0
+
+    el.card.innerHTML = ''
+
+    const head = document.createElement('div')
+    head.className = 'eyebrow-row'
+    const eyebrow = document.createElement('div')
+    eyebrow.className = 'eyebrow'
+    eyebrow.textContent = question.header || '提问 · 等待回答'
+    const close = document.createElement('button')
+    close.className = 'close'
+    close.type = 'button'
+    close.setAttribute('aria-label', '放弃整组问题')
+    close.textContent = '✕'
+    close.onclick = () => finish(null)
+    head.append(eyebrow, close)
+    el.card.appendChild(head)
+
+    if (question.detail) {
+      const detail = document.createElement('div')
+      detail.className = 'detail'
+      detail.textContent = question.detail
+      el.card.appendChild(detail)
+    }
+
+    const title = document.createElement('div')
+    title.className = 'title'
+    title.textContent = question.question
+    el.card.appendChild(title)
+
+    const options = document.createElement('div')
+    options.className = 'options'
+    options.setAttribute('role', multi ? 'group' : 'radiogroup')
+    ;(question.options || []).forEach((option, position) => {
+      const parsed = parseRecommendedLabel(option.label)
+      const chosen = multi ? draft.selected.includes(option.label) : draft.selected[0] === option.label
+      const row = document.createElement('button')
+      row.type = 'button'
+      row.className = 'option' + (multi ? ' multi' : '')
+      row.setAttribute('role', multi ? 'checkbox' : 'radio')
+      row.setAttribute('aria-checked', chosen ? 'true' : 'false')
+      row.dataset.label = option.label
+
+      const mark = document.createElement('span')
+      mark.className = 'mark'
+      const number = document.createElement('span')
+      number.className = 'mark-number'
+      number.textContent = String(position + 1)
+      mark.appendChild(number)
+
+      const body = document.createElement('span')
+      const labelRow = document.createElement('span')
+      labelRow.className = 'label-row'
+      const label = document.createElement('span')
+      label.className = 'label'
+      label.textContent = parsed.label
+      labelRow.appendChild(label)
+      if (parsed.recommended) {
+        const badge = document.createElement('span')
+        badge.className = 'badge'
+        badge.textContent = '推荐'
+        labelRow.appendChild(badge)
+      }
+      body.appendChild(labelRow)
+      if (option.description) {
+        const desc = document.createElement('span')
+        desc.className = 'desc'
+        desc.textContent = option.description
+        body.appendChild(desc)
+      }
+
+      row.append(mark, body)
+      row.onclick = () => choose(question, option.label, multi)
+      options.appendChild(row)
+    })
+    el.card.appendChild(options)
+
+    if (hasOptions) {
+      const customRow = document.createElement('label')
+      customRow.className = 'custom-row'
+      customRow.innerHTML = pencilIcon()
+      const input = document.createElement('input')
+      input.type = 'text'
+      input.value = draft.custom
+      input.placeholder = '输入你的答案'
+      input.setAttribute('aria-label', '输入你的答案')
+      input.oninput = () => {
+        draft.custom = input.value
+        // 输入即作答：撤销跳过标记；单选下自定义与选项互斥，输入即清空选中。
+        draft.skipped = false
+        if (!multi && input.value.trim() !== '') {
+          draft.selected = []
+          for (const row of options.querySelectorAll('.option')) row.setAttribute('aria-checked', 'false')
+        }
+        clearError()
+      }
+      input.onkeydown = (event) => onEnter(event, () => next())
+      customRow.appendChild(input)
+      el.card.appendChild(customRow)
+    } else {
+      const area = document.createElement('textarea')
+      area.rows = 3
+      area.className = 'custom-row'
+      area.style.display = 'block'
+      area.style.width = '100%'
+      area.style.resize = 'vertical'
+      area.value = draft.custom
+      area.placeholder = '输入你的答案'
+      area.setAttribute('aria-label', '输入你的答案')
+      area.oninput = () => { draft.custom = area.value; draft.skipped = false; clearError() }
+      area.onkeydown = (event) => onEnter(event, () => next())
+      el.card.appendChild(area)
+      area.focus()
+    }
+
+    const error = document.createElement('div')
+    error.className = 'error'
+    error.id = 'ask-error'
+    el.card.appendChild(error)
+
+    const footer = document.createElement('div')
+    footer.className = 'footer'
+
+    const pager = document.createElement('div')
+    pager.className = 'pager'
+    const prev = document.createElement('button')
+    prev.type = 'button'
+    prev.textContent = '‹'
+    prev.setAttribute('aria-label', '上一题')
+    prev.disabled = state.index === 0
+    prev.onclick = () => go(state.index - 1)
+    const nextArrow = document.createElement('button')
+    nextArrow.type = 'button'
+    nextArrow.textContent = '›'
+    nextArrow.setAttribute('aria-label', '下一题')
+    nextArrow.disabled = state.index === total - 1
+    nextArrow.onclick = () => go(state.index + 1)
+    const index = document.createElement('span')
+    index.className = 'index'
+    index.textContent = (state.index + 1) + ' / ' + total
+    pager.append(prev, index, nextArrow)
+
+    const actions = document.createElement('div')
+    actions.className = 'actions'
+    const skip = document.createElement('button')
+    skip.type = 'button'
+    skip.className = 'btn'
+    skip.textContent = '跳过'
+    skip.onclick = () => skipCurrent()
+    const primary = document.createElement('button')
+    primary.type = 'button'
+    primary.className = 'btn primary'
+    primary.textContent = state.index === total - 1 ? '提交' : '下一题'
+    primary.onclick = () => next()
+    actions.append(skip, primary)
+
+    footer.append(pager, actions)
+    el.card.appendChild(footer)
+  }
+
+  function pencilIcon() {
+    return '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true">'
+      + '<path d="M11.2 2.3l2.5 2.5M3 13l.6-3.2 7-7 2.6 2.6-7 7L3 13z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>'
+  }
+
+  function clearError() {
+    const node = el.card.querySelector('#ask-error')
+    if (node) node.textContent = ''
+  }
+
+  function showError(message) {
+    const node = el.card.querySelector('#ask-error')
+    if (node) node.textContent = message
+  }
+
+  /** 选项点击：单选即自动前进，多选只切换。 */
+  function choose(question, label, multi) {
+    const draft = draftOf(question)
+    // 一旦作答就撤销「已跳过」，否则提交时会按跳过处理。
+    draft.skipped = false
+    if (multi) {
+      draft.selected = draft.selected.includes(label)
+        ? draft.selected.filter(item => item !== label)
+        : draft.selected.concat(label)
+      paint()
+      return
+    }
+    draft.selected = [label]
+    draft.custom = ''
+    paint()
+    if (state.index < state.questions.length - 1) {
+      setTimeout(() => { if (!state.settled) next() }, 140)
+    }
+  }
+
+  function go(target) {
+    if (target < 0 || target >= state.questions.length) return
+    state.index = target
+    paint()
+  }
+
+  /** 跳过当前题：记为「已跳过」后前进，末题直接提交整组。 */
+  function skipCurrent() {
+    const question = state.questions[state.index]
+    state.drafts.set(question.id, { selected: [], custom: '', skipped: true })
+    clearError()
+    if (state.index < state.questions.length - 1) {
+      state.index += 1
+      paint()
+      return
+    }
+    submit()
+  }
+
+  /** 未作答不许前进：留在本题并提示，与 error.unanswered 文案一致。 */
+  function next() {
+    const question = state.questions[state.index]
+    if (!isSettled(question)) {
+      showError('请选择一个选项或填写自定义答案。')
+      return
+    }
+    if (state.index < state.questions.length - 1) {
+      state.index += 1
+      paint()
+      return
+    }
+    submit()
+  }
+
+  /** 提交：跳过的题算已了结；真有漏答才跳回该题并提示 error.incomplete。 */
+  function submit() {
+    const missing = state.questions.findIndex(item => !isSettled(item))
+    if (missing !== -1) {
+      state.index = missing
+      paint()
+      showError('请先完成这道问题。')
+      return
+    }
+    finish(buildAnswers())
+  }
+
+  /** 组答案：跳过的题 selected: []；单选填了自定义文本时 selected 也为空。 */
+  function buildAnswers() {
+    return state.questions.map(question => {
+      const draft = draftOf(question)
+      const multi = question.multiSelect === true
+      const custom = draft.custom.trim()
+      const answer = { id: question.id, selected: [] }
+      if (multi) {
+        answer.selected = draft.selected.slice()
+        if (custom !== '') answer.custom = custom
+        return answer
+      }
+      if (draft.selected.length > 0) {
+        answer.selected = [draft.selected[0]]
+        return answer
+      }
+      if (custom !== '') answer.custom = custom
+      return answer
+    })
+  }
+
+  function finish(answers) {
+    if (state.settled) return
+    state.settled = true
+    const outcome = answers === null ? 'cancelled' : 'answered'
+    log('question/resolved', { outcome: outcome })
+    el.card.innerHTML = '<div class="eyebrow">' + (answers === null ? '已放弃整组问题' : '已回答') + '</div>'
+    if (typeof state.onClose === 'function') state.onClose(answers)
+  }
+
+  /** Enter 继续；输入法组合中、shift+enter 均不触发（keyCode 229 兜底老输入法）。 */
+  function onEnter(event, run) {
+    if (event.key !== 'Enter' || event.shiftKey) return
+    if (event.isComposing || event.keyCode === 229) return
+    event.preventDefault()
+    run()
+  }
+
+  window.askUserQuestions = function askUserQuestions(questions, options) {
+    const opts = options || {}
+    state.questions = questions || []
+    state.drafts = new Map()
+    state.index = 0
+    state.settled = false
+    state.onClose = typeof opts.onClose === 'function' ? opts.onClose : null
+    state.emit = typeof opts.onFrame === 'function' ? opts.onFrame : null
+    log('question/requested', { questions: state.questions })
+    paint()
+    return new Promise(resolve => {
+      const inner = state.onClose
+      state.onClose = (answers) => {
+        if (inner) inner(answers)
+        resolve(answers === null ? null : { answers: answers })
+      }
+    })
+  }
+
+  /** 默认演示批次：与项目文档里的示例同形，方便直接打开 HTML 看效果。 */
+  const DEMO = [
+    {
+      id: 'scene',
+      header: '选择演示场景',
+      question: '为了让你看到真实的询问效果，而不是空转，我需要一个小任务来承载它。你想用哪个场景？',
+      options: [
+        { label: '就用当前对话本身 (Recommended)', description: '我把「演示询问」当作任务，问的是这次演示该怎么呈现，你答完我立刻按你的答案执行，全程零浪费。' },
+        { label: '交付物规格不清', description: '我假装接到「做一份东西」，卡在页数/受众/格式三处必须确认的点上，模拟真实项目里最常见的追问。' },
+        { label: '目标位置未定', description: '模拟你要我改文件但没说改哪个、放哪的决定性岔路，按你全局规则该先问而不是擅自越界。' },
+        { label: '技术选型分叉', description: '模拟两条可行路线代价不同（快但糙 / 慢但稳），把权衡摆给你选，而不是我替你拍板。' },
+      ],
+    },
+    { id: 'note', header: '补充', question: '还有别的场景想先试吗？没有就直接跳过。', options: [] },
+  ]
+
+  window.askUserQuestions(DEMO)
+})()
+</script>
+</body>
+</html>

@@ -34,5 +34,6 @@ temp/
 .env.*
 !.env.example
 .workbuddy/
+.snapshots/
 .DS_Store
 Thumbs.db

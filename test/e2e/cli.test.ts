@@ -1,0 +1,116 @@
+/**
+ * CLI surface: exit codes and the machine-readable contract.
+ *
+ * These cases pin the parts a script depends on — `contract --json`, usage
+ * errors mapping to 2, and a happy path through a caller-supplied host.
+ */
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { it } from 'node:test'
+import { resolve } from 'node:path'
+
+const ROOT = resolve(import.meta.dirname, '..', '..')
+const CLI = resolve(ROOT, 'src/cli.ts')
+
+/** Run the CLI and return its status plus both streams. */
+function cli(args: string[]): { status: number | null; stdout: string; stderr: string } {
+  const result = spawnSync(process.execPath, ['--experimental-strip-types', CLI, ...args], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr }
+}
+
+it('contract --json exposes the closed vocabularies', () => {
+  const run = cli(['contract', '--json'])
+  assert.equal(run.status, 0)
+  const payload = JSON.parse(run.stdout) as {
+    errorCodes: string[]
+    events: string[]
+    requiredEvents: string[]
+    limits: { maxTokens: number; turnTimeoutMs: number }
+    retry: { maxRetries: number }
+  }
+  assert.equal(payload.errorCodes.length, 8)
+  assert.equal(payload.events.length, 11)
+  assert.deepEqual(payload.requiredEvents, ['turn/end', 'assistant/message', 'assistant/chunk'])
+  assert.equal(payload.limits.turnTimeoutMs, 1_200_000)
+  assert.equal(payload.limits.maxTokens, 4_096)
+  assert.equal(payload.retry.maxRetries, 2)
+})
+
+it('an unknown command exits 2', () => {
+  const run = cli(['nope'])
+  assert.equal(run.status, 2)
+  assert.match(run.stderr, /unknown command: nope/)
+})
+
+it('a malformed numeric flag exits 2 instead of being ignored', () => {
+  const run = cli(['run', '--message', 'hi', '--host', './src/demo.ts', '--timeout', 'abc'])
+  assert.equal(run.status, 2)
+  assert.match(run.stderr, /--timeout needs an integer >= 1/)
+})
+
+it('a missing host module exits 3', () => {
+  const run = cli(['run', '--message', 'hi', '--host', './no-such-host.ts'])
+  assert.equal(run.status, 3)
+  assert.match(run.stderr, /does not export an agent factory/)
+})
+
+it('run --json returns the projected turn', () => {
+  const run = cli(['run', '--message', 'hi', '--host', './src/demo.ts', '--json'])
+  assert.equal(run.status, 0)
+  const output = JSON.parse(run.stdout) as {
+    reply: string
+    completion: string
+    usage: { totalTokens: number; contextWindow: number }
+    questionsAsked: number
+  }
+  assert.equal(output.completion, 'turn-end')
+  assert.equal(output.usage.totalTokens, 138)
+  assert.equal(output.usage.contextWindow, 128_000)
+  assert.equal(output.questionsAsked, 0)
+  assert.match(output.reply, /已连通/)
+})
+
+/** `ask --request` fixture: two questions, one skipping. */
+const ASK_REQUEST = JSON.stringify({
+  questions: [
+    { id: 'scene', question: '你想用哪个场景？', header: '选择演示场景', options: [{ label: '当前对话本身 (Recommended)' }, { label: '交付物规格不清' }] },
+    { id: 'note', question: '还有什么要补充？' },
+  ],
+})
+
+it('ask --json resolves a mocked answer batch through the broker', () => {
+  const run = cli([
+    'ask', '--json', '--request', ASK_REQUEST,
+    '--mock-answer', JSON.stringify({ answers: [{ id: 'scene', selected: ['当前对话本身 (Recommended)'] }, { id: 'note', selected: [], custom: '无' }] }),
+  ])
+  assert.equal(run.status, 0)
+  assert.deepEqual(JSON.parse(run.stdout), {
+    answers: [{ id: 'scene', selected: ['当前对话本身 (Recommended)'] }, { id: 'note', selected: [], custom: '无' }],
+  })
+})
+
+it('ask without --request is a usage error', () => {
+  const run = cli(['ask'])
+  assert.equal(run.status, 2)
+  assert.match(run.stderr, /ask requires --request/)
+})
+
+it('ask rejects a batch that does not match the frame and never hangs', () => {
+  const run = cli([
+    'ask', '--json', '--request', ASK_REQUEST,
+    '--mock-answer', JSON.stringify({ answers: [{ id: 'scene', selected: ['不存在'] }, { id: 'note', selected: [] }] }),
+  ])
+  assert.equal(run.status, 10)
+  assert.match(run.stderr, /bad-response/)
+  assert.match(run.stdout, /ASK_CANCELLED/)
+})
+
+it('ask surfaces malformed arguments as INVALID_ARGUMENTS', () => {
+  const run = cli(['ask', '--json', '--request', JSON.stringify({ questions: [{ id: '', question: 'q' }] })])
+  assert.equal(run.status, 10)
+  assert.match(run.stderr, /INVALID_ARGUMENTS/)
+})
