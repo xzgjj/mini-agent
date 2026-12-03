@@ -37,6 +37,8 @@ temp/
 .vite/
 .turbo/
 .eslintcache
+desktop/smoke*.png
+desktop/smoke*.json
 
 # ===== 运行时/环境数据 =====
 .env
