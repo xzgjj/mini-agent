@@ -1,4 +1,4 @@
-# dsh-pi-agent
+# mini-agent
 
 基于 **DeepSeek Harness (dsh)** 运行时的自有 Agent 桌面产品：复用 dsh 的插件协议、MCP、Skills 与会话内核，借鉴 **pi (pi-mono)** 的上下文管理与模型调度设计。
 
