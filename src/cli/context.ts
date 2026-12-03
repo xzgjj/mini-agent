@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 import { RuntimeError } from '../runtime/errors.ts'
+import { resumeFromCheckpoint } from '../runtime/checkpoint.ts'
 import { aliasPermission, isReadOnly, permissionHelp } from '../runtime/permissions.ts'
 import { OpenAIProvider } from '../runtime/provider.ts'
 import { DEFAULT_TOOLS, READ_MAX_BYTES } from '../runtime/tools.ts'
@@ -100,5 +101,5 @@ export async function buildSystemPrompt(cwd: string, permission: PermissionMode)
 export async function startMessages(context: CliContext, sessionId: string | null): Promise<{ id: string | null; messages: ChatMessage[] }> {
   if (sessionId === null) return { id: null, messages: [context.system] }
   const session = await context.store.load(sessionId)
-  return { id: session.meta.id, messages: [context.system, ...session.messages] }
+  return { id: session.meta.id, messages: resumeFromCheckpoint(context.system, session.messages, session.checkpoint) }
 }

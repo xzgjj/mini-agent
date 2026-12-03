@@ -21,9 +21,19 @@ interface SessionMeta {
   title: string
 }
 
+/** A committed compaction: the summary plus where the pre-summary history ends. */
+export interface CompactionCheckpoint {
+  summary: string
+  focus: string
+  upto: number
+  at: string
+}
+
 interface Session {
   meta: SessionMeta
   messages: ChatMessage[]
+  /** Last committed `compact` line, or null for a never-compacted session. */
+  checkpoint: CompactionCheckpoint | null
 }
 
 interface HeaderLine extends SessionMeta {
@@ -31,7 +41,11 @@ interface HeaderLine extends SessionMeta {
   v: 1
 }
 
-type StoredLine = HeaderLine | { type: 'message'; message: ChatMessage } | { type: 'title'; title: string }
+type StoredLine =
+  | HeaderLine
+  | { type: 'message'; message: ChatMessage }
+  | { type: 'title'; title: string }
+  | (CompactionCheckpoint & { type: 'compact' })
 
 /** Append-only JSONL session store. */
 export class SessionStore {
@@ -70,6 +84,37 @@ export class SessionStore {
     await appendFile(this.path(id), `${JSON.stringify({ type: 'title', title })}\n`, 'utf8').catch(() => undefined)
   }
 
+  /**
+   * Commit a compaction as its own log line. `upto` is the number of `message`
+   * lines already on disk, so replay can drop the summarized prefix and keep
+   * every turn written after the checkpoint.
+   *
+   * The line is additive: readers that predate checkpoints skip it by type, and
+   * `load()` still returns the raw transcript for inspection.
+   */
+  async appendCompaction(id: string, input: { summary: string; focus?: string }): Promise<CompactionCheckpoint> {
+    const summary = input.summary.trim()
+    if (summary === '') throw new RuntimeError('CONFIG', 'compaction summary is empty')
+    const resolved = await this.resolve(id)
+    const file = this.path(resolved)
+    let upto: number
+    try {
+      upto = countMessageLines(await readFile(file, 'utf8'))
+    } catch (error) {
+      throw new RuntimeError('CONFIG', `cannot read session ${id}: ${errorMessage(error)}`)
+    }
+    const checkpoint: CompactionCheckpoint = {
+      summary,
+      focus: (input.focus ?? '').trim(),
+      upto,
+      at: new Date().toISOString(),
+    }
+    await appendFile(file, `${JSON.stringify({ type: 'compact', ...checkpoint })}\n`, 'utf8').catch(error => {
+      throw new RuntimeError('CONFIG', `cannot append compaction ${id}: ${errorMessage(error)}`)
+    })
+    return checkpoint
+  }
+
   /** Load a session by full id or unique prefix. */
   async load(id: string): Promise<Session> {
     const resolved = await this.resolve(id)
@@ -78,6 +123,7 @@ export class SessionStore {
     let header: HeaderLine | null = null
     const messages: ChatMessage[] = []
     let title = ''
+    let checkpoint: CompactionCheckpoint | null = null
     for (const line of lines) {
       let parsed: StoredLine
       try {
@@ -88,9 +134,21 @@ export class SessionStore {
       if (parsed.type === 'header') header = parsed
       else if (parsed.type === 'message') messages.push(parsed.message)
       else if (parsed.type === 'title') title = parsed.title
+      else if (parsed.type === 'compact' && isCheckpoint(parsed)) {
+        checkpoint = {
+          summary: parsed.summary,
+          focus: typeof parsed.focus === 'string' ? parsed.focus : '',
+          upto: parsed.upto,
+          at: parsed.at,
+        }
+      }
     }
     if (header === null) throw new RuntimeError('CONFIG', `session ${id} has no header`)
-    return { meta: { ...header, title: title === '' ? deriveTitle(messages) : title }, messages }
+    return {
+      meta: { ...header, title: title === '' ? deriveTitle(messages) : title },
+      messages,
+      checkpoint,
+    }
   }
 
   /** Newest sessions first; unreadable files are skipped. */
@@ -167,4 +225,24 @@ export function deriveTitle(messages: readonly ChatMessage[]): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** Reject malformed/legacy compact rows instead of trusting the file. */
+function isCheckpoint(value: unknown): value is CompactionCheckpoint {
+  if (value === null || typeof value !== 'object') return false
+  const row = value as Partial<CompactionCheckpoint>
+  return typeof row.summary === 'string'
+    && row.summary.trim() !== ''
+    && Number.isInteger(row.upto)
+    && (row.upto ?? -1) >= 0
+    && typeof row.at === 'string'
+}
+
+/** Number of message rows; the checkpoint boundary is a count, not a byte offset. */
+function countMessageLines(raw: string): number {
+  let count = 0
+  for (const line of raw.split('\n')) {
+    if (line.includes('"type":"message"')) count += 1
+  }
+  return count
 }

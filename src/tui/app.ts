@@ -15,6 +15,7 @@ import type { ParsedArgs } from '../cli/args.ts'
 import { textFlag } from '../cli/args.ts'
 import { buildSystemPrompt, createContext } from '../cli/context.ts'
 import { COMPACT_RATIO, buildCompactionMessages, compactedMessages, estimateMessagesTokens, formatTokens, shouldCompact } from '../runtime/compact.ts'
+import { resumeFromCheckpoint } from '../runtime/checkpoint.ts'
 import { RuntimeError, describeError, isRuntimeError } from '../runtime/errors.ts'
 import { runLoop, type LoopEvent } from '../runtime/loop.ts'
 import { isReadOnly, aliasPermission, nextPermission, permissionLabel } from '../runtime/permissions.ts'
@@ -95,13 +96,13 @@ class TuiApp {
       this.messages = [system]
     } else {
       this.sessionId = stored.meta.id
-      this.messages = resumeMessages(system, stored.messages)
+      this.messages = resumeFromCheckpoint(system, stored.messages, stored.checkpoint)
     }
     this.input.setRawMode(true)
     this.input.resume()
     this.input.setEncoding('utf8')
     this.out.write('\u001B[?25h\u001B[?2004h')
-    this.commit({ role: 'system', text: `dsh-min ${this.model.model} · ${this.context.cwd}\n${HELP}` })
+    this.commit({ role: 'system', text: `mini-agent ${this.model.model} · ${this.context.cwd}\n${HELP}` })
     if (stored !== null) {
       this.commit({ role: 'system', text: `已恢复会话 ${stored.meta.id}（${String(stored.messages.length)} 条消息）` })
       for (const message of stored.messages) this.commitStored(message)
@@ -584,11 +585,14 @@ class TuiApp {
       const result = await this.provider.stream(request, [], {}, this.abort.signal)
       const summary = result.content.trim()
       if (summary === '') throw new RuntimeError('EMPTY', 'compaction produced an empty summary')
-      this.messages = compactedMessages(this.messages[0]!, summary)
+      // Persist the checkpoint before swapping memory, so a failed write leaves
+      // the uncompacted history intact instead of silently dropping it on resume.
+      const checkpoint = await this.context.store.appendCompaction(this.sessionId, { summary, focus })
+      this.messages = compactedMessages(this.messages[0]!, checkpoint.summary)
       this.tokens = estimateMessagesTokens(this.messages)
       this.commit({
         role: 'system',
-        text: `${reason}\n压缩完成：${String(before)} 条 → 1 条摘要 · ~${formatTokens(this.tokens)}（窗口 ${formatTokens(this.contextWindow)}）`,
+        text: `${reason}\n压缩完成并写回会话：${String(before)} 条 → 1 条摘要 · ~${formatTokens(this.tokens)}（窗口 ${formatTokens(this.contextWindow)}）`,
       })
       return true
     } catch (error) {
@@ -770,7 +774,7 @@ class TuiApp {
 
 /** System prompt is rebuilt for the current mode; stored turns follow it. */
 export function resumeMessages(system: ChatMessage, stored: readonly ChatMessage[]): ChatMessage[] {
-  return [system, ...stored.filter(message => message.role !== 'system')]
+  return resumeFromCheckpoint(system, stored, null)
 }
 
 /** Entry point used by `main` when stdin/stdout are TTYs. */export async function runTui(parsed: ParsedArgs): Promise<number> {

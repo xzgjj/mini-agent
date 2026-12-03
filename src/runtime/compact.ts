@@ -65,10 +65,15 @@ export function buildCompactionMessages(
 
 /** History after compaction: system prompt + one summary message. */
 export function compactedMessages(system: ChatMessage, summary: string): ChatMessage[] {
-  return [
-    system,
-    { role: 'user', content: `## 会话摘要（compact）\n${summary.trim()}\n\n（这是之前对话的压缩摘要；需要细节时重新读取文件或命令输出。）` },
-  ]
+  return [system, compactionSummaryMessage(summary)]
+}
+
+/** The single user-role carrier of a compaction summary (also used on resume). */
+export function compactionSummaryMessage(summary: string): ChatMessage {
+  return {
+    role: 'user',
+    content: `## 会话摘要（compact）\n${summary.trim()}\n\n（这是之前对话的压缩摘要；需要细节时重新读取文件或命令输出。）`,
+  }
 }
 
 /** `1234` → `1.2K`, `128000` → `128K`, `1000000` → `1.0M`. */

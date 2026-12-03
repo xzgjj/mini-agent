@@ -42,7 +42,11 @@ export async function sessionsCommand(parsed: ParsedArgs): Promise<number> {
     const id = parsed.positionals[1]
     if (id === undefined) throw new RuntimeError('CONFIG', 'sessions show needs a session id')
     const session = await store.load(id)
-    process.stdout.write(`# ${session.meta.id} ${session.meta.title}\n# ${session.meta.cwd} · ${session.meta.model}\n\n`)
+    process.stdout.write(`# ${session.meta.id} ${session.meta.title}\n# ${session.meta.cwd} · ${session.meta.model}\n`)
+    if (session.checkpoint !== null) {
+      process.stdout.write(`# 压缩检查点：前 ${String(session.checkpoint.upto)} 条已摘要（${session.checkpoint.at}）\n`)
+    }
+    process.stdout.write('\n')
     for (const message of session.messages) {
       const content = message.content ?? ''
       process.stdout.write(`[${message.role}] ${content.slice(0, 500)}${content.length > 500 ? '…' : ''}\n`)

@@ -1,5 +1,5 @@
 // 会话存储：新建/追加/按前缀读取/歧义拒绝/标题派生。
-import { test, after } from 'node:test'
+import { test, after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,12 +9,14 @@ import { SessionStore, deriveTitle } from '../../src/runtime/store.ts'
 import { RuntimeError } from '../../src/runtime/errors.ts'
 
 let root = ''
+before(async () => {
+  root = await mkdtemp(join(tmpdir(), 'dsh-min-store-'))
+})
 after(async () => {
   if (root !== '') await rm(root, { recursive: true, force: true })
 })
 
 test('create → append → load 往返', async () => {
-  root = await mkdtemp(join(tmpdir(), 'dsh-min-store-'))
   const store = new SessionStore(root)
   const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
   await store.append(meta.id, [
@@ -27,6 +29,54 @@ test('create → append → load 往返', async () => {
   assert.equal(session.meta.title, '标题')
   assert.equal(session.messages.length, 2)
   assert.equal(session.messages[0]?.content, '第一行\n第二行')
+})
+
+test('compact 行：转录仍完整保留，检查点记录摘要边界', async () => {
+  const store = new SessionStore(root)
+  const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
+  await store.append(meta.id, [
+    { role: 'user', content: '第一轮' },
+    { role: 'assistant', content: '回答' },
+  ])
+  const checkpoint = await store.appendCompaction(meta.id, { summary: '  收敛 CI  ', focus: '端口' })
+  assert.equal(checkpoint.upto, 2)
+  assert.equal(checkpoint.summary, '收敛 CI')
+  assert.equal(checkpoint.focus, '端口')
+  await store.append(meta.id, [{ role: 'user', content: '检查点之后' }])
+
+  const session = await store.load(meta.id)
+  assert.equal(session.messages.length, 3)
+  assert.equal(session.messages[2]?.content, '检查点之后')
+  assert.deepEqual(session.checkpoint, checkpoint)
+})
+
+test('compact 边界按 message 行计数，多次压缩取最后一次', async () => {
+  const store = new SessionStore(root)
+  const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
+  await store.append(meta.id, [{ role: 'user', content: 'a' }])
+  await store.appendCompaction(meta.id, { summary: '第一次' })
+  await store.append(meta.id, [{ role: 'assistant', content: 'b' }, { role: 'user', content: 'c' }])
+  const second = await store.appendCompaction(meta.id, { summary: '第二次' })
+  assert.equal(second.upto, 3)
+  const session = await store.load(meta.id)
+  assert.equal(session.checkpoint?.summary, '第二次')
+  assert.equal(session.messages.length, 3)
+})
+
+test('空摘要拒绝写检查点', async () => {
+  const store = new SessionStore(root)
+  const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
+  await assert.rejects(
+    store.appendCompaction(meta.id, { summary: '   ' }),
+    (error: unknown) => error instanceof RuntimeError && error.code === 'CONFIG',
+  )
+})
+
+test('未压缩的会话 checkpoint 为 null', async () => {
+  const store = new SessionStore(root)
+  const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
+  const session = await store.load(meta.id)
+  assert.equal(session.checkpoint, null)
 })
 
 test('list 返回新建会话', async () => {
