@@ -34,11 +34,13 @@
 | `test/unit/` | 单元测试 | node | `--test test/unit/` | fast, isolated |
 | `test/contract/` | 契约/回归测试 | node | `--test test/contract/` | fast, protected |
 | `test/integration/` | 集成测试 | node | `--test test/integration/` | slow, needs-filesystem |
-| `test/e2e/` | 端到端（CLI/桌面壳） | node | `--test test/e2e/` | slow, needs-filesystem |
+| `test/e2e/` | 端到端（CLI/桌面壳） | node | `--test test/e2e/` | slow, needs-filesystem, needs-display |
 | `test/vm/` | 沙箱/系统级测试 | node | `--test test/vm/` | slow, needs-vm, serial |
 | `tests/contract/` | 契约/回归测试（历史路径，CI 保护规则沿用） | vitest | `run tests/contract/` | fast, protected |
 | `tests/unit/` | 单元测试（历史路径，CI 检查脚本自测） | vitest | `run tests/unit/` | fast, isolated |
 | `tests/e2e/` | 真实 API 冒烟（keyless 自动跳过，AGENT_E2E_KEY 注入后才运行） | vitest | `run tests/e2e/` | slow, needs-network, manual |
+
+桌面冒烟默认跳过，只有显式设置 `DESKTOP_E2E=1` 才启动 GUI；CLI e2e 不需要显示环境。
 
 ## 层级选择指引
 
@@ -73,5 +75,7 @@ node --test test/integration/
 | DSH 凭据 | `test/unit/credentials.test.ts` | unit | 四层顺序、脱敏、注释、并发锁 |
 | Provider 真 socket | `test/integration/provider-http.test.ts` | integration | 成功、401、400 context、坏块、空闲超时 |
 | 四模式与退出码 | `test/e2e/cli-modes.test.ts` | e2e | print/json/rpc、2/9、凭据复用、login 落盘 |
+| 桌面 IPC/CLI/PTY/路径/会话/主题 | `test/unit/desktop-*.test.mjs` | unit | 通道唯一、allowlist、密钥不进 argv、PTY 固定入口、realpath 越界、脱敏、白底对比度 |
+| Electron 壳真实冒烟 | `test/e2e/desktop-smoke.test.mjs` | e2e | 窗口尺寸、workspace、运行时路径；默认跳过，`DESKTOP_E2E=1` 才启动 GUI |
 
 新增测试必须先落进上表 Scope；本表只登记 Scope，不逐文件复制。

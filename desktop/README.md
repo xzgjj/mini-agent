@@ -1,0 +1,86 @@
+# mini-agent desktop
+
+Electron + node-pty + xterm.js 的桌面壳。它不实现第二套 Agent：窗口里的终端直接运行仓库根的 `bin/dsh-min.mjs`，会话、模型、凭据、工具审批全部复用 CLI。
+
+## 运行
+
+```powershell
+cd desktop
+npm install
+npm start
+```
+
+`npm install` 会自动执行 `postinstall`：
+- `scripts/prepare-vendor.mjs` 把 `@xterm/xterm` 与 `addon-fit` 复制到 `renderer/vendor/`（生成物，不入库）；
+- `scripts/prepare-native.mjs` 把 `node-pty` 的 `prebuilds/win32-x64/*` 复制到 `build/Release/`，供 winpty fallback 使用。
+
+本机没有 Visual Studio 也能安装：`node-pty` 是 N-API prebuild，不需要按 Electron ABI 重编译。
+
+打包时 `scripts/prepare-node.mjs` 会把**当前构建用的 Node**复制成 `resources/runtime/node.exe`，安装后的机器不需要另装 Node。
+
+## 开发冒烟
+
+```powershell
+$env:DSH_MIN_CWD='D:\ai_my_project\mini-agent'
+$env:DSH_MIN_API_KEY='test-key'
+$env:DESKTOP_SMOKE_SHOT='D:\ai_my_project\mini-agent\docs\desktop-ui-implementation.png'
+npm run start:smoke
+```
+
+输出一行 JSON（窗口尺寸、运行时根、workspace、主题），并截图。真实窗口 E2E：
+
+```powershell
+$env:DESKTOP_E2E='1'
+node --test ..\test\e2e\desktop-smoke.test.mjs
+```
+
+## 打包
+
+```powershell
+$env:ELECTRON_BUILDER_BINARIES_MIRROR='https://npmmirror.com/mirrors/electron-builder-binaries/'
+npm run dist          # NSIS 安装器 + portable
+npm run dist:dir      # 只出 release/win-unpacked
+```
+
+`build.electronDist` 指向 `node_modules/electron/dist`，打包不再下载 Electron；仍建议设置上面的镜像变量，NSIS/7zip 首次需要下载。
+
+产物：
+
+- `release/win-unpacked/mini-agent.exe`
+- `release/mini-agent-0.4.0-x64-setup.exe`
+- `release/mini-agent-0.4.0-x64-portable.exe`
+
+安装包未签名；首次运行 SmartScreen 会提示。图标在 `assets/icon.png`。
+
+## 结构
+
+```text
+main.mjs              app/window/单实例/生命周期/IPC 路由
+preload.cjs           contextBridge；sandbox 下 CJS
+lib/contracts.mjs     通道常量、CLI allowlist、参数校验
+lib/pty-manager.mjs   node-pty spawn/write/resize/kill
+lib/cli-bridge.mjs    固定命令 execFile；登录走 stdin
+lib/paths.mjs         workspace realpath 授权
+lib/sessions.mjs      sessions/doctor 输出整形
+renderer/index.html   结构
+renderer/app.js       状态机；无框架、无 Node
+renderer/theme.css    design tokens、玻璃、浅/深主题
+```
+
+## 安全边界
+
+- Renderer：`nodeIntegration=false`、`contextIsolation=true`、`sandbox=true`，没有 Node/fs。
+- IPC：固定通道 + 参数类型/范围校验；sender 必须是主窗口且 URL 是 `file://.../renderer/index.html`。
+- PTY：只 spawn 固定入口；`cwd` 必须 realpath 在授权根内；不接受任意 shell 命令。
+- CLI：只允许 `sessions/model/whoami/doctor/contract/update/login/logout` 的固定动词；密钥只从 stdin 进入，绝不进 argv。
+- 导航/新窗口/权限请求一律拒绝；日志不写密钥与完整会话。
+
+## 故障排查
+
+| 现象 | 处理 |
+| --- | --- |
+| `File not found: ...winpty-agent.exe` | 重新 `npm run postinstall`，确认 `node_modules/node-pty/build/Release/` 有 prebuild 文件 |
+| ConPTY 启动失败 | 已默认 `useConpty:false` 走 winpty；不要强行开启 |
+| 窗口空白/终端不启动 | 看主进程 stderr；确认 `bin/dsh-min.mjs` 能被当前 Node 加载 |
+| 打包时 Electron 下载卡住 | 确认 `electronDist` 生效；清理 `%TEMP%\electron-download-*` |
+| 状态栏换行 | PTY 列数取 `term.cols - 1`，给 xterm 留一列 |

@@ -1,0 +1,95 @@
+/**
+ * Desktop IPC contract: the only channels and CLI verbs the renderer may use.
+ *
+ * Keep this file dependency-free so the security tests can import it without
+ * Electron. Any new channel is a deliberate contract change and needs both a
+ * test and a SPEC-D0 update.
+ */
+
+export const CHANNELS = Object.freeze({
+  ptySpawn: 'desktop:pty:spawn',
+  ptyWrite: 'desktop:pty:write',
+  ptyResize: 'desktop:pty:resize',
+  ptyKill: 'desktop:pty:kill',
+  ptyData: 'desktop:pty:data',
+  ptyExit: 'desktop:pty:exit',
+  cliRun: 'desktop:cli:run',
+  cliLogin: 'desktop:cli:login',
+  appState: 'desktop:app:state',
+  appWorkspace: 'desktop:app:workspace',
+  appSettings: 'desktop:app:settings',
+  appSessions: 'desktop:app:sessions',
+  appSetModel: 'desktop:app:model',
+  appTheme: 'desktop:app:theme',
+  appTrace: 'desktop:app:trace',
+  windowMinimize: 'desktop:window:minimize',
+  windowToggle: 'desktop:window:toggle',
+  windowClose: 'desktop:window:close'
+})
+
+export const SESSION_ID = /^[a-f0-9]{4,32}$/i
+
+const READ_COMMANDS = Object.freeze([
+  ['sessions', 'list', '--json'],
+  ['whoami', '--json'],
+  ['doctor', '--json'],
+  ['contract', '--json'],
+  ['update', '--check']
+])
+
+const PROVIDER = /^[a-z][a-z0-9-]{1,30}$/
+
+/** Reject anything outside the documented read-only CLI surface. */
+export function assertCliRun(command, args) {
+  if (!Array.isArray(args) || args.some(arg => typeof arg !== 'string')) {
+    throw new TypeError('cli args must be string[]')
+  }
+  if (hasSecretFlag(args)) throw new TypeError('secrets must not travel through argv')
+  if (isReadCommand(command, args)) return
+  if (assertSessionCommand(command, args)) return
+  if (assertModelCommand(command, args)) return
+  if (command === 'logout' && args.length === 0) return
+  throw new TypeError(`cli command not allowed: ${command} ${args.join(' ')}`.trim())
+}
+
+function hasSecretFlag(args) {
+  return args.some(arg => arg === '--key' || arg.startsWith('--key=') || arg.startsWith('sk-'))
+}
+
+function isReadCommand(command, args) {
+  return READ_COMMANDS.some(row => row[0] === command && row.slice(1).every((arg, index) => args[index] === arg) && args.length === row.length - 1)
+}
+
+function assertSessionCommand(command, args) {
+  if (command !== 'sessions') return false
+  if (args[0] === 'show' && args.length === 2 && SESSION_ID.test(args[1])) return true
+  if (args[0] === 'rm' && args.length === 2 && SESSION_ID.test(args[1])) return true
+  if (args[0] === 'new' && args.length === 1) return true
+  return false
+}
+
+function assertModelCommand(command, args) {
+  if (command !== 'model') return false
+  if (args[0] === 'list' && args.length === 1) return true
+  if (args[0] === 'show' && args.length === 1) return true
+  return args[0] === 'set' && args.length === 2 && /^[a-z][a-z0-9-]+\/[a-z0-9._-]{1,60}$/i.test(args[1])
+}
+
+/** Login status is read-only; the key itself goes through stdin, never argv. */
+export function assertLoginStatus(provider) {
+  if (!PROVIDER.test(provider)) throw new TypeError(`invalid provider: ${provider}`)
+  return ['login', '--status', '--provider', provider]
+}
+
+/** Bounds shared by main and the renderer's fit loop. */
+export function assertSize(cols, rows) {
+  if (!Number.isInteger(cols) || !Number.isInteger(rows)) throw new TypeError('cols/rows must be integers')
+  if (cols < 1 || cols > 1000 || rows < 1 || rows > 1000) throw new TypeError('cols/rows out of range')
+}
+
+/** A PTY write is only a string payload; no shell interpolation anywhere. */
+export function assertWriteData(data) {
+  if (typeof data !== 'string') throw new TypeError('pty data must be a string')
+  if (data.length > 64_000) throw new TypeError('pty data too large')
+  return data
+}

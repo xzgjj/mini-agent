@@ -19,10 +19,10 @@
     "ignoreCodeBlocks": true
   },
   "diffBudget": {
-    "maxFiles": 60,
-    "maxChangedLines": 6000,
+    "maxFiles": 100,
+    "maxChangedLines": 14000,
     "exemptPaths": ["package-lock.json", "pnpm-lock.yaml", "docs/**"],
-    "$comment": "0.4.0 产品化迁移（P0–P4 合一分支）经 owner 2026-12-03 批准临时上调到 60/6000；契约测试同步硬上限 60/6000。合并后新功能分支应通过独立提交回到 40/3000。"
+    "$comment": "0.4.0 产品化迁移（P0–P4）经 owner 2026-12-03 批准到 60/6000；同日 D1–D4 桌面壳（24 个新文件、约 5500 行）追加批准到 100/14000。合并后新功能分支应通过独立提交回到 40/3000。"
   },
   "protectedPaths": {
     "requireLabel": "approved-rules-change",

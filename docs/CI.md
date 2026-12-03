@@ -37,9 +37,21 @@
 
 ## 5 0.4.0 产品化分支的 diff 预算
 
-0.4.0 把 P0–P4 合在一个分支交付，对 `origin/main` 的差异是 **57 个非 docs 文件、5316 行**（docs 已整批退出追踪并从预算豁免），超出常规的 40 文件 / 3000 行。经仓库 owner（用户）2026-12-03 批准，迁移期预算调整为 **60 文件 / 6000 行**，契约测试的硬上限同步为 60/6000，并保留以下约束：
+0.4.0 把 P0–P4 合在一个分支交付，对 `origin/main` 的差异是 **57 个非 docs 文件、5316 行**。D1–D4 桌面壳又新增 24 个文件、约 5500 行。经仓库 owner（用户）2026-12-03 批准，迁移期预算调整为 **100 文件 / 14000 行**，契约测试的硬上限同步为 100/14000，并保留以下约束：
 
-- 不允许再调大 `maxFiles`/`maxChangedLines`，也不允许删除或弱化 `tests/contract/ci-contract.test.mjs` 的硬上限断言。
+- 不允许再调大 `maxFiles`/`maxChangedLines`；继续调整须重新走 owner 批准。
+- 不允许删除或弱化 `tests/contract/ci-contract.test.mjs` 的硬上限断言。
 - 本次改动触及受保护规则文件，本地复核用 `PR_LABELS=approved-rules-change`（或 `--approved`）；远端 PR 须带同名标签。
 - 0.4.0 合并后的新功能分支应通过独立提交把预算恢复到 40/3000。
 - 不再采用 stacked PR 作为默认方案；迁移期单分支是可审计的例外，不是常态。
+
+## 6 桌面壳（0.4.0）
+
+| 项 | 规则 |
+| --- | --- |
+| 单测 | `test/unit/desktop-*.test.mjs` 由根 `npm test` 的 node:test 层执行 |
+| 真实窗口 | `test/e2e/desktop-smoke.test.mjs` 默认 skip；`DESKTOP_E2E=1` 才启动 Electron |
+| 静态检查 | ESLint 覆盖 `desktop/**/*.mjs|js`；`knip` 把 `main.mjs`、`preload.cjs`、`renderer/app.js`、`scripts/*.mjs` 作为 entry |
+| 生成物 | `desktop/node_modules/`、`desktop/renderer/vendor/`、`desktop/build/`、`release/` 均不入库 |
+| 打包 | `npm run dist` 先复制 Node 与 native prebuild，再跑 electron-builder；CI 不构建安装包，避免下载 Electron/NSIS |
+| 安全回归 | `desktop-contracts`/`desktop-paths`/`desktop-cli` 锁 allowlist、密钥不进 argv、realpath 边界 |

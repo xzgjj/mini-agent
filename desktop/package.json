@@ -1,0 +1,84 @@
+{
+  "name": "mini-agent-desktop",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "description": "mini-agent desktop terminal shell (Electron + node-pty + xterm.js)",
+  "author": "mini-agent contributors",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "start:smoke": "electron . --smoke",
+    "postinstall": "node scripts/prepare-native.mjs && node scripts/prepare-vendor.mjs",
+    "vendor": "node scripts/prepare-vendor.mjs",
+    "test": "node --test ../test/unit/desktop-*.test.mjs",
+    "dist": "node scripts/prepare-node.mjs && electron-builder --win nsis portable --x64",
+    "dist:dir": "node scripts/prepare-node.mjs && electron-builder --win dir --x64"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "node-pty": "1.1.0"
+  },
+  "devDependencies": {
+    "electron": "45.6.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.miniagent.desktop",
+    "productName": "mini-agent",
+    "executableName": "mini-agent",
+    "npmRebuild": false,
+    "electronDist": "node_modules/electron/dist",
+    "asarUnpack": ["node_modules/node-pty/**"],
+    "directories": {
+      "output": "../release",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.mjs",
+      "preload.cjs",
+      "scripts/**/*.mjs",
+      "lib/**/*.mjs",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "..",
+        "to": "runtime",
+        "filter": [
+          "bin/**/*",
+          "src/**/*",
+          "package.json",
+          "LICENSE"
+        ]
+      },
+      {
+        "from": "build/node.exe",
+        "to": "runtime/node.exe"
+      },
+      {
+        "from": "assets/node-LICENSE.txt",
+        "to": "runtime/node-LICENSE.txt"
+      }
+    ],
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "mini-agent",
+      "artifactName": "mini-agent-${version}-${arch}-setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "mini-agent-${version}-${arch}-portable.${ext}"
+    }
+  }
+}

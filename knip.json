@@ -7,7 +7,17 @@
     "test/**/*.test.mjs",
     "test/**/*.test.ts",
     "src/index.ts",
-    "src/cli.ts"
+    "src/cli.ts",
+    "desktop/main.mjs",
+    "desktop/preload.cjs",
+    "desktop/scripts/prepare-vendor.mjs",
+    "desktop/scripts/prepare-native.mjs",
+    "desktop/scripts/prepare-node.mjs",
+    "desktop/renderer/app.js"
+  ],
+  "ignoreDependencies": [
+    "node-pty",
+    "electron"
   ],
   "ignoreBinaries": ["pwsh"]
 }

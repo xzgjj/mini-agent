@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; font-src 'self'">
+  <meta name="color-scheme" content="light dark">
+  <title>mini-agent</title>
+  <link rel="stylesheet" href="vendor/xterm.css">
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="titlebar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand-name">mini-agent</span>
+      </div>
+      <nav class="tabs" aria-label="视图">
+        <button class="tab is-active" id="tab-chat" type="button">对话</button>
+        <button class="tab" id="tab-trace" type="button">轨迹</button>
+      </nav>
+      <div class="titlebar-actions">
+        <button class="settings-pill" id="open-settings" type="button">
+          <span class="status-dot" id="key-dot" aria-hidden="true"></span>
+          <span id="key-label">设置 / 登录</span>
+        </button>
+        <div class="window-controls" aria-label="窗口控制">
+          <button class="window-btn" id="win-min" type="button" aria-label="最小化">—</button>
+          <button class="window-btn" id="win-max" type="button" aria-label="最大化">□</button>
+          <button class="window-btn close" id="win-close" type="button" aria-label="关闭">×</button>
+        </div>
+      </div>
+    </header>
+
+    <aside class="sidebar">
+      <section class="rail-head">
+        <span class="rail-title">会话</span>
+        <button class="new-session" id="new-session" type="button">＋ 新建会话</button>
+      </section>
+      <div class="session-list" id="session-list" role="list"></div>
+      <section class="workspace">
+        <span class="rail-title">工作区</span>
+        <button class="workspace-card" id="choose-workspace" type="button">
+          <span class="workspace-path" id="workspace-path">—</span>
+          <span class="workspace-hint">点击切换目录</span>
+        </button>
+      </section>
+      <footer class="rail-foot">
+        <span class="avatar" aria-hidden="true"></span>
+        <div class="rail-foot-text">
+          <span class="rail-foot-name">mini-agent</span>
+          <span class="rail-foot-key" id="rail-key">API key · 检查中</span>
+        </div>
+      </footer>
+    </aside>
+
+    <main class="main">
+      <section class="terminal-pane" id="terminal-view">
+        <div class="terminal-head">
+          <span id="terminal-meta">mini-agent · 正在启动终端</span>
+          <span class="live"><span class="live-dot" id="live-dot"></span><span id="live-label">offline</span></span>
+        </div>
+        <div class="terminal-host" id="terminal" aria-label="终端"></div>
+      </section>
+      <section class="trace-pane" id="trace-view" hidden>
+        <div class="trace-head">
+          <span>只读轨迹</span>
+          <button class="ghost-btn" id="refresh-trace" type="button">刷新</button>
+        </div>
+        <pre class="trace-body" id="trace-body">选择会话后显示轨迹。</pre>
+      </section>
+    </main>
+
+    <footer class="statusbar">
+      <span class="status-brand">mini-agent</span>
+      <span class="status-sep">·</span>
+      <span id="status-model">—</span>
+      <span class="status-sep">·</span>
+      <span id="status-permission">ask</span>
+      <span class="status-sep">·</span>
+      <span id="status-tokens">0 tok</span>
+      <span class="status-sep">·</span>
+      <span id="status-cwd">—</span>
+      <span class="status-spacer"></span>
+      <button class="trace-link" id="status-trace" type="button">检查器 Ctrl+I</button>
+    </footer>
+  </div>
+
+  <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+  <aside class="settings-drawer" id="settings" aria-label="设置" hidden>
+    <header class="drawer-head">
+      <div>
+        <h2>设置</h2>
+        <p>凭据与现有 CLI 共用，不创建第二份。</p>
+      </div>
+      <button class="icon-btn" id="close-settings" type="button" aria-label="关闭设置">×</button>
+    </header>
+
+    <section class="setting-group">
+      <h3>登录</h3>
+      <div class="kv">
+        <span>API key</span>
+        <strong id="api-state">检查中</strong>
+      </div>
+      <div class="kv">
+        <span>来源</span>
+        <span id="api-source" class="muted">—</span>
+      </div>
+      <label class="field">
+        <span>Provider</span>
+        <select id="provider">
+          <option value="deepseek">deepseek</option>
+          <option value="openai">openai</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>API key</span>
+        <input id="api-key" type="password" autocomplete="off" placeholder="只经 stdin 写入，不进 argv">
+      </label>
+      <button class="primary-btn" id="save-key" type="button">写入共享凭据</button>
+    </section>
+
+    <section class="setting-group">
+      <h3>模型</h3>
+      <div class="kv">
+        <span>当前</span>
+        <strong id="model-current">—</strong>
+      </div>
+      <label class="field">
+        <span>切换</span>
+        <select id="model-select"></select>
+      </label>
+      <button class="secondary-btn" id="save-model" type="button">应用模型</button>
+    </section>
+
+    <section class="setting-group">
+      <h3>权限</h3>
+      <div class="segmented" id="permission-group" role="group" aria-label="权限模式">
+        <button type="button" data-mode="ask" class="is-active">ask</button>
+        <button type="button" data-mode="acceptEdits">acceptEdits</button>
+        <button type="button" data-mode="plan">plan</button>
+        <button type="button" data-mode="allow">allow</button>
+      </div>
+      <p class="hint">仅作用于当前终端；Shift+Tab 也可循环。配置文件保持 CLI 原生行为。</p>
+    </section>
+
+    <footer class="drawer-foot">
+      <span id="drawer-version">mini-agent</span>
+      <span class="muted">desktop shell · 0.4.0</span>
+    </footer>
+  </aside>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="vendor/xterm.js"></script>
+  <script src="vendor/addon-fit.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

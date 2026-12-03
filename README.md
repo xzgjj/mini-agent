@@ -64,6 +64,19 @@ pwsh -File scripts\install.ps1 -Uninstall
 sh scripts/install.sh --uninstall
 ```
 
+## 桌面版 mini-agent
+
+`desktop/` 是 Electron + node-pty + xterm.js 的窗口壳：终端里仍运行同一个 `dsh-min`，会话栏、设置/登录、只读轨迹页都是 CLI 的视图。产品显示名为 **mini-agent**，CLI 命令仍是 `dsh-min`。
+
+```powershell
+cd desktop
+npm install
+npm start          # 开发
+npm run dist       # NSIS 安装器 + portable（需镜像变量，见 desktop/README.md）
+```
+
+产物在 `release/`：`win-unpacked/`、`mini-agent-0.4.0-x64-setup.exe`、`mini-agent-0.4.0-x64-portable.exe`。安装包未签名，内置 Node 运行时；界面白底、按钮极淡蓝，对话页跟随系统浅/深色。
+
 ## 30 秒上手
 
 ```powershell
@@ -155,6 +168,8 @@ npm run build
 | --- | --- | --- |
 | `docs/CLI.md` | 命令/参数/配置/插件/环境变量/示例 | 本地 |
 | `docs/SPEC-P0.md` … `SPEC-P4.md` | 分阶段功能 + 架构 + 示例 + 验收 | 本地 |
+| `docs/SPEC-D0.md` | 桌面壳契约、D1–D4 实测与验收 | 本地 |
+| `desktop/README.md` | 桌面运行、打包、安全边界、排障 | 是 |
 | `docs/PROPOSAL-TERMINAL-CLI.md` | Pi / DSH / Codex 对标与取舍 | 本地 |
 | `docs/testing.md` | 测试注册表（唯一事实源） | 是 |
 | `docs/CI.md` | CI 与文档策略 | 是 |
