@@ -1,32 +1,50 @@
 /**
  * Zero-dependency TUI.
  *
- * Layout follows the DSH hierarchy: status bar, streaming preview, input,
+ * Layout follows the DSH hierarchy: status bar, streaming preview, input box,
  * hint. Committed messages go to normal scrollback (no alternate buffer), so
- * terminal history and copy/paste keep working. Redraw is a single cursor-up
- * + erase + write of the live region.
+ * terminal history and copy/paste keep working.
+ *
+ * Two invariants keep the screen stable (2026-12 fix,见 docs/CLAUDE-CODE-ALIGNMENT.md):
+ * 1. every painted line ends with CRLF — a bare LF would keep the previous
+ *    column and shred the right edge of the frame;
+ * 2. `clearLive` first returns to the bottom row of the live region, because
+ *    `paint` leaves the cursor inside the input box for IME anchoring.
  */
 import type { ParsedArgs } from '../cli/args.ts'
-import { createContext } from '../cli/context.ts'
-import { describeError } from '../runtime/errors.ts'
+import { buildSystemPrompt, createContext } from '../cli/context.ts'
+import { describeError, isRuntimeError } from '../runtime/errors.ts'
 import { runLoop, type LoopEvent } from '../runtime/loop.ts'
-import type { ChatMessage, PermissionMode } from '../runtime/types.ts'
+import { isReadOnly, aliasPermission, nextPermission, permissionLabel } from '../runtime/permissions.ts'
+import { OpenAIProvider } from '../runtime/provider.ts'
+import { executeTool } from '../runtime/tools.ts'
+import type { ChatMessage, PermissionMode, ToolSchema } from '../runtime/types.ts'
+import {
+  apiKeyFor,
+  configPath,
+  modelChoices,
+  saveModel,
+  type ModelChoice,
+  type ModelConfig,
+} from '../settings/config.ts'
 import { decodeKeys, type Key } from './keys.ts'
-import { formatEntry, inputWindow, renderLive, type StatusView, type TuiEntry } from './render.ts'
-import { wrap } from './width.ts'
+import { clearSequence, frameText, formatEntry, layoutLive, type StatusView, type TuiEntry } from './render.ts'
 
 const HELP = [
-  '/new 新会话  /model 当前模型  /session 会话 id',
-  '/permission ask|allow|deny  /clear 清屏  /exit 退出',
-  'Enter 发送 · Ctrl+J 换行 · ↑↓ 历史 · Ctrl+C 取消/退出',
+  '/model 切模型  /config 配置  /permission 权限  /new 新会话  /session 会话  /clear 清屏  /exit 退出',
+  'Shift+Tab 循环权限 manual → accept edits → plan · Esc 中断 · Ctrl+C 两次退出 · Ctrl+J 换行 · ! 执行命令',
 ].join('\n')
+
+const CTRL_C_WINDOW_MS = 1500
+const BODY_LIMIT = 400
 
 /** One running terminal app. */
 class TuiApp {
   private readonly out = process.stdout
   private readonly input = process.stdin
   private readonly context: Awaited<ReturnType<typeof createContext>>
-  private readonly entries: TuiEntry[] = []
+  private model: ModelConfig
+  private provider: OpenAIProvider
   private messages: ChatMessage[] = []
   private streaming = ''
   private text = ''
@@ -34,38 +52,38 @@ class TuiApp {
   private history: string[] = []
   private historyIndex = 0
   private overlay: { prompt: string; resolve: (value: boolean) => void } | null = null
+  private menu: { choices: ModelChoice[]; index: number } | null = null
   private busy = false
   private tokens = 0
   private sessionId = ''
   private permission: PermissionMode
+  private keyConfigured: boolean
   private lastHeight = 0
+  private cursorUp = 0
+  private ctrlCAt = 0
   private paintTimer: NodeJS.Timeout | null = null
   private abort: AbortController | null = null
   private closed = false
   private finish: (() => void) | null = null
 
-  constructor(
-    context: Awaited<ReturnType<typeof createContext>>,
-    parsed: ParsedArgs,
-  ) {
+  constructor(context: Awaited<ReturnType<typeof createContext>>, parsed: ParsedArgs) {
     this.context = context
+    this.model = context.config.model
+    this.provider = context.provider
     this.permission = parsed.flags.has('yolo') ? 'allow' : context.config.permission
+    this.keyConfigured = context.config.apiKey !== ''
   }
 
   /** Boot the screen and enter the read loop. */
   async run(): Promise<void> {
-    const meta = await this.context.store.create({ cwd: this.context.cwd, model: this.context.config.model.model })
+    const meta = await this.context.store.create({ cwd: this.context.cwd, model: this.model.model })
     this.sessionId = meta.id
     this.messages = [this.context.system]
-    this.entries.push({
-      role: 'system',
-      text: `dsh-min ${this.context.config.model.model} · ${this.context.cwd}\n${HELP}`,
-    })
     this.input.setRawMode(true)
     this.input.resume()
     this.input.setEncoding('utf8')
-    this.out.write('\u001B[?25h')
-    this.paint()
+    this.out.write('\u001B[?25h\u001B[?2004h')
+    this.commit({ role: 'system', text: `dsh-min ${this.model.model} · ${this.context.cwd}\n${HELP}` })
     this.input.on('data', (chunk: string) => this.onData(chunk))
     this.out.on('resize', () => this.repaint())
     await new Promise<void>(resolve => {
@@ -83,21 +101,16 @@ class TuiApp {
 
   private apply(key: Key): void {
     if (key.type === 'ctrl-c') {
-      if (this.overlay !== null) return this.answer(false)
-      if (this.busy) {
-        this.abort?.abort()
-        return
-      }
-      this.exit()
+      this.interrupt()
+      return
+    }
+    this.ctrlCAt = 0
+    if (this.menu !== null) {
+      this.menuKey(key)
       return
     }
     if (this.overlay !== null) {
-      if (key.type === 'text' || key.type === 'paste') {
-        const value = key.text.trim().toLowerCase()
-        if (value === 'y' || value === 'yes') this.answer(true)
-        else if (value === 'n' || value === 'no') this.answer(false)
-      } else if (key.type === 'enter') this.answer(false)
-      else if (key.type === 'escape') this.answer(false)
+      this.overlayKey(key)
       return
     }
     switch (key.type) {
@@ -106,30 +119,28 @@ class TuiApp {
         return
       case 'newline':
         this.insert('\n')
-        return
+        break
       case 'text':
-        this.insert(key.text)
-        return
       case 'paste':
         this.insert(key.text)
-        return
+        break
       case 'backspace':
         this.deleteBefore()
-        return
+        break
       case 'delete':
         this.deleteAfter()
-        return
+        break
       case 'left':
-        this.cursor = prevIndex(this.inputValue(), this.cursor)
+        this.cursor = prevIndex(this.text, this.cursor)
         break
       case 'right':
-        this.cursor = nextIndex(this.inputValue(), this.cursor)
+        this.cursor = nextIndex(this.text, this.cursor)
         break
       case 'home':
-        this.cursor = 0
+        this.cursor = this.lineStart()
         break
       case 'end':
-        this.cursor = this.inputValue().length
+        this.cursor = this.lineEnd()
         break
       case 'up':
         this.recall(-1)
@@ -138,7 +149,7 @@ class TuiApp {
         this.recall(1)
         break
       case 'ctrl-u':
-        this.setInput('', 0)
+        this.deleteLineStart()
         break
       case 'ctrl-w':
         this.deleteWord()
@@ -146,13 +157,20 @@ class TuiApp {
       case 'ctrl-l':
         this.out.write('\u001B[2J\u001B[H')
         this.lastHeight = 0
+        this.cursorUp = 0
         break
       case 'ctrl-d':
-        if (this.inputValue() === '') {
+        if (this.text === '') {
           this.exit()
           return
         }
         this.deleteAfter()
+        break
+      case 'escape':
+        this.onEscape()
+        return
+      case 'shift-tab':
+        this.cyclePermission()
         return
       default:
         break
@@ -160,8 +178,74 @@ class TuiApp {
     this.paint()
   }
 
-  private inputValue(): string {
-    return this.text
+  /** Ctrl+C: dismiss, abort, clear, or arm exit — Claude Code's order. */
+  private interrupt(): void {
+    if (this.menu !== null) {
+      this.menu = null
+      this.paint()
+      return
+    }
+    if (this.overlay !== null) {
+      this.answer(false)
+      return
+    }
+    if (this.busy) {
+      this.abort?.abort()
+      return
+    }
+    const armed = Date.now() - this.ctrlCAt < CTRL_C_WINDOW_MS && this.text === ''
+    this.ctrlCAt = Date.now()
+    if (this.text !== '') {
+      this.setInput('', 0)
+      this.commit({ role: 'system', text: '输入已清空 · 再按一次 Ctrl+C 退出（↑ 可取回历史）' })
+      return
+    }
+    if (armed) {
+      this.exit()
+      return
+    }
+    this.commit({ role: 'system', text: '再按一次 Ctrl+C 退出（Ctrl+D 也可）' })
+  }
+
+  /** Esc: abort a turn, otherwise drop the draft. */
+  private onEscape(): void {
+    if (this.busy) {
+      this.abort?.abort()
+      return
+    }
+    if (this.text !== '') {
+      this.setInput('', 0)
+      this.paint()
+    }
+  }
+
+  private overlayKey(key: Key): void {
+    if (key.type === 'text' || key.type === 'paste') {
+      const value = key.text.trim().toLowerCase()
+      if (value === 'y' || value === 'yes') this.answer(true)
+      else if (value === 'n' || value === 'no') this.answer(false)
+    } else if (key.type === 'enter' || key.type === 'escape') {
+      this.answer(false)
+    }
+  }
+
+  private menuKey(key: Key): void {
+    const menu = this.menu
+    if (menu === null) return
+    if (key.type === 'escape') {
+      this.menu = null
+      this.paint()
+      return
+    }
+    if (key.type === 'up') menu.index = Math.max(0, menu.index - 1)
+    else if (key.type === 'down') menu.index = Math.min(menu.choices.length - 1, menu.index + 1)
+    else if (key.type === 'enter') {
+      const choice = menu.choices[menu.index]
+      this.menu = null
+      if (choice !== undefined) void this.applyModel(choice)
+      return
+    }
+    this.paint()
   }
 
   private setInput(value: string, cursor = value.length): void {
@@ -193,6 +277,23 @@ class TuiApp {
     this.cursor = start
   }
 
+  private lineStart(): number {
+    const index = this.text.lastIndexOf('\n', Math.max(0, this.cursor - 1))
+    return index === -1 ? 0 : index + 1
+  }
+
+  private lineEnd(): number {
+    const index = this.text.indexOf('\n', this.cursor)
+    return index === -1 ? this.text.length : index
+  }
+
+  /** Ctrl+U deletes to the start of the current logical line, like readline. */
+  private deleteLineStart(): void {
+    const start = this.lineStart()
+    this.text = this.text.slice(0, start) + this.text.slice(this.cursor)
+    this.cursor = start
+  }
+
   /** ↑/↓ history recall, preserving the draft at the bottom. */
   private recall(delta: number): void {
     if (this.history.length === 0) return
@@ -201,18 +302,22 @@ class TuiApp {
     this.setInput(value)
   }
 
-  /** Send the current input as one user turn. */
+  /** Send the current input as one user turn, a command, or a shell line. */
   private async submit(): Promise<void> {
     if (this.busy) return
     const prompt = this.text.trim()
     if (prompt === '') return
+    this.setInput('', 0)
     if (prompt.startsWith('/')) {
       this.command(prompt)
       return
     }
+    if (prompt.startsWith('!')) {
+      void this.shell(prompt.slice(1).trim())
+      return
+    }
     this.history.push(prompt)
     this.historyIndex = this.history.length
-    this.setInput('', 0)
     this.commit({ role: 'user', text: prompt })
     const before = this.messages.length
     this.messages.push({ role: 'user', content: prompt })
@@ -223,9 +328,9 @@ class TuiApp {
     this.abort = new AbortController()
     try {
       const result = await runLoop({
-        provider: this.context.provider,
+        provider: this.provider,
         messages: this.messages,
-        tools: this.context.tools,
+        tools: this.toolsForMode(),
         toolContext: {
           cwd: this.context.cwd,
           permission: this.permission,
@@ -239,13 +344,45 @@ class TuiApp {
       this.tokens = result.usage.totalTokens
       await this.context.store.append(this.sessionId, this.messages.slice(before))
     } catch (error) {
+      if (this.streaming !== '') this.commit({ role: 'assistant', text: this.streaming })
       this.streaming = ''
-      this.commit({ role: 'system', text: describeError(error) })
+      if (isRuntimeError(error) && error.code === 'CANCELED') {
+        this.commit({ role: 'system', text: '已中断；已完成的内容保留，可直接继续。' })
+      } else {
+        this.commit({ role: 'system', text: describeError(error) })
+      }
     } finally {
       this.busy = false
       this.abort = null
       this.paint()
     }
+  }
+
+  /** `!cmd`: run a shell line directly; output joins the transcript context. */
+  private async shell(command: string): Promise<void> {
+    if (command === '') return
+    this.commit({ role: 'user', text: `! ${command}` })
+    if (isReadOnly(this.permission)) {
+      this.commit({ role: 'system', text: 'plan 模式只读：请先按 Shift+Tab 切出 plan 再执行命令。' })
+      return
+    }
+    this.busy = true
+    this.paint()
+    let content = ''
+    try {
+      const result = await executeTool('bash', JSON.stringify({ command }), {
+        cwd: this.context.cwd,
+        permission: this.permission,
+        confirm: request => this.askPermission(`允许 ${request.tool} · ${request.summary}  [y/N]`),
+      })
+      content = result.content.slice(0, BODY_LIMIT)
+    } catch (error) {
+      content = describeError(error)
+    } finally {
+      this.busy = false
+    }
+    this.messages.push({ role: 'user', content: `! ${command}\n${content}` })
+    this.commit({ role: 'tool', text: content })
   }
 
   private onLoopEvent(event: LoopEvent): void {
@@ -261,7 +398,7 @@ class TuiApp {
     }
   }
 
-  /** Slash commands that do not reach the model. */
+  /** Slash commands that never reach the model. */
   private command(line: string): void {
     const [name, ...rest] = line.split(/\s+/)
     switch (name) {
@@ -276,24 +413,25 @@ class TuiApp {
         void this.newSession()
         return
       case '/model':
-        this.commit({ role: 'system', text: `${this.context.config.model.provider}/${this.context.config.model.model} @ ${this.context.config.model.baseUrl}` })
+        if (rest.length === 0) {
+          this.openModelMenu()
+          return
+        }
+        void this.switchModel(rest.join(' '))
+        return
+      case '/config':
+        this.showConfig()
         break
       case '/session':
-        this.commit({ role: 'system', text: `会话 ${this.sessionId} · ${this.messages.length} 条消息` })
+        this.commit({ role: 'system', text: `会话 ${this.sessionId} · ${String(this.messages.length)} 条消息` })
         break
-      case '/permission': {
-        const mode = rest[0]
-        if (mode === 'ask' || mode === 'allow' || mode === 'deny') {
-          this.permission = mode
-          this.commit({ role: 'system', text: `审批策略：${mode}` })
-        } else {
-          this.commit({ role: 'system', text: '用法：/permission ask|allow|deny' })
-        }
+      case '/permission':
+        this.setPermission(rest[0])
         break
-      }
       case '/clear':
         this.out.write('\u001B[2J\u001B[H')
         this.lastHeight = 0
+        this.cursorUp = 0
         break
       default:
         this.commit({ role: 'system', text: `未知命令 ${name}；/help 查看` })
@@ -301,10 +439,97 @@ class TuiApp {
     this.paint()
   }
 
+  private showConfig(): void {
+    const rows = [
+      `provider    ${this.model.provider}`,
+      `model       ${this.model.model}`,
+      `baseUrl     ${this.model.baseUrl}`,
+      `permission  ${permissionLabel(this.permission)} (${this.permission})`,
+      `home        ${this.context.config.home}`,
+      `config      ${configPath(this.context.config.home)}`,
+      `apiKey      ${this.keyConfigured ? 'configured' : 'missing'}`,
+      `theme       ${this.context.config.theme}`,
+      'env 覆盖：DSH_MIN_PROVIDER / DSH_MIN_MODEL / DSH_MIN_BASE_URL / DSH_MIN_PERMISSION',
+    ]
+    this.commit({ role: 'system', text: rows.join('\n') })
+  }
+
+  /** `/permission <mode>`; bare form prints the current mode and aliases. */
+  private setPermission(raw: string | undefined): void {
+    if (raw === undefined) {
+      this.commit({ role: 'system', text: `当前权限：${permissionLabel(this.permission)} (${this.permission}) · Shift+Tab 循环 manual → accept edits → plan` })
+      return
+    }
+    const mode = aliasPermission(raw)
+    if (mode === null) {
+      this.commit({ role: 'system', text: '/permission 用法：/permission ask|acceptEdits|plan|allow|deny（或按 Shift+Tab 循环）' })
+      return
+    }
+    void this.changePermission(mode)
+  }
+
+  private cyclePermission(): void {
+    void this.changePermission(nextPermission(this.permission))
+  }
+
+  /** Apply a mode everywhere it matters: tools, prompt, status, next turn. */
+  private async changePermission(mode: PermissionMode): Promise<void> {
+    this.permission = mode
+    await this.refreshSystem()
+    this.commit({
+      role: 'system',
+      text: `权限 → ${permissionLabel(mode)} (${mode})${mode === 'plan' ? ' · 只读：先出计划再改' : ''}`,
+    })
+  }
+
+  private async refreshSystem(): Promise<void> {
+    const system = await buildSystemPrompt(this.context.cwd, this.permission)
+    if (this.messages.length === 0) this.messages.push(system)
+    else this.messages[0] = system
+  }
+
+  private toolsForMode(): readonly ToolSchema[] {
+    if (!isReadOnly(this.permission)) return this.context.tools
+    return this.context.tools.filter(tool => tool.function.name === 'read')
+  }
+
+  private openModelMenu(): void {
+    const choices = modelChoices()
+    const index = Math.max(0, choices.findIndex(choice => choice.provider === this.model.provider && choice.model === this.model.model))
+    this.menu = { choices, index }
+    this.paint()
+  }
+
+  /** `/model provider/model` or `/model model` (keeps the current provider). */
+  private async switchModel(value: string): Promise<void> {
+    if (value.includes('/')) {
+      const [provider, ...rest] = value.split('/')
+      const model = rest.join('/')
+      const preset = modelChoices().find(choice => choice.provider === provider && choice.model === model)
+      await this.applyModel({ provider: provider ?? '', model, baseUrl: preset?.baseUrl ?? this.model.baseUrl, label: value })
+    } else {
+      await this.applyModel({ ...this.model, label: value })
+    }
+  }
+
+  /** Hot-swap the provider and persist the choice, Claude Code style. */
+  private async applyModel(choice: ModelChoice): Promise<void> {
+    const apiKey = await apiKeyFor(choice.provider, this.context.cwd)
+    if (apiKey === '') {
+      this.commit({ role: 'system', text: `缺少 ${choice.provider} 的 API key：先运行 dsh-min login --provider ${choice.provider}` })
+      return
+    }
+    this.model = { provider: choice.provider, model: choice.model, baseUrl: choice.baseUrl }
+    this.provider = new OpenAIProvider({ ...this.model, apiKey })
+    this.keyConfigured = true
+    await saveModel(this.model)
+    this.commit({ role: 'system', text: `模型 → ${choice.provider}/${choice.model}（已写入 config.json，下一回合生效）` })
+  }
+
   private async newSession(): Promise<void> {
-    const meta = await this.context.store.create({ cwd: this.context.cwd, model: this.context.config.model.model })
+    const meta = await this.context.store.create({ cwd: this.context.cwd, model: this.model.model })
     this.sessionId = meta.id
-    this.messages = [this.context.system]
+    this.messages = [await buildSystemPrompt(this.context.cwd, this.permission)]
     this.tokens = 0
     this.commit({ role: 'system', text: `新会话 ${meta.id}` })
   }
@@ -326,10 +551,9 @@ class TuiApp {
 
   /** Clear live region, print an entry to scrollback, repaint live. */
   private commit(entry: TuiEntry): void {
-    this.entries.push(entry)
     this.clearLive()
     const width = this.columns()
-    this.out.write(`${formatEntry(entry, width).join('\n')}\n`)
+    this.out.write(`${frameText(formatEntry(entry, width))}\r\n`)
     this.paint()
   }
 
@@ -347,25 +571,37 @@ class TuiApp {
     const width = this.columns()
     const rows = this.rows()
     const status: StatusView = {
-      model: this.context.config.model.model,
-      permission: this.permission,
+      model: this.model.model,
+      permission: permissionLabel(this.permission),
       tokens: this.tokens,
       session: this.sessionId,
       cwd: this.context.cwd,
       busy: this.busy,
     }
-    const lines = renderLive({
+    const menu = this.menu === null
+      ? null
+      : {
+          title: '模型（↑↓ 选择 · Enter 切换 · Esc 取消）',
+          index: this.menu.index,
+          items: this.menu.choices.map(choice => `${choice.label}${choice.provider === this.model.provider && choice.model === this.model.model ? '  ← 当前' : ''}`),
+        }
+    const layout = layoutLive({
       status,
       streaming: this.streaming,
       input: this.text,
       cursor: this.cursor,
       overlay: this.overlay?.prompt ?? null,
-      hint: this.busy ? 'Esc/Ctrl+C 取消 · 工具审批会弹出' : 'Enter 发送 · Ctrl+J 换行 · ↑↓ 历史',
+      hint: this.busy ? 'Esc 中断 · Ctrl+C 取消 · 工具审批会弹出' : 'Enter 发送 · Shift+Tab 权限 · Ctrl+J 换行 · ↑↓ 历史',
+      menu,
     }, width, rows)
     this.clearLive()
-    this.out.write(lines.join('\n'))
-    this.lastHeight = lines.length
-    this.placeCursor(lines, width)
+    this.out.write(frameText(layout.lines))
+    this.lastHeight = layout.lines.length
+    this.cursorUp = layout.cursor === null ? 0 : layout.lines.length - 1 - layout.cursor.row
+    if (layout.cursor !== null) {
+      if (this.cursorUp > 0) this.out.write(`\u001B[${String(this.cursorUp)}A`)
+      this.out.write(`\u001B[${String(layout.cursor.column)}G`)
+    }
   }
 
   private repaint(): void {
@@ -373,27 +609,15 @@ class TuiApp {
     this.paint()
   }
 
+  /** Return to the live region's top-left before erasing, whatever row we sit on. */
   private clearLive(): void {
-    if (this.lastHeight <= 0) return
-    if (this.lastHeight > 1) this.out.write(`\u001B[${String(this.lastHeight - 1)}A`)
-    this.out.write('\r\u001B[J')
+    this.out.write(clearSequence(this.lastHeight, this.cursorUp))
     this.lastHeight = 0
-  }
-
-  /** Put the terminal cursor inside the input window. */
-  private placeCursor(lines: string[], width: number): void {
-    if (this.overlay !== null) return
-    const streamLines = this.streaming === ''
-      ? 0
-      : Math.min(this.streamRows(), wrap(this.streaming, Math.max(1, width - 1)).length)
-    const inputRow = 1 + streamLines + 1
-    const window = inputWindow(this.text, this.cursor, Math.max(1, width - 2))
-    const up = lines.length - 1 - inputRow
-    if (up > 0) this.out.write(`\u001B[${String(up)}A`)
-    this.out.write(`\u001B[${String(3 + window.column)}G`)
+    this.cursorUp = 0
   }
 
   private exit(): void {
+    this.abort?.abort()
     this.closed = true
     this.input.pause()
     this.shutdown()
@@ -406,7 +630,7 @@ class TuiApp {
     }
     if (this.input.isRaw) this.input.setRawMode(false)
     if (this.paintTimer !== null) clearTimeout(this.paintTimer)
-    this.out.write('\u001B[?25h\n')
+    this.out.write('\u001B[?2004l\u001B[?25h\r\n')
     this.finish?.()
   }
 
@@ -416,11 +640,6 @@ class TuiApp {
 
   private rows(): number {
     return Math.max(8, this.out.rows ?? 24)
-  }
-
-  /** Streaming preview rows; must match `renderLive`'s budget. */
-  private streamRows(): number {
-    return Math.max(0, Math.min(8, this.rows() - 6))
   }
 }
 

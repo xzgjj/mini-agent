@@ -19,6 +19,7 @@ export type Key =
   | { type: 'ctrl-l' }
   | { type: 'ctrl-u' }
   | { type: 'ctrl-w' }
+  | { type: 'shift-tab' }
   | { type: 'escape' }
   | { type: 'paste'; text: string }
 
@@ -55,8 +56,12 @@ export function decodeKeys(chunk: string): Key[] {
         }
         const final = chunk[cursor]
         const params = chunk.slice(index + 2, cursor)
-        if (final === '~' && params === '3') {
-          keys.push({ type: 'delete' })
+        if (final === '~') {
+          if (params === '3') keys.push({ type: 'delete' })
+          else if (params === '1' || params === '7') keys.push({ type: 'home' })
+          else if (params === '4' || params === '8') keys.push({ type: 'end' })
+        } else if (final === 'Z' && params === '') {
+          keys.push({ type: 'shift-tab' })
         } else if (final !== undefined) {
           const mapped = CSI[final]
           if (mapped !== undefined) keys.push({ type: mapped } as Key)

@@ -25,6 +25,11 @@ test('Ctrl+J 是换行，不是提交', () => {
   assert.deepEqual(decodeKeys('\n'), [{ type: 'newline' }])
 })
 
+test('Shift+Tab 与 Home/End 的 VT 变体', () => {
+  assert.deepEqual(decodeKeys('\u001B[Z'), [{ type: 'shift-tab' }])
+  assert.deepEqual(decodeKeys('\u001B[1~\u001B[4~'), [{ type: 'home' }, { type: 'end' }])
+})
+
 test('Bracketed paste 整体成为一个 paste 键', () => {
   assert.deepEqual(decodeKeys('a\u001B[200~x\ny\u001B[201~'), [
     { type: 'text', text: 'a' },

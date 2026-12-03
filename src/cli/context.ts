@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 import { RuntimeError } from '../runtime/errors.ts'
+import { aliasPermission, isReadOnly, permissionHelp } from '../runtime/permissions.ts'
 import { OpenAIProvider } from '../runtime/provider.ts'
 import { DEFAULT_TOOLS, READ_MAX_BYTES } from '../runtime/tools.ts'
 import { SessionStore } from '../runtime/store.ts'
@@ -46,7 +47,7 @@ export async function createContext(parsed: ParsedArgs): Promise<CliContext> {
     throw new RuntimeError('AUTH', 'no API key: set DEEPSEEK_API_KEY / DSH_MIN_API_KEY, or run `dsh-min login`')
   }
   const cwd = resolve(readText(parsed, 'cwd') ?? process.cwd())
-  const system = await systemPrompt(cwd, permission ?? config.permission)
+  const system = await buildSystemPrompt(cwd, permission ?? config.permission)
   return {
     config,
     provider: new OpenAIProvider({ ...config.model, apiKey: config.apiKey }),
@@ -57,20 +58,32 @@ export async function createContext(parsed: ParsedArgs): Promise<CliContext> {
   }
 }
 
-/** `ask|allow|deny`; null means "use config". */
+/** `ask|acceptEdits|plan|allow|deny` plus aliases; null means "use config". */
 function parsePermission(raw: string | null): PermissionMode | null {
   if (raw === null) return null
-  if (raw === 'ask' || raw === 'allow' || raw === 'deny') return raw
-  throw new RuntimeError('CONFIG', `--permission must be ask, allow or deny; got ${raw}`)
+  const mode = aliasPermission(raw)
+  if (mode === null) throw new RuntimeError('CONFIG', `--permission must be ${permissionHelp()}; got ${raw}`)
+  return mode
 }
 
-/** Base instructions plus project-local AGENTS.md, capped like a read result. */
-async function systemPrompt(cwd: string, permission: PermissionMode): Promise<ChatMessage> {
+/** System prompt; rebuilt when the TUI switches permission mode mid-session. */
+export async function buildSystemPrompt(cwd: string, permission: PermissionMode): Promise<ChatMessage> {
+  const modeRules = isReadOnly(permission)
+    ? [
+        'You are in plan mode (read-only). Only the read tool is available.',
+        'Investigate, then reply with a numbered, verifiable plan and ask the user to approve it.',
+        'Do not claim to have changed files: no write, edit or bash call is possible.',
+      ]
+    : permission === 'acceptEdits'
+      ? ['File writes/edits are pre-approved for this session; shell commands still ask the user.']
+      : ['Edits and shell commands are gated by the approval mode; never assume an approval you did not receive.']
   const lines = [
     'You are dsh-min, a terminal coding agent.',
     `Workspace: ${cwd}`,
-    `Permissions: ${permission}.`,
-    'Tools: read, write, edit, bash. Read before editing; keep changes minimal and explain them.',
+    `Permission mode: ${permission}.`,
+    `Tools: ${isReadOnly(permission) ? 'read' : 'read, write, edit, bash'}.`,
+    'Read before editing; keep changes minimal and explain them.',
+    ...modeRules,
     'Answer in the language the user writes in. Do not invent file contents or command output.',
   ]
   try {

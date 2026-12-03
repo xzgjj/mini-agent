@@ -69,7 +69,13 @@ export interface ToolContext {
   confirm?: (request: PermissionRequest) => Promise<boolean>
 }
 
-export type PermissionMode = 'ask' | 'allow' | 'deny'
+/**
+ * Permission modes, aligned with Claude Code's four-mode model:
+ * `ask` (default/manual), `acceptEdits`, `plan` (read-only), `allow`
+ * (bypassPermissions). `deny` is the legacy read-only alias kept for the
+ * pre-0.5 CLI contract and is normalized to `plan` on load.
+ */
+export type PermissionMode = 'ask' | 'acceptEdits' | 'plan' | 'allow' | 'deny'
 
 export interface PermissionRequest {
   tool: string

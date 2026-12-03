@@ -11,6 +11,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 
 import { RuntimeError } from './errors.ts'
+import { decidePermission, isReadOnly } from './permissions.ts'
 import type { ToolContext, ToolExecution, ToolSchema } from './types.ts'
 
 const READ_MAX_LINES = 2000
@@ -125,10 +126,19 @@ export async function executeTool(name: string, rawArguments: string, ctx: ToolC
   }
 }
 
-/** Approval gate; read never asks, mutating tools always go through here. */
-async function requirePermission(ctx: ToolContext, tool: string, summary: string, detail: string): Promise<void> {
-  if (ctx.permission === 'allow') return
-  if (ctx.permission === 'deny') throw new RuntimeError('PERMISSION', `permission=deny blocked ${tool}`)
+/** Approval gate; read never asks, mutating tools always go through the policy. */
+async function requirePermission(ctx: ToolContext, tool: 'write' | 'edit' | 'bash', summary: string, detail: string): Promise<void> {
+  const decision = decidePermission(ctx.permission, tool)
+  if (decision === 'allow') return
+  if (decision === 'block') {
+    if (isReadOnly(ctx.permission)) {
+      throw new RuntimeError(
+        'PERMISSION',
+        `${tool} blocked: plan mode is read-only. Present the plan and wait for approval before changing files.`,
+      )
+    }
+    throw new RuntimeError('PERMISSION', `permission=${ctx.permission} blocked ${tool}`)
+  }
   if (ctx.confirm === undefined) {
     throw new RuntimeError('PERMISSION', `${tool} needs approval but no interactive UI is attached (use --permission allow)`)
   }

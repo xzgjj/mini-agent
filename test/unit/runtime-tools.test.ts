@@ -84,6 +84,28 @@ test('bash 返回退出码与输出；非法 timeout 被拒', async () => {
   )
 })
 
+test('plan 模式只读：写入被拒且提示先出计划', async () => {
+  const cwd = await workspace()
+  await assert.rejects(
+    executeTool('write', JSON.stringify({ path: 'x.txt', content: 'x' }), context(cwd, { permission: 'plan' })),
+    (error: unknown) => error instanceof RuntimeError && error.code === 'PERMISSION' && /plan mode/.test(error.message),
+  )
+  await assert.rejects(
+    executeTool('bash', JSON.stringify({ command: 'echo hi' }), context(cwd, { permission: 'plan' })),
+    (error: unknown) => error instanceof RuntimeError && error.code === 'PERMISSION',
+  )
+})
+
+test('acceptEdits：写入免审批，shell 仍需交互审批', async () => {
+  const cwd = await workspace()
+  const write = await executeTool('write', JSON.stringify({ path: 'auto.txt', content: 'ok' }), context(cwd, { permission: 'acceptEdits' }))
+  assert.equal(write.isError, false)
+  await assert.rejects(
+    executeTool('bash', JSON.stringify({ command: 'echo hi' }), context(cwd, { permission: 'acceptEdits' })),
+    (error: unknown) => error instanceof RuntimeError && /no interactive UI/.test(error.message),
+  )
+})
+
 test('未知工具与坏 JSON 都是 TOOL 错误', async () => {
   const cwd = await workspace()
   await assert.rejects(executeTool('nope', '{}', context(cwd)), (error: unknown) => error instanceof RuntimeError && error.code === 'TOOL')

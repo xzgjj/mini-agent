@@ -10,6 +10,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { RuntimeError } from '../runtime/errors.ts'
+import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
 import type { PermissionMode } from '../runtime/types.ts'
 import { credentialRef, resolveCredential } from './credentials.ts'
 
@@ -34,9 +35,26 @@ export interface ResolvedConfig {
 }
 
 /** Provider presets; DeepSeek is the default because this project grew out of DSH. */
-export const PROVIDERS: Readonly<Record<string, { baseUrl: string; model: string }>> = {
-  deepseek: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' },
-  openai: { baseUrl: 'https://api.openai.com', model: 'gpt-4o-mini' },
+export const PROVIDERS: Readonly<Record<string, { baseUrl: string; model: string; models: readonly string[] }>> = {
+  deepseek: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', models: ['deepseek-chat', 'deepseek-reasoner'] },
+  openai: { baseUrl: 'https://api.openai.com', model: 'gpt-4o-mini', models: ['gpt-4o-mini', 'gpt-4o'] },
+}
+
+/** One row of the `/model` picker; ordered provider-major like `model list`. */
+export interface ModelChoice {
+  provider: string
+  model: string
+  baseUrl: string
+  label: string
+}
+
+/** Preset catalogue for the TUI picker and `model list`. */
+export function modelChoices(): ModelChoice[] {
+  const rows: ModelChoice[] = []
+  for (const [provider, preset] of Object.entries(PROVIDERS)) {
+    for (const model of preset.models) rows.push({ provider, model, baseUrl: preset.baseUrl, label: `${provider}/${model}` })
+  }
+  return rows
 }
 
 /** Resolve the home directory once. */
@@ -73,10 +91,9 @@ export async function loadConfig(overrides: { model?: string; baseUrl?: string; 
   const baseUrl = overrides.baseUrl ?? file.model?.baseUrl ?? process.env['DSH_MIN_BASE_URL'] ?? preset?.baseUrl
   if (model === undefined) throw new RuntimeError('CONFIG', `unknown provider "${provider}": pass --model or set model in config`)
   if (baseUrl === undefined) throw new RuntimeError('CONFIG', `unknown provider "${provider}": pass --base-url`)
-  const permission = overrides.permission ?? file.permission ?? (process.env['DSH_MIN_PERMISSION'] as PermissionMode | undefined) ?? 'ask'
-  if (permission !== 'ask' && permission !== 'allow' && permission !== 'deny') {
-    throw new RuntimeError('CONFIG', `invalid permission "${permission}" (ask|allow|deny)`)
-  }
+  const permission = normalizePermission(
+    overrides.permission ?? file.permission ?? process.env['DSH_MIN_PERMISSION'],
+  )
   return {
     home: homeDir(),
     model: { provider, baseUrl, model },
@@ -84,6 +101,14 @@ export async function loadConfig(overrides: { model?: string; baseUrl?: string; 
     apiKey: await resolveApiKey(provider),
     theme: file.theme ?? 'dsh',
   }
+}
+
+/** One normalization point for CLI flags, config.json and environment. */
+function normalizePermission(raw: string | undefined): PermissionMode {
+  if (raw === undefined || raw === '') return 'ask'
+  const mode = aliasPermission(raw)
+  if (mode === null) throw new RuntimeError('CONFIG', `invalid permission "${raw}" (${permissionHelp()})`)
+  return mode
 }
 
 /**
@@ -95,6 +120,11 @@ async function resolveApiKey(provider: string, cwd = process.cwd()): Promise<str
   const generic = process.env['DSH_MIN_API_KEY']
   if (generic !== undefined && generic !== '') return generic
   return (await resolveCredential(credentialRef(provider), cwd)).value
+}
+
+/** Public credential lookup for a `/model` switch to another provider. */
+export async function apiKeyFor(provider: string, cwd = process.cwd()): Promise<string> {
+  return await resolveApiKey(provider, cwd)
 }
 
 /** Persist a model selection, preserving unrelated keys. */

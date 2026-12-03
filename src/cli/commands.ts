@@ -12,6 +12,7 @@ import {
   configPath,
   homeDir,
   loadConfig,
+  modelChoices,
   saveModel,
 } from '../settings/config.ts'
 import type { ParsedArgs } from './args.ts'
@@ -67,8 +68,8 @@ export async function sessionsCommand(parsed: ParsedArgs): Promise<number> {
 export async function modelCommand(parsed: ParsedArgs): Promise<number> {
   const action = parsed.positionals[0] ?? 'show'
   if (action === 'list') {
-    for (const [name, preset] of Object.entries(PROVIDERS)) {
-      process.stdout.write(`${name.padEnd(10)} ${preset.model.padEnd(18)} ${preset.baseUrl}\n`)
+    for (const choice of modelChoices()) {
+      process.stdout.write(`${choice.provider.padEnd(10)} ${choice.model.padEnd(18)} ${choice.baseUrl}\n`)
     }
     return 0
   }

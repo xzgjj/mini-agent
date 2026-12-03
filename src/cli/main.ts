@@ -28,8 +28,8 @@ const HELP = `dsh-min — 零依赖终端 Agent（不装 DSH 也能跑）
   -m, --model <provider/model>  模型路由
   --provider <名字>             deepseek | openai | 自定义
   --base-url <URL>              OpenAI 兼容 /v1 端点
-  --permission ask|allow|deny   工具审批策略（默认 ask）
-  --yolo                        等同 --permission allow
+  --permission ask|acceptEdits|plan|allow|deny   工具审批模式（默认 ask）
+  --yolo                        等同 --permission allow（bypass）
   -s, --session <id>            继续已有会话（前缀可唯一匹配）
   --save                        保存本次会话
   --cwd <路径>                  工作目录
