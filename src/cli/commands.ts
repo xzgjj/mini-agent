@@ -175,7 +175,12 @@ export async function toolsCommand(parsed: ParsedArgs): Promise<number> {
         baseUrl: process.env['DEEPSEEK_SEARCH_BASE_URL'] || undefined,
         model: process.env['DSH_MIN_SEARCH_MODEL'] || DEEPSEEK_SEARCH_MODEL,
       })
-  const runtime = await createToolRuntime({ webSearch })
+  const runtime = await createToolRuntime({
+    webSearch,
+    mcpServers: config.mcpServers,
+    cliTools: config.cliTools,
+    cwd: process.cwd(),
+  })
   const payload = {
     sources: runtime.describe(),
     visible: {
@@ -192,6 +197,7 @@ export async function toolsCommand(parsed: ParsedArgs): Promise<number> {
     }
     process.stdout.write(`\nplan  ${payload.visible.plan.join(', ')}\nask   ${payload.visible.ask.join(', ')}\ndeny  ${payload.visible.deny.join(', ')}\n`)
   }
+  await runtime.dispose()
   return 0
 }
 

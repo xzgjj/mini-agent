@@ -84,6 +84,7 @@ export async function runRepl(parsed: ParsedArgs): Promise<number> {
       }
     }
   } finally {
+    await context.toolRuntime.dispose()
     rl.close()
   }
   return 0

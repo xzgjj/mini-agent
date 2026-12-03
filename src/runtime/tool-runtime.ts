@@ -5,8 +5,11 @@
  */
 import { RuntimeError } from './errors.ts'
 import { DEFAULT_TOOLS, EXIT_PLAN_TOOL, executeTool } from './tools.ts'
+import { CliToolSource } from './cli-source.ts'
+import { createMcpSources } from '../mcp/source.ts'
 import { fetchPage } from '../web/fetch.ts'
 import type { WebSearchProvider } from '../web/search.ts'
+import type { CliToolConfig, McpServerConfig } from '../settings/config.ts'
 import type { PermissionMode, ToolCall, ToolContext, ToolExecution, ToolSchema } from './types.ts'
 
 export type ToolSourceKind = 'builtin' | 'web' | 'mcp' | 'cli'
@@ -227,11 +230,17 @@ export class ToolRuntime {
   }
 }
 
-/** Build the default built-in + web surface; MCP/CLI sources append later. */
+/** Build the default built-in + web + MCP + CLI surface. */
 export async function createToolRuntime(options: {
   webSearch?: WebSearchProvider
+  mcpServers?: Readonly<Record<string, McpServerConfig>>
+  cliTools?: Readonly<Record<string, CliToolConfig>>
+  cwd?: string
 }): Promise<ToolRuntime> {
-  const runtime = new ToolRuntime([new BuiltinToolSource(), new WebToolSource(options.webSearch)])
+  const cwd = options.cwd ?? process.cwd()
+  const mcp = options.mcpServers === undefined ? [] : await createMcpSources(options.mcpServers, cwd)
+  const cli = options.cliTools === undefined ? [] : [new CliToolSource(options.cliTools)]
+  const runtime = new ToolRuntime([new BuiltinToolSource(), new WebToolSource(options.webSearch), ...mcp, ...cli])
   await runtime.refresh()
   return runtime
 }

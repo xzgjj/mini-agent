@@ -75,6 +75,7 @@ export async function runPrint(parsed: ParsedArgs, prompt: string, json: boolean
   } else {
     process.stderr.write(`\n[${String(result.steps)} 步 · ${String(result.toolCalls)} 个工具 · ${String(result.usage.totalTokens)} tokens]\n`)
   }
+  await context.toolRuntime.dispose()
   return 0
 }
 

@@ -1,7 +1,7 @@
 // config.json 写回：手动上下文、输出上限与推理档位必须原子落盘且互不覆盖。
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -57,4 +57,26 @@ test('clearContextWindow 删除手动上限并回到 1M', async () => {
   assert.equal(config.contextWindow, 1_000_000)
   const raw = JSON.parse(await readFile(configPath(home), 'utf8')) as Record<string, unknown>
   assert.equal('contextWindow' in raw, false)
+})
+
+test('mcpServers 与 cliTools 解析为规范化配置', async () => {
+  await writeFile(configPath(home), JSON.stringify({
+    mcpServers: { fake: { command: process.execPath, args: ['srv.mjs'], env: { A: '1' }, toolCallTimeoutMs: 5_000 } },
+    cliTools: { echo: { command: process.execPath, description: 'Echo', readOnly: true, args: [] } },
+  }), 'utf8')
+  const config = await loadConfig()
+  assert.equal(config.mcpServers['fake']?.command, process.execPath)
+  assert.deepEqual(config.mcpServers['fake']?.args, ['srv.mjs'])
+  assert.equal(config.mcpServers['fake']?.toolCallTimeoutMs, 5_000)
+  assert.equal(config.cliTools['echo']?.readOnly, true)
+  assert.equal(config.cliTools['echo']?.description, 'Echo')
+})
+
+test('非法 MCP 名称、命令与 args 都以 CONFIG 失败', async () => {
+  await writeFile(configPath(home), JSON.stringify({ mcpServers: { 'bad name': { command: 'x' } } }), 'utf8')
+  await assert.rejects(loadConfig(), /invalid MCP server name/)
+  await writeFile(configPath(home), JSON.stringify({ mcpServers: { ok: { command: '' } } }), 'utf8')
+  await assert.rejects(loadConfig(), /command must be a non-empty string/)
+  await writeFile(configPath(home), JSON.stringify({ cliTools: { ok: { command: 'x', args: 'not-array' } } }), 'utf8')
+  await assert.rejects(loadConfig(), /args must be an array of strings/)
 })

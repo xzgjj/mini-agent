@@ -469,6 +469,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         }
         case 'shutdown':
           await waitIdle()
+          await context?.toolRuntime.dispose()
           input.close()
           send({ id, result: { bye: true } })
           break

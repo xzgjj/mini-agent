@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { it } from 'node:test'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -111,17 +111,20 @@ it('tools --json lists builtin/web sources and permission projection', async () 
   const home = await mkdtemp(join(tmpdir(), 'dsh-min-e2e-tools-'))
   const env = { DSH_MIN_HOME: home, DSH_MIN_API_KEY: 'test-key' }
   try {
+    await writeFile(join(home, 'config.json'), JSON.stringify({
+      cliTools: { echo: { command: process.execPath, args: ['-e', 'console.log("echo")'], description: 'Echo', readOnly: true } },
+    }), 'utf8')
     const run = dsh(['tools', '--json'], env)
     assert.equal(run.status, 0, run.stderr)
     const payload = JSON.parse(run.stdout) as {
       sources: { id: string; state: string }[]
       visible: { plan: string[]; ask: string[]; deny: string[] }
     }
-    assert.deepEqual(payload.sources.map(source => source.id), ['builtin', 'web'])
+    assert.deepEqual(payload.sources.map(source => source.id), ['builtin', 'web', 'cli'])
     assert.equal(payload.sources[1]?.state, 'ready')
-    assert.deepEqual(payload.visible.plan, ['read', 'exit_plan_mode', 'web_search', 'web_fetch'])
+    assert.deepEqual(payload.visible.plan, ['read', 'exit_plan_mode', 'web_search', 'web_fetch', 'cli__echo'])
     assert.equal(payload.visible.ask.includes('write'), true)
-    assert.deepEqual(payload.visible.deny, ['read', 'web_search', 'web_fetch'])
+    assert.deepEqual(payload.visible.deny, ['read', 'web_search', 'web_fetch', 'cli__echo'])
   } finally {
     await rm(home, { recursive: true, force: true })
   }

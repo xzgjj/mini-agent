@@ -140,6 +140,18 @@ dsh-min --mode rpc             # stdin/stdout 协议，供编辑器/脚本接入
 回合循环上限 64 步；同名同参数工具连续第 5 次中止并回填 `ERROR LOOP`。
 `dsh-min tools` 查看各源健康状态。
 
+MCP（首版 stdio）与命名 CLI 工具都在 `config.json` 配置，模型侧名字分别为
+`mcp__<server>__<tool>` 与 `cli__<name>`：
+
+```json
+{
+  "mcpServers": { "github": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"] } },
+  "cliTools": { "gh": { "command": "gh", "args": ["pr", "list"], "description": "List PRs", "readOnly": true } }
+}
+```
+
+CLI 工具参数按 argv 传递、不经过 shell；未标记 `readOnly` 的 CLI/MCP 工具在非 `allow` 模式需要审批。
+
 更多数值（read 2000 行 / 2000 字符 / 50 KiB、bash 120 s 默认、600 s 上限、50 KiB 输出）在 `docs/SPEC-P1.md` 的配置表逐项标注来源。
 
 ## 架构

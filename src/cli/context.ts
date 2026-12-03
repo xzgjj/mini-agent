@@ -63,7 +63,7 @@ export async function createContext(parsed: ParsedArgs): Promise<CliContext> {
     baseUrl: process.env['DEEPSEEK_SEARCH_BASE_URL'] ?? undefined,
     model: process.env['DSH_MIN_SEARCH_MODEL'] ?? DEEPSEEK_SEARCH_MODEL,
   })
-  const toolRuntime = await createToolRuntime({ webSearch })
+  const toolRuntime = await createToolRuntime({ webSearch, mcpServers: config.mcpServers, cliTools: config.cliTools, cwd })
   return {
     config,
     provider: new OpenAIProvider({

@@ -23,6 +23,24 @@ export interface ModelConfig {
 /** Reasoning modes exposed by the current DeepSeek V4.1 route. */
 export type ReasoningEffort = 'off' | 'high' | 'max'
 
+/** One stdio MCP server; names are the model-facing namespace. */
+export interface McpServerConfig {
+  command: string
+  args: string[]
+  env: Record<string, string>
+  cwd?: string
+  toolCallTimeoutMs: number
+}
+
+/** One configured CLI program exposed as a model tool (no shell). */
+export interface CliToolConfig {
+  command: string
+  args: string[]
+  description: string
+  readOnly: boolean
+  cwd?: string
+}
+
 interface FileConfig {
   model?: Partial<ModelConfig>
   permission?: PermissionMode
@@ -32,6 +50,8 @@ interface FileConfig {
   /** Per-request output cap; the model's own cap still wins. */
   maxTokens?: number
   reasoningEffort?: ReasoningEffort
+  mcpServers?: Record<string, Partial<McpServerConfig>>
+  cliTools?: Record<string, Partial<CliToolConfig>>
 }
 
 export interface ResolvedConfig {
@@ -51,6 +71,8 @@ export interface ResolvedConfig {
   /** Effective output cap: min(config, model max). */
   maxTokens: number
   reasoningEffort: ReasoningEffort
+  mcpServers: Readonly<Record<string, McpServerConfig>>
+  cliTools: Readonly<Record<string, CliToolConfig>>
 }
 
 /** One model preset with the vendor's context and output ceiling. */
@@ -216,6 +238,8 @@ export async function loadConfig(overrides: {
     maxTokensLimit,
     maxTokens: effectiveMaxTokens(maxTokensLimit, modelMaxTokens(provider, model)),
     reasoningEffort,
+    mcpServers: parseMcpServers(file.mcpServers),
+    cliTools: parseCliTools(file.cliTools),
   }
 }
 
@@ -290,6 +314,79 @@ export async function saveGeneration(
 ): Promise<void> {
   const current = await readFileConfig(home)
   await writeConfig(home, { ...current, ...values })
+}
+
+/** Parse and validate MCP entries; malformed config fails loudly, never half-works. */
+function parseMcpServers(raw: FileConfig['mcpServers']): Record<string, McpServerConfig> {
+  if (raw === undefined) return {}
+  if (!isRecord(raw)) throw new RuntimeError('CONFIG', 'mcpServers must be an object keyed by server name')
+  const out: Record<string, McpServerConfig> = {}
+  for (const [name, value] of Object.entries(raw)) {
+    if (!/^[A-Za-z0-9_-]{1,32}$/u.test(name)) throw new RuntimeError('CONFIG', `invalid MCP server name "${name}" (use 1-32 letters/digits/_/-)`)
+    if (!isRecord(value)) throw new RuntimeError('CONFIG', `mcpServers.${name} must be an object`)
+    const command = stringField(value['command'], `mcpServers.${name}.command`)
+    const timeout = optionalPositive(value['toolCallTimeoutMs'], 60_000, 100, 600_000, `mcpServers.${name}.toolCallTimeoutMs`)
+    out[name] = {
+      command,
+      args: stringList(value['args'], `mcpServers.${name}.args`),
+      env: stringMap(value['env'], `mcpServers.${name}.env`),
+      ...(value['cwd'] === undefined ? {} : { cwd: stringField(value['cwd'], `mcpServers.${name}.cwd`) }),
+      toolCallTimeoutMs: timeout,
+    }
+  }
+  return out
+}
+
+/** Parse named CLI tools; execution never goes through a shell. */
+function parseCliTools(raw: FileConfig['cliTools']): Record<string, CliToolConfig> {
+  if (raw === undefined) return {}
+  if (!isRecord(raw)) throw new RuntimeError('CONFIG', 'cliTools must be an object keyed by tool name')
+  const out: Record<string, CliToolConfig> = {}
+  for (const [name, value] of Object.entries(raw)) {
+    if (!/^[A-Za-z0-9_-]{1,32}$/u.test(name)) throw new RuntimeError('CONFIG', `invalid CLI tool name "${name}"`)
+    if (!isRecord(value)) throw new RuntimeError('CONFIG', `cliTools.${name} must be an object`)
+    out[name] = {
+      command: stringField(value['command'], `cliTools.${name}.command`),
+      args: stringList(value['args'], `cliTools.${name}.args`),
+      description: value['description'] === undefined ? name : stringField(value['description'], `cliTools.${name}.description`),
+      readOnly: value['readOnly'] === true,
+      ...(value['cwd'] === undefined ? {} : { cwd: stringField(value['cwd'], `cliTools.${name}.cwd`) }),
+    }
+  }
+  return out
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function stringField(value: unknown, label: string): string {
+  if (typeof value !== 'string' || value.trim() === '') throw new RuntimeError('CONFIG', `${label} must be a non-empty string`)
+  return value
+}
+
+function stringList(value: unknown, label: string): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
+    throw new RuntimeError('CONFIG', `${label} must be an array of strings`)
+  }
+  return value as string[]
+}
+
+function stringMap(value: unknown, label: string): Record<string, string> {
+  if (value === undefined) return {}
+  if (!isRecord(value) || Object.values(value).some(item => typeof item !== 'string')) {
+    throw new RuntimeError('CONFIG', `${label} must be an object of string values`)
+  }
+  return value as Record<string, string>
+}
+
+function optionalPositive(value: unknown, fallback: number, min: number, max: number, label: string): number {
+  if (value === undefined) return fallback
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    throw new RuntimeError('CONFIG', `${label} must be an integer ${String(min)}-${String(max)}`)
+  }
+  return value
 }
 
 async function writeConfig(home: string, config: FileConfig): Promise<void> {
