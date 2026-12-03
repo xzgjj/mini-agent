@@ -69,10 +69,22 @@ export class CliBridge {
       })
       let stdout = ''
       let stderr = ''
+      let settled = false
+      const finish = result => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(result)
+      }
+      const timer = setTimeout(() => {
+        try { child.kill() } catch { /* already gone */ }
+        finish({ code: -1, stdout, stderr: `${stderr}login timed out`.trim() })
+      }, DEFAULT_TIMEOUT)
+      timer.unref?.()
       child.stdout?.on('data', chunk => { stdout += String(chunk) })
       child.stderr?.on('data', chunk => { stderr += String(chunk) })
-      child.on('error', error => resolve({ code: -1, stdout, stderr: error.message }))
-      child.on('close', code => resolve({ code: code ?? -1, stdout, stderr }))
+      child.on('error', error => finish({ code: -1, stdout, stderr: error.message }))
+      child.on('close', code => finish({ code: code ?? -1, stdout, stderr }))
       child.stdin?.end(`${key.trim()}\n`)
     })
   }

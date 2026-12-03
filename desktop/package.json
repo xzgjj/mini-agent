@@ -3,7 +3,7 @@
   "version": "0.4.0",
   "private": true,
   "type": "module",
-  "description": "mini-agent desktop terminal shell (Electron + node-pty + xterm.js)",
+  "description": "mini-agent desktop workbench (native chat, trace, workspace over Agent RPC)",
   "author": "mini-agent contributors",
   "main": "main.mjs",
   "scripts": {

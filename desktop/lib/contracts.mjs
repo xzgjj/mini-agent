@@ -13,6 +13,19 @@ export const CHANNELS = Object.freeze({
   ptyKill: 'desktop:pty:kill',
   ptyData: 'desktop:pty:data',
   ptyExit: 'desktop:pty:exit',
+  agentStart: 'desktop:agent:start',
+  agentPrompt: 'desktop:agent:prompt',
+  agentCancel: 'desktop:agent:cancel',
+  agentRespond: 'desktop:agent:respond',
+  agentCompact: 'desktop:agent:compact',
+  agentPermissionSet: 'desktop:agent:permission',
+  agentModelSet: 'desktop:agent:model',
+  agentSessionNew: 'desktop:agent:session:new',
+  agentSessionLoad: 'desktop:agent:session:load',
+  agentSessionDelete: 'desktop:agent:session:delete',
+  agentSessionRename: 'desktop:agent:session:rename',
+  agentTrace: 'desktop:agent:trace',
+  agentEvent: 'desktop:agent:event',
   cliRun: 'desktop:cli:run',
   cliLogin: 'desktop:cli:login',
   appState: 'desktop:app:state',
@@ -28,6 +41,44 @@ export const CHANNELS = Object.freeze({
 })
 
 export const SESSION_ID = /^[a-f0-9]{4,32}$/i
+
+const PERMISSION_MODES = Object.freeze(['ask', 'acceptEdits', 'plan', 'allow'])
+
+/** Approval frames are only meaningful for ids the agent issued. */
+export function assertApproval(payload) {
+  if (typeof payload?.requestId !== 'string' || payload.requestId.trim() === '' || payload.requestId.length > 80) {
+    throw new TypeError('requestId must be a short string')
+  }
+  return { requestId: payload.requestId, allow: payload.allow === true, feedback: typeof payload.feedback === 'string' ? payload.feedback.slice(0, 2000) : '' }
+}
+
+export function assertSessionId(value) {
+  if (typeof value !== 'string' || !SESSION_ID.test(value)) throw new TypeError('invalid session id')
+  return value
+}
+
+export function assertPermissionMode(value) {
+  if (!PERMISSION_MODES.includes(value)) throw new TypeError(`invalid permission: ${String(value)}`)
+  return value
+}
+
+export function assertPrompt(value) {
+  if (typeof value !== 'string' || value.trim() === '') throw new TypeError('prompt must be a non-empty string')
+  if (value.length > 20000) throw new TypeError('prompt too long')
+  return value
+}
+
+export function assertModelValue(value) {
+  if (typeof value !== 'string' || !/^[a-z][a-z0-9-]+\/[a-z0-9._-]{1,60}$/i.test(value)) {
+    throw new TypeError('model must be provider/model')
+  }
+  return value
+}
+
+export function assertTitle(value) {
+  if (typeof value !== 'string' || value.trim() === '' || value.length > 80) throw new TypeError('invalid title')
+  return value.trim()
+}
 
 const READ_COMMANDS = Object.freeze([
   ['sessions', 'list', '--json'],

@@ -5,7 +5,6 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; font-src 'self'">
   <meta name="color-scheme" content="light dark">
   <title>mini-agent</title>
-  <link rel="stylesheet" href="vendor/xterm.css">
   <link rel="stylesheet" href="theme.css">
 </head>
 <body>
@@ -34,8 +33,8 @@
 
     <aside class="sidebar">
       <section class="rail-head">
-        <span class="rail-title">会话</span>
-        <button class="new-session" id="new-session" type="button">＋ 新建会话</button>
+        <span class="rail-title">对话</span>
+        <button class="new-session" id="new-session" type="button">＋ 新建对话</button>
       </section>
       <div class="session-list" id="session-list" role="list"></div>
       <section class="workspace">
@@ -55,19 +54,48 @@
     </aside>
 
     <main class="main">
-      <section class="terminal-pane" id="terminal-view">
-        <div class="terminal-head">
-          <span id="terminal-meta">mini-agent · 正在启动终端</span>
-          <span class="live"><span class="live-dot" id="live-dot"></span><span id="live-label">offline</span></span>
+      <section class="chat-pane" id="chat-view">
+        <div class="chat-head">
+          <div class="chat-title">
+            <span id="chat-title">新对话</span>
+            <span class="chat-sub" id="chat-sub">—</span>
+          </div>
+          <div class="chat-head-actions">
+            <span class="live"><span class="live-dot" id="live-dot"></span><span id="live-label">offline</span></span>
+            <button class="ghost-btn" id="compact" type="button" title="压缩上下文">压缩</button>
+          </div>
         </div>
-        <div class="terminal-host" id="terminal" aria-label="终端"></div>
+
+        <div class="chat-log" id="chat-log" role="log" aria-live="polite"></div>
+
+        <div class="approval" id="approval" hidden>
+          <div class="approval-head">
+            <strong id="approval-title">等待审批</strong>
+            <span id="approval-detail" class="muted"></span>
+          </div>
+          <pre class="approval-body" id="approval-body"></pre>
+          <div class="approval-actions">
+            <button class="secondary-btn" id="approval-deny" type="button">拒绝</button>
+            <button class="primary-btn" id="approval-allow" type="button">允许</button>
+          </div>
+        </div>
+
+        <div class="composer">
+          <textarea id="prompt" rows="1" placeholder="问 mini-agent，Enter 发送，Shift+Enter 换行"></textarea>
+          <div class="composer-actions">
+            <span class="composer-hint" id="composer-hint">Shift+Enter 换行 · Esc 停止</span>
+            <button class="ghost-btn" id="stop" type="button" hidden>停止</button>
+            <button class="primary-btn" id="send" type="button">发送</button>
+          </div>
+        </div>
       </section>
+
       <section class="trace-pane" id="trace-view" hidden>
         <div class="trace-head">
-          <span>只读轨迹</span>
+          <span>轨迹 · 当前对话</span>
           <button class="ghost-btn" id="refresh-trace" type="button">刷新</button>
         </div>
-        <pre class="trace-body" id="trace-body">选择会话后显示轨迹。</pre>
+        <div class="trace-body" id="trace-body"></div>
       </section>
     </main>
 
@@ -79,6 +107,8 @@
       <span id="status-permission">ask</span>
       <span class="status-sep">·</span>
       <span id="status-tokens">0 tok</span>
+      <span class="status-sep">·</span>
+      <span id="status-context">—</span>
       <span class="status-sep">·</span>
       <span id="status-cwd">—</span>
       <span class="status-spacer"></span>
@@ -131,6 +161,10 @@
         <select id="model-select"></select>
       </label>
       <button class="secondary-btn" id="save-model" type="button">应用模型</button>
+      <div class="kv">
+        <span>上下文窗口</span>
+        <strong id="context-state">—</strong>
+      </div>
     </section>
 
     <section class="setting-group">
@@ -141,19 +175,18 @@
         <button type="button" data-mode="plan">plan</button>
         <button type="button" data-mode="allow">allow</button>
       </div>
-      <p class="hint">仅作用于当前终端；Shift+Tab 也可循环。配置文件保持 CLI 原生行为。</p>
+      <p class="hint">立即作用于当前对话；plan 模式先出计划再批准。</p>
     </section>
 
     <footer class="drawer-foot">
       <span id="drawer-version">mini-agent</span>
-      <span class="muted">desktop shell · 0.4.0</span>
+      <span class="muted">desktop · 0.4.0</span>
     </footer>
   </aside>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="vendor/xterm.js"></script>
-  <script src="vendor/addon-fit.js"></script>
+  <script src="chat-state.cjs"></script>
   <script src="app.js"></script>
 </body>
 </html>

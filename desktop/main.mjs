@@ -12,7 +12,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { CHANNELS, SESSION_ID, assertWriteData } from './lib/contracts.mjs'
+import { CHANNELS, SESSION_ID, assertApproval, assertModelValue, assertPermissionMode, assertPrompt, assertSessionId, assertTitle, assertWriteData } from './lib/contracts.mjs'
+import { AgentClient } from './lib/agent-client.mjs'
 import { CliBridge } from './lib/cli-bridge.mjs'
 import { authorizeDirectory } from './lib/paths.mjs'
 import { PtyManager } from './lib/pty-manager.mjs'
@@ -26,6 +27,7 @@ const MIN_BOUNDS = { width: 960, height: 600 }
 let win = null
 let pty = null
 let cli = null
+let agent = null
 let runtimeRoot = ''
 let workspace = ''
 let allowedRoots = []
@@ -53,6 +55,7 @@ async function start() {
   workspace = await initialWorkspace()
   allowedRoots = unique([app.getPath('home'), workspace, resolve(DESKTOP_ROOT, '..'), runtimeRoot])
   cli = new CliBridge({ nodePath: nodeBinary(), binPath: binPath(), cwd: workspace, env: childEnv() })
+  agent = newAgentClient()
   pty = new PtyManager({
     nodePath: nodeBinary(),
     binPath: binPath(),
@@ -120,8 +123,38 @@ function hardenWindow(target) {
   })
 }
 
-function runSmoke() {
-  setTimeout(() => { void finishSmoke() }, 2200)
+async function runSmoke() {
+  await delay(1800)
+  const prompt = process.env.DESKTOP_SMOKE_PROMPT
+  if (prompt !== undefined && prompt !== '' && win !== null) {
+    await win.webContents.executeJavaScript(`(() => {
+      const input = document.getElementById('prompt')
+      input.value = ${JSON.stringify(prompt)}
+      input.dispatchEvent(new Event('input'))
+      document.getElementById('send').click()
+    })()`)
+    await delay(5000)
+  }
+  await finishSmoke()
+}
+
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+async function probeUi() {
+  if (win === null) return {}
+  return await win.webContents.executeJavaScript(`(() => ({
+    users: document.querySelectorAll('.bubble.user').length,
+    assistants: document.querySelectorAll('.bubble.assistant').length,
+    tools: document.querySelectorAll('.tool-card').length,
+    empty: Boolean(document.querySelector('.chat-empty')),
+    pending: !document.getElementById('approval').hidden,
+    trace: !document.getElementById('trace-view').hidden,
+    live: document.getElementById('live-label').textContent,
+    session: document.getElementById('chat-title').textContent,
+    error: document.querySelector('.system-row.is-danger')?.textContent ?? ''
+  }))()`)
 }
 
 async function finishSmoke() {
@@ -133,7 +166,8 @@ async function finishSmoke() {
     workspace,
     version: app.getVersion(),
     node: nodeBinary(),
-    theme: themeState()
+    theme: themeState(),
+    ui: await probeUi()
   }
   process.stdout.write(`${JSON.stringify(payload)}\n`)
   if (process.env.DESKTOP_SMOKE_OUT) {
@@ -165,6 +199,26 @@ function registerIpc() {
   handle(CHANNELS.ptyWrite, payload => pty.write(String(payload?.id ?? ''), assertWriteData(payload?.data)))
   handle(CHANNELS.ptyResize, payload => pty.resize(String(payload?.id ?? ''), payload?.cols, payload?.rows))
   handle(CHANNELS.ptyKill, payload => pty.kill(String(payload?.id ?? '')))
+  handle(CHANNELS.agentStart, async payload => await startAgent(payload))
+  handle(CHANNELS.agentPrompt, async payload => await requireAgent().request('prompt', { message: assertPrompt(payload?.message) }))
+  handle(CHANNELS.agentCancel, async () => await requireAgent().request('cancel'))
+  handle(CHANNELS.agentRespond, async payload => {
+    const approval = assertApproval(payload)
+    return await requireAgent().respond(approval.requestId, approval.allow, approval.feedback)
+  })
+  handle(CHANNELS.agentCompact, async payload => await requireAgent().request('compact', { focus: String(payload?.focus ?? '').slice(0, 2000) }))
+  handle(CHANNELS.agentPermissionSet, async payload => await requireAgent().request('permission.set', { mode: assertPermissionMode(payload?.mode) }))
+  handle(CHANNELS.agentModelSet, async payload => await requireAgent().request('model.set', { value: assertModelValue(payload?.value) }))
+  handle(CHANNELS.agentSessionNew, async () => await requireAgent().request('session.new'))
+  handle(CHANNELS.agentSessionLoad, async payload => await requireAgent().request('session.load', { session: assertSessionId(payload?.session) }))
+  handle(CHANNELS.agentSessionDelete, async payload => await requireAgent().request('session.delete', { session: assertSessionId(payload?.session) }))
+  handle(CHANNELS.agentSessionRename, async payload => await requireAgent().request('session.rename', {
+    session: assertSessionId(payload?.session),
+    title: assertTitle(payload?.title)
+  }))
+  handle(CHANNELS.agentTrace, async payload => await requireAgent().request('session.trace', {
+    session: payload?.session === undefined ? undefined : assertSessionId(payload.session)
+  }))
   handle(CHANNELS.cliRun, async payload => await cli.run(payload?.command, payload?.args ?? []))
   handle(CHANNELS.cliLogin, async payload => await cli.login(String(payload?.provider ?? ''), String(payload?.key ?? '')))
   handle(CHANNELS.appState, async () => await appState())
@@ -188,6 +242,34 @@ function handle(channel, fn) {
     assertSender(event)
     return await fn(payload)
   })
+}
+
+function newAgentClient() {
+  const client = new AgentClient({
+    nodePath: nodeBinary(),
+    binPath: binPath(),
+    cwd: workspace,
+    env: childEnv()
+  })
+  client.onEvent(payload => send(CHANNELS.agentEvent, payload))
+  client.onExit(code => send(CHANNELS.agentEvent, { type: 'agent-exit', code }))
+  return client
+}
+
+async function startAgent(payload) {
+  if (agent === null) agent = newAgentClient()
+  if (agent.cwd !== workspace) {
+    agent.close()
+    agent = newAgentClient()
+  }
+  const session = payload?.session === undefined || payload?.session === null ? null : assertSessionId(payload.session)
+  const permission = payload?.permission === undefined ? 'ask' : assertPermissionMode(payload.permission)
+  return await agent.start({ session, permission, newSession: payload?.newSession !== false })
+}
+
+function requireAgent() {
+  if (agent === null || !agent.running) throw new Error('agent is not running; call agent.start first')
+  return agent
 }
 
 function assertSender(event) {
@@ -239,6 +321,8 @@ async function chooseWorkspace() {
   workspace = await authorizeDirectory(picked.filePaths[0], unique([...allowedRoots, picked.filePaths[0]]))
   allowedRoots = unique([...allowedRoots, workspace])
   pty.dispose()
+  agent?.close()
+  agent = newAgentClient()
   await saveWindowState()
   return { ok: true, workspace }
 }
@@ -332,6 +416,7 @@ function unique(values) {
 }
 
 app.on('before-quit', () => {
+  agent?.close()
   pty?.dispose()
   if (saveTimer !== null) clearTimeout(saveTimer)
 })
