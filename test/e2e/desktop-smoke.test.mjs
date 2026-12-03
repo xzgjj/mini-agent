@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -9,13 +12,13 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const DESKTOP = resolve(ROOT, 'desktop')
 const ELECTRON = resolve(DESKTOP, 'node_modules', 'electron', 'dist', 'electron.exe')
 
-function smoke() {
+function smoke(extra = {}) {
   return new Promise((resolvePromise, reject) => {
     execFile(ELECTRON, ['.', '--smoke'], {
       cwd: DESKTOP,
       timeout: 45_000,
       windowsHide: true,
-      env: { ...process.env, DSH_MIN_CWD: ROOT, DSH_MIN_API_KEY: 'smoke-key' }
+      env: { ...process.env, DSH_MIN_CWD: ROOT, DSH_MIN_API_KEY: 'smoke-key', ...extra }
     }, (error, stdout, stderr) => {
       if (error) reject(new Error(`${error.message}\n${stderr}`))
       else resolvePromise(stdout)
@@ -23,17 +26,64 @@ function smoke() {
   })
 }
 
+function parse(output) {
+  const line = output.split(/\r?\n/).find(item => item.startsWith('{"ok"'))
+  assert.ok(line, `没有冒烟输出: ${output}`)
+  return JSON.parse(line)
+}
+
+async function providerServer() {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '收到' } }] })}\n\n`)
+    response.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`)
+    response.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 } })}\n\n`)
+    response.end('data: [DONE]\n\n')
+  })
+  await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('no port')
+  return { server, baseUrl: `http://127.0.0.1:${String(address.port)}` }
+}
+
 describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设置 DESKTOP_E2E=1 才启动 GUI' }, () => {
-  it('窗口可启动、尺寸与运行时路径正确、能退出', async () => {
+  it('窗口可启动、原生对话骨架就绪、能退出', async () => {
     if (!existsSync(ELECTRON)) return
-    const output = await smoke()
-    const line = output.split(/\r?\n/).find(item => item.startsWith('{"ok"'))
-    assert.ok(line, `没有冒烟输出: ${output}`)
-    const result = JSON.parse(line)
-    assert.equal(result.ok, true)
+    const result = parse(await smoke())
     assert.equal(result.window, true)
     assert.equal(result.size[0], 1280)
     assert.ok(result.size[1] >= 820 && result.size[1] <= 822, `内容区高度 ${String(result.size[1])}`)
     assert.equal(result.workspace, ROOT)
+    assert.equal(result.ui.empty, true)
+    assert.equal(result.ui.live, 'live')
+    assert.equal(result.ui.trace, false)
+  })
+
+  it('消息经 UI 发送后流式落成气泡并建立会话', async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-home-'))
+    const { server, baseUrl } = await providerServer()
+    try {
+      const result = parse(await smoke({
+        DESKTOP_SMOKE_PROMPT: '在吗',
+        DESKTOP_SMOKE_SHOT: join(home, 'chat.png'),
+        DSH_MIN_HOME: home,
+        DSH_HOME: home,
+        DSH_MIN_BASE_URL: baseUrl,
+        DSH_MIN_PROVIDER: 'deepseek',
+        DSH_MIN_MODEL: 'test-model',
+        DSH_MIN_PERMISSION: 'ask'
+      }))
+      assert.equal(result.ui.users, 1)
+      assert.equal(result.ui.assistants, 1)
+      assert.equal(result.ui.empty, false)
+      assert.equal(result.ui.live, 'live')
+      assert.notEqual(result.ui.session, '新对话')
+      assert.match(result.ui.session, /在吗|对话 /)
+      assert.equal(result.ui.error, '')
+    } finally {
+      server.close()
+      await rm(home, { recursive: true, force: true })
+    }
   })
 })
