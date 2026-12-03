@@ -30,6 +30,12 @@ export const CHANNELS = Object.freeze({
   cliLogin: 'desktop:cli:login',
   appState: 'desktop:app:state',
   appWorkspace: 'desktop:app:workspace',
+  appWorkspaceList: 'desktop:workspace:list',
+  appWorkspaceAdd: 'desktop:workspace:add',
+  appWorkspaceRename: 'desktop:workspace:rename',
+  appWorkspaceRemove: 'desktop:workspace:remove',
+  appWorkspaceActivate: 'desktop:workspace:activate',
+  appWorkspaceReveal: 'desktop:workspace:reveal',
   appSettings: 'desktop:app:settings',
   appSessions: 'desktop:app:sessions',
   appSetModel: 'desktop:app:model',
@@ -54,6 +60,11 @@ export function assertApproval(payload) {
 
 export function assertSessionId(value) {
   if (typeof value !== 'string' || !SESSION_ID.test(value)) throw new TypeError('invalid session id')
+  return value
+}
+
+export function assertWorkspaceId(value) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{8}$/i.test(value)) throw new TypeError('invalid workspace id')
   return value
 }
 

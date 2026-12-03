@@ -7,10 +7,12 @@
  */
 const api = window.miniAgent
 const Chat = window.ChatState
+const Workspaces = window.WorkspaceState
 const $ = id => document.getElementById(id)
 
 let state = Chat.emptyState()
 let sessions = []
+let workspaces = []
 let settings = null
 let workspace = ''
 let frame = null
@@ -44,9 +46,9 @@ function boot() {
 async function start() {
   const appState = await api.app.state()
   workspace = appState.workspace
-  $('workspace-path').textContent = shortPath(workspace)
   $('status-cwd').textContent = shortPath(workspace)
   updateTheme()
+  await refreshWorkspaces()
   await Promise.all([refreshSessions(), refreshSettings()])
   await startAgent({ newSession: true })
 }
@@ -298,6 +300,18 @@ async function respond(allow) {
   }
 }
 
+async function refreshWorkspaces() {
+  try {
+    const result = await api.workspace.list()
+    workspaces = Array.isArray(result?.workspaces) ? result.workspaces : []
+    if (typeof result?.current === 'string' && result.current !== '') workspace = result.current
+    $('status-cwd').textContent = shortPath(workspace)
+    renderWorkspaceList()
+  } catch (error) {
+    toast(`工作区列表失败：${errorText(error)}`, true)
+  }
+}
+
 async function refreshSessions() {
   try {
     const list = await api.app.sessions()
@@ -307,55 +321,122 @@ async function refreshSessions() {
       state.title = current.title
       $('chat-title').textContent = current.title
     }
-    renderSessions()
+    renderWorkspaceList()
   } catch (error) {
     toast(`对话列表失败：${errorText(error)}`, true)
   }
 }
 
-function renderSessions() {
-  const list = $('session-list')
+function renderWorkspaceList() {
+  const list = $('workspace-list')
   list.replaceChildren()
-  if (sessions.length === 0) {
+  const groups = Workspaces.groupSessions(sessions, workspaces, workspace)
+  if (groups.length === 0) {
     const empty = document.createElement('div')
     empty.className = 'session-empty'
-    empty.textContent = '还没有对话。发送第一条消息后会自动保存。'
+    empty.textContent = '还没有工作区。点上方“添加”选择项目目录。'
     list.append(empty)
     return
   }
-  for (const item of sessions) {
-    const card = document.createElement('div')
-    card.className = `session-item${item.id === state.session ? ' is-active' : ''}`
-    card.setAttribute('role', 'listitem')
-    const open = document.createElement('button')
-    open.type = 'button'
-    open.className = 'session-open'
-    const title = document.createElement('span')
-    title.className = 'session-title'
-    title.textContent = item.title || '(新对话)'
-    const meta = document.createElement('span')
-    meta.className = 'session-meta'
-    meta.textContent = `${relativeTime(item.createdAt)} · ${item.model || '—'}`
-    open.append(title, meta)
-    open.addEventListener('click', () => void switchSession(item.id))
-    const actions = document.createElement('div')
-    actions.className = 'session-actions'
-    const rename = document.createElement('button')
-    rename.type = 'button'
-    rename.className = 'session-action'
-    rename.title = '重命名'
-    rename.textContent = '✎'
-    rename.addEventListener('click', event => { event.stopPropagation(); void renameSession(item) })
-    const remove = document.createElement('button')
-    remove.type = 'button'
-    remove.className = 'session-action danger'
-    remove.title = '删除'
-    remove.textContent = '×'
-    remove.addEventListener('click', event => { event.stopPropagation(); void deleteSession(item) })
-    actions.append(rename, remove)
-    card.append(open, actions)
-    list.append(card)
+  for (const group of groups) list.append(renderWorkspaceGroup(group))
+}
+
+function renderWorkspaceGroup(group) {
+  const section = document.createElement('section')
+  section.className = `workspace-group${group.current ? ' is-current' : ''}${group.exists ? '' : ' is-missing'}`
+  section.setAttribute('role', 'listitem')
+
+  const head = document.createElement('div')
+  head.className = 'workspace-group-head'
+  const heading = document.createElement('div')
+  heading.className = 'workspace-group-heading'
+  const title = document.createElement('span')
+  title.className = 'workspace-group-title'
+  title.textContent = group.title
+  const badge = document.createElement('span')
+  badge.className = 'workspace-badge'
+  badge.textContent = group.ungrouped ? '未登记' : group.current ? '当前' : group.exists ? '工作区' : '目录不存在'
+  heading.append(title, badge)
+  const path = document.createElement('span')
+  path.className = 'workspace-group-path'
+  path.textContent = group.ungrouped ? '点击对话后按记录目录恢复' : shortPath(group.path, 42)
+  path.title = group.path
+  head.append(heading, path, workspaceActions(group))
+
+  const rows = document.createElement('div')
+  rows.className = 'workspace-sessions'
+  if (group.sessions.length === 0) {
+    const empty = document.createElement('div')
+    empty.className = 'workspace-empty'
+    empty.textContent = group.exists ? '还没有对话' : '目录已不存在，登记仍保留'
+    rows.append(empty)
+  } else {
+    for (const item of group.sessions) rows.append(renderSessionRow(item))
   }
+  section.append(head, rows)
+  return section
+}
+
+function workspaceActions(group) {
+  const actions = document.createElement('div')
+  actions.className = 'workspace-actions'
+  if (!group.ungrouped && group.exists) {
+    actions.append(
+      workspaceAction('＋', '在此工作区新建对话', () => void newSessionIn(group)),
+      workspaceAction('↗', '在资源管理器打开', () => void revealWorkspace(group)),
+      workspaceAction('✎', '重命名工作区', () => void renameWorkspace(group)),
+      workspaceAction('×', '移除工作区登记', () => void removeWorkspace(group), 'danger')
+    )
+  }
+  return actions
+}
+
+function workspaceAction(label, title, handler, tone = '') {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = `ws-action${tone === 'danger' ? ' danger' : ''}`
+  button.title = title
+  button.setAttribute('aria-label', title)
+  button.textContent = label
+  button.addEventListener('click', event => {
+    event.stopPropagation()
+    handler()
+  })
+  return button
+}
+
+function renderSessionRow(item) {
+  const card = document.createElement('div')
+  card.className = `session-item${item.id === state.session ? ' is-active' : ''}`
+  card.setAttribute('role', 'listitem')
+  const open = document.createElement('button')
+  open.type = 'button'
+  open.className = 'session-open'
+  const title = document.createElement('span')
+  title.className = 'session-title'
+  title.textContent = item.title || '(新对话)'
+  const meta = document.createElement('span')
+  meta.className = 'session-meta'
+  meta.textContent = `${relativeTime(item.createdAt)} · ${item.model || '—'}`
+  open.append(title, meta)
+  open.addEventListener('click', () => void switchSession(item))
+  const actions = document.createElement('div')
+  actions.className = 'session-actions'
+  const rename = document.createElement('button')
+  rename.type = 'button'
+  rename.className = 'session-action'
+  rename.title = '重命名'
+  rename.textContent = '✎'
+  rename.addEventListener('click', event => { event.stopPropagation(); void renameSession(item) })
+  const remove = document.createElement('button')
+  remove.type = 'button'
+  remove.className = 'session-action danger'
+  remove.title = '删除'
+  remove.textContent = '×'
+  remove.addEventListener('click', event => { event.stopPropagation(); void deleteSession(item) })
+  actions.append(rename, remove)
+  card.append(open, actions)
+  return card
 }
 
 function guardIdle(action) {
@@ -364,19 +445,32 @@ function guardIdle(action) {
   return false
 }
 
-async function switchSession(id) {
-  if (id === state.session) return
+async function switchWorkspace(payload, { newSession = false } = {}) {
+  const result = await api.workspace.activate(payload)
+  if (result?.ok !== true) throw new Error(result?.error || '工作区切换失败')
+  const changed = result.changed === true
+  if (changed) {
+    workspace = result.workspace
+    await startAgent({ session: null, newSession })
+    await refreshWorkspaces()
+  }
+  return changed
+}
+
+async function switchSession(item) {
+  if (item.id === state.session) return
   if (!guardIdle('切换对话')) return
   try {
-    const result = await api.agent.loadSession(id)
-    state.session = result.session ?? id
+    if (!Workspaces.samePath(item.cwd, workspace)) await switchWorkspace({ session: item.id }, { newSession: false })
+    const result = await api.agent.loadSession(item.id)
+    state.session = result.session ?? item.id
     state.messages = Chat.fromHistory(result.messages ?? [])
     state.busy = false
     state.streamingId = null
     state.pending = null
     state.tokens = 0
     state.lastError = null
-    state.title = sessions.find(item => item.id === id)?.title || ''
+    state.title = item.title || ''
     render()
     await refreshSessions()
     if (traceVisible) void refreshTrace()
@@ -412,7 +506,7 @@ async function deleteSession(item) {
     await api.agent.deleteSession(item.id)
     sessions = sessions.filter(row => row.id !== item.id)
     if (state.session === item.id) await newSession()
-    else renderSessions()
+    else renderWorkspaceList()
     toast('已删除')
   } catch (error) {
     toast(`删除失败：${errorText(error)}`, true)
@@ -435,18 +529,78 @@ async function renameSession(item) {
   }
 }
 
-async function chooseWorkspace() {
-  if (!guardIdle('切换工作区')) return
+async function newSessionIn(group) {
+  if (group.ungrouped) {
+    toast('未分组对话没有登记目录；先把它加入工作区再新建', true)
+    return
+  }
+  if (!guardIdle('在此工作区新建对话')) return
+  if (!Workspaces.samePath(group.path, workspace)) {
+    try {
+      await switchWorkspace({ id: group.id }, { newSession: true })
+      toast(`已在 ${group.title} 新建对话`)
+    } catch (error) {
+      toast(`切换工作区失败：${errorText(error)}`, true)
+    }
+    return
+  }
+  await newSession()
+}
+
+async function addWorkspace() {
+  if (!guardIdle('添加工作区')) return
   try {
-    const result = await api.app.workspace()
-    if (result.ok !== true) return
-    workspace = result.workspace
-    $('workspace-path').textContent = shortPath(workspace)
-    await startAgent({ newSession: true })
-    await refreshSessions()
-    toast('工作区已切换')
+    const result = await api.workspace.add()
+    if (result?.ok !== true) return
+    await refreshWorkspaces()
+    if (result.added === undefined) return
+    const changed = await switchWorkspace({ id: result.added.id }, { newSession: true })
+    if (!changed) await newSession()
+    toast(`已添加工作区：${result.added.title}`)
   } catch (error) {
-    toast(`切换失败：${errorText(error)}`, true)
+    toast(`添加工作区失败：${errorText(error)}`, true)
+  }
+}
+
+async function renameWorkspace(group) {
+  if (!guardIdle('重命名工作区')) return
+  const title = window.prompt('工作区名称', group.title || '')
+  if (title === null) return
+  const clean = title.trim()
+  if (clean === '') return
+  if (Workspaces.duplicateTitle(workspaces, clean, group.id)) {
+    toast('已有同名工作区', true)
+    return
+  }
+  try {
+    await api.workspace.rename(group.id, clean)
+    await refreshWorkspaces()
+    toast('工作区已重命名')
+  } catch (error) {
+    toast(`重命名失败：${errorText(error)}`, true)
+  }
+}
+
+async function removeWorkspace(group) {
+  if (!guardIdle('移除工作区')) return
+  if (!window.confirm(`从工作区列表移除「${group.title}」？\n文件夹和全部对话都会保留，对话归入“未分组”。`)) return
+  try {
+    const result = await api.workspace.remove(group.id)
+    if (result?.ok !== true) throw new Error('移除失败')
+    await refreshWorkspaces()
+    await refreshSessions()
+    toast('已移除工作区登记；文件夹与对话未删除')
+  } catch (error) {
+    toast(`移除工作区失败：${errorText(error)}`, true)
+  }
+}
+
+async function revealWorkspace(group) {
+  try {
+    const result = await api.workspace.reveal(group.id)
+    if (result?.ok !== true) throw new Error(result?.error || '无法打开目录')
+  } catch (error) {
+    toast(`打开目录失败：${errorText(error)}`, true)
   }
 }
 
@@ -648,7 +802,7 @@ function bindChrome() {
   $('win-max').addEventListener('click', () => void api.window.toggle())
   $('win-close').addEventListener('click', () => void api.window.close())
   $('new-session').addEventListener('click', () => void newSession())
-  $('choose-workspace').addEventListener('click', () => void chooseWorkspace())
+  $('add-workspace').addEventListener('click', () => void addWorkspace())
   $('tab-chat').addEventListener('click', () => showView('chat'))
   $('tab-trace').addEventListener('click', () => showView('trace'))
   $('status-trace').addEventListener('click', () => showView(traceVisible ? 'chat' : 'trace'))
@@ -731,8 +885,8 @@ function updateTheme() {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  if (window.ChatState === undefined) {
-    toast('chat-state 模块缺失，无法启动', true)
+  if (window.ChatState === undefined || window.WorkspaceState === undefined) {
+    toast('renderer 模块缺失，无法启动', true)
     return
   }
   boot()

@@ -12,7 +12,8 @@ import {
   assertPermissionMode,
   assertPrompt,
   assertSessionId,
-  assertTitle
+  assertTitle,
+  assertWorkspaceId
 } from '../../desktop/lib/contracts.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -57,6 +58,12 @@ describe('Agent IPC 参数边界', () => {
     assert.throws(() => assertTitle('   '), /invalid title/)
     assert.throws(() => assertTitle('x'.repeat(81)), /invalid title/)
   })
+
+  it('工作区 id 只接受 8 位十六进制', () => {
+    assert.equal(assertWorkspaceId('a1b2c3d4'), 'a1b2c3d4')
+    assert.throws(() => assertWorkspaceId('../etc'), /invalid workspace/)
+    assert.throws(() => assertWorkspaceId('a1b2c3'), /invalid workspace/)
+  })
 })
 
 describe('Agent 通道与 preload 同步', () => {
@@ -71,6 +78,20 @@ describe('Agent 通道与 preload 同步', () => {
     }
     for (const method of ['start(', 'prompt(', 'cancel(', 'respond(', 'compact(', 'loadSession(', 'deleteSession(', 'renameSession(', 'trace(']) {
       assert.ok(renderer.includes(`agent.${method}`), `renderer 缺 agent.${method}`)
+    }
+  })
+
+  it('main、preload、renderer 都声明工作区通道', () => {
+    const preload = readFileSync(resolve(ROOT, 'desktop', 'preload.cjs'), 'utf8')
+    const main = readFileSync(resolve(ROOT, 'desktop', 'main.mjs'), 'utf8')
+    const renderer = readFileSync(resolve(ROOT, 'desktop', 'renderer', 'app.js'), 'utf8')
+    const workspaceChannels = Object.entries(CHANNELS).filter(([name]) => name.startsWith('appWorkspace'))
+    for (const [name, channel] of workspaceChannels) {
+      assert.ok(preload.includes(channel), `preload 缺 ${channel}`)
+      assert.ok(main.includes(`CHANNELS.${name}`), `main 缺 CHANNELS.${name}`)
+    }
+    for (const method of ['add(', 'rename(', 'remove(', 'activate(', 'reveal(', 'list(']) {
+      assert.ok(renderer.includes(`workspace.${method}`), `renderer 缺 workspace.${method}`)
     }
   })
 })

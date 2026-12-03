@@ -5,19 +5,20 @@
  * call the fixed IPC surface in `lib/contracts.mjs`. The Agent itself is the
  * existing `bin/dsh-min.mjs` process running under a PTY.
  */
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { CHANNELS, SESSION_ID, assertApproval, assertModelValue, assertPermissionMode, assertPrompt, assertSessionId, assertTitle, assertWriteData } from './lib/contracts.mjs'
+import { CHANNELS, SESSION_ID, assertApproval, assertModelValue, assertPermissionMode, assertPrompt, assertSessionId, assertTitle, assertWorkspaceId, assertWriteData } from './lib/contracts.mjs'
 import { AgentClient } from './lib/agent-client.mjs'
 import { CliBridge } from './lib/cli-bridge.mjs'
 import { authorizeDirectory } from './lib/paths.mjs'
 import { PtyManager } from './lib/pty-manager.mjs'
 import { normalizeDoctor, normalizeSessions } from './lib/sessions.mjs'
+import { WorkspaceRegistry, samePath } from './lib/workspaces.mjs'
 
 const DESKTOP_ROOT = dirname(fileURLToPath(import.meta.url))
 const SMOKE = process.argv.includes('--smoke')
@@ -28,6 +29,7 @@ let win = null
 let pty = null
 let cli = null
 let agent = null
+let workspaceRegistry = null
 let runtimeRoot = ''
 let workspace = ''
 let allowedRoots = []
@@ -53,7 +55,14 @@ if (!locked) {
 async function start() {
   runtimeRoot = resolveRuntimeRoot()
   workspace = await initialWorkspace()
-  allowedRoots = unique([app.getPath('home'), workspace, resolve(DESKTOP_ROOT, '..'), runtimeRoot])
+  workspaceRegistry = new WorkspaceRegistry(workspaceStatePath())
+  await workspaceRegistry.ensure(workspace)
+  const registered = await workspaceRegistry.list()
+  const extraRoots = []
+  for (const item of registered) {
+    try { extraRoots.push(await authorizeDirectory(item.path, [item.path])) } catch { /* missing folder stays listed */ }
+  }
+  allowedRoots = unique([app.getPath('home'), workspace, resolve(DESKTOP_ROOT, '..'), runtimeRoot, ...extraRoots])
   cli = new CliBridge({ nodePath: nodeBinary(), binPath: binPath(), cwd: workspace, env: childEnv() })
   agent = newAgentClient()
   pty = new PtyManager({
@@ -226,6 +235,12 @@ function registerIpc() {
   handle(CHANNELS.appSessions, async () => await listSessions())
   handle(CHANNELS.appSetModel, async payload => await cli.run('model', ['set', String(payload?.value ?? '')]))
   handle(CHANNELS.appWorkspace, async () => await chooseWorkspace())
+  handle(CHANNELS.appWorkspaceList, async () => await workspaceListPayload())
+  handle(CHANNELS.appWorkspaceAdd, async () => await workspaceAdd())
+  handle(CHANNELS.appWorkspaceRename, async payload => await workspaceRename(payload))
+  handle(CHANNELS.appWorkspaceRemove, async payload => await workspaceRemove(payload))
+  handle(CHANNELS.appWorkspaceActivate, async payload => await workspaceActivate(payload))
+  handle(CHANNELS.appWorkspaceReveal, async payload => await workspaceReveal(payload))
   handle(CHANNELS.appTrace, async payload => await trace(payload?.session))
   handle(CHANNELS.windowMinimize, () => { win?.minimize(); return { ok: true } })
   handle(CHANNELS.windowToggle, () => {
@@ -320,11 +335,88 @@ async function chooseWorkspace() {
   if (picked.canceled || picked.filePaths[0] === undefined) return { ok: false }
   workspace = await authorizeDirectory(picked.filePaths[0], unique([...allowedRoots, picked.filePaths[0]]))
   allowedRoots = unique([...allowedRoots, workspace])
+  await workspaceRegistry.ensure(workspace)
   pty.dispose()
   agent?.close()
   agent = newAgentClient()
   await saveWindowState()
   return { ok: true, workspace }
+}
+
+function requireWorkspaceRegistry() {
+  if (workspaceRegistry === null) throw new Error('workspace registry is not initialized')
+  return workspaceRegistry
+}
+
+async function workspaceListPayload() {
+  const items = await requireWorkspaceRegistry().list()
+  const workspaces = await Promise.all(items.map(async item => ({
+    ...item,
+    exists: (await stat(item.path).catch(() => null))?.isDirectory() === true,
+    current: samePath(item.path, workspace)
+  })))
+  return { ok: true, current: workspace, workspaces }
+}
+
+async function workspaceAdd() {
+  const picked = await dialog.showOpenDialog(win, {
+    title: '添加工作区',
+    defaultPath: workspace,
+    properties: ['openDirectory', 'createDirectory']
+  })
+  if (picked.canceled || picked.filePaths[0] === undefined) return { ok: false }
+  const path = await authorizeDirectory(picked.filePaths[0], unique([...allowedRoots, picked.filePaths[0]]))
+  allowedRoots = unique([...allowedRoots, path])
+  const added = await requireWorkspaceRegistry().ensure(path)
+  return { ...(await workspaceListPayload()), added }
+}
+
+async function workspaceRename(payload) {
+  const id = assertWorkspaceId(payload?.id)
+  const title = assertTitle(payload?.title)
+  await requireWorkspaceRegistry().rename(id, title)
+  return await workspaceListPayload()
+}
+
+async function workspaceRemove(payload) {
+  const id = assertWorkspaceId(payload?.id)
+  const removed = await requireWorkspaceRegistry().remove(id)
+  return { ...(await workspaceListPayload()), removed }
+}
+
+async function workspaceCandidate(payload) {
+  if (payload?.id !== undefined) {
+    const item = await requireWorkspaceRegistry().find(assertWorkspaceId(payload.id))
+    if (item === null) throw new Error(`no workspace ${String(payload.id)}`)
+    return item.path
+  }
+  if (payload?.session !== undefined) {
+    const session = assertSessionId(payload.session)
+    const row = (await listSessions()).find(item => item.id === session)
+    if (row === undefined || row.cwd === '') throw new Error(`session ${session} has no workspace`)
+    return row.cwd
+  }
+  throw new TypeError('workspace id or session is required')
+}
+
+async function workspaceActivate(payload) {
+  const candidate = await workspaceCandidate(payload)
+  const path = await authorizeDirectory(candidate, unique([...allowedRoots, candidate]))
+  if (samePath(path, workspace)) return { ok: true, workspace, changed: false }
+  workspace = path
+  allowedRoots = unique([...allowedRoots, path])
+  pty?.dispose()
+  agent?.close()
+  agent = newAgentClient()
+  await saveWindowState()
+  return { ok: true, workspace, changed: true }
+}
+
+async function workspaceReveal(payload) {
+  const item = await requireWorkspaceRegistry().find(assertWorkspaceId(payload?.id))
+  if (item === null) throw new Error(`no workspace ${String(payload?.id)}`)
+  const error = await shell.openPath(item.path)
+  return { ok: error === '', error }
 }
 
 function parseJson(text) {
@@ -379,6 +471,11 @@ async function initialWorkspace() {
 
 function statePath() {
   return join(app.getPath('userData'), 'window-state.json')
+}
+
+/** The CLI's home is the shared source of truth for the workspace registry. */
+function workspaceStatePath() {
+  return join(process.env.DSH_MIN_HOME ?? join(app.getPath('home'), '.dsh-min'), 'workspaces.json')
 }
 
 async function readState() {

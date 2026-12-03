@@ -75,9 +75,10 @@ node --test test/integration/
 | DSH 凭据 | `test/unit/credentials.test.ts` | unit | 四层顺序、脱敏、注释、并发锁 |
 | Provider 真 socket | `test/integration/provider-http.test.ts` | integration | 成功、401、400 context、坏块、空闲超时 |
 | 四模式与退出码 | `test/e2e/cli-modes.test.ts` | e2e | print/json/rpc、2/9、凭据复用、login 落盘 |
-| 桌面 IPC/CLI/PTY/路径/会话/主题 | `test/unit/desktop-*.test.mjs` | unit | 通道唯一、allowlist、密钥不进 argv、PTY 固定入口、realpath 越界、脱敏、白底对比度 |
+| 桌面 IPC/CLI/PTY/路径/会话/主题 | `test/unit/desktop-*.test.mjs` | unit | 通道唯一、allowlist、密钥不进 argv、PTY 固定入口、realpath 越界、脱敏、蓝底白按钮对比度 |
 | 桌面聊天状态机 | `test/unit/desktop-chat-state.test.mjs` | unit | 流式聚合、工具配对、审批、历史/轨迹、token 格式 |
-| 桌面 Agent 契约 | `test/unit/desktop-agent-contract.test.mjs` | unit | 审批参数、session/权限/模型/标题边界、main/preload/renderer 通道同步 |
+| 桌面 Agent 契约 | `test/unit/desktop-agent-contract.test.mjs` | unit | 审批参数、session/权限/模型/标题/workspace id 边界、main/preload/renderer 通道同步 |
+| 桌面工作区注册表 | `test/unit/desktop-workspaces.test.mjs` | unit | ensure 幂等、同名标题去重、改名/逻辑删除、损坏文件回退、cwd 分组与未分组桶 |
 | 桌面 Agent 客户端 | `test/unit/desktop-agent-client.test.mjs` | unit | 重启后旧进程迟到 exit 不误报、close 拒绝未完成请求 |
 | RPC 对话协议 | `test/integration/rpc-chat.test.ts` | integration | 流式、会话落盘、工具审批、压缩检查点、计划批准后切 acceptEdits、回合中 BUSY 守卫、自动压缩摘要不重复入转录 |
 | Electron 壳真实冒烟 | `test/e2e/desktop-smoke.test.mjs` | e2e | 窗口尺寸、原生对话骨架、UI 驱动一次 prompt 出气泡；默认跳过，`DESKTOP_E2E=1` 才启动 GUI |

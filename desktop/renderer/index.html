@@ -33,17 +33,13 @@
 
     <aside class="sidebar">
       <section class="rail-head">
-        <span class="rail-title">对话</span>
-        <button class="new-session" id="new-session" type="button">＋ 新建对话</button>
+        <div class="rail-head-row">
+          <span class="rail-title">工作区</span>
+          <button class="rail-add" id="add-workspace" type="button" title="添加工作区">＋ 添加</button>
+        </div>
+        <button class="new-session" id="new-session" type="button">＋ 在当前工作区新建</button>
       </section>
-      <div class="session-list" id="session-list" role="list"></div>
-      <section class="workspace">
-        <span class="rail-title">工作区</span>
-        <button class="workspace-card" id="choose-workspace" type="button">
-          <span class="workspace-path" id="workspace-path">—</span>
-          <span class="workspace-hint">点击切换目录</span>
-        </button>
-      </section>
+      <div class="workspace-list" id="workspace-list" role="list"></div>
       <footer class="rail-foot">
         <span class="avatar" aria-hidden="true"></span>
         <div class="rail-foot-text">
@@ -186,6 +182,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
+  <script src="workspace-state.cjs"></script>
   <script src="chat-state.cjs"></script>
   <script src="app.js"></script>
 </body>

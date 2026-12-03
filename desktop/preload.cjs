@@ -28,6 +28,12 @@ const CHANNELS = Object.freeze({
   cliLogin: 'desktop:cli:login',
   appState: 'desktop:app:state',
   appWorkspace: 'desktop:app:workspace',
+  appWorkspaceList: 'desktop:workspace:list',
+  appWorkspaceAdd: 'desktop:workspace:add',
+  appWorkspaceRename: 'desktop:workspace:rename',
+  appWorkspaceRemove: 'desktop:workspace:remove',
+  appWorkspaceActivate: 'desktop:workspace:activate',
+  appWorkspaceReveal: 'desktop:workspace:reveal',
   appSettings: 'desktop:app:settings',
   appSessions: 'desktop:app:sessions',
   appSetModel: 'desktop:app:model',
@@ -80,6 +86,14 @@ contextBridge.exposeInMainWorld('miniAgent', {
     setModel: value => ipcRenderer.invoke(CHANNELS.appSetModel, { value }),
     trace: session => ipcRenderer.invoke(CHANNELS.appTrace, { session }),
     onTheme: listener => on(CHANNELS.appTheme, listener)
+  },
+  workspace: {
+    list: () => ipcRenderer.invoke(CHANNELS.appWorkspaceList),
+    add: () => ipcRenderer.invoke(CHANNELS.appWorkspaceAdd),
+    rename: (id, title) => ipcRenderer.invoke(CHANNELS.appWorkspaceRename, { id, title }),
+    remove: id => ipcRenderer.invoke(CHANNELS.appWorkspaceRemove, { id }),
+    activate: payload => ipcRenderer.invoke(CHANNELS.appWorkspaceActivate, payload),
+    reveal: id => ipcRenderer.invoke(CHANNELS.appWorkspaceReveal, { id })
   },
   window: {
     minimize: () => ipcRenderer.invoke(CHANNELS.windowMinimize),

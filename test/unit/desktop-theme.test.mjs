@@ -28,23 +28,23 @@ function contrast(a, b) {
 }
 
 describe('桌面主题与品牌', () => {
-  it('浅色对话区是白色，蓝色只作为很淡的按钮渐变', () => {
-    assert.equal(token('bg').toLowerCase(), '#ffffff')
+  it('浅色页面走蓝底，对话区与按钮面保持纯白', () => {
+    assert.equal(token('bg').toLowerCase(), '#eef5ff')
     assert.equal(token('terminal-bg').toLowerCase(), '#ffffff')
-    assert.equal(token('btn-bottom').toLowerCase(), '#e8f8ff')
-    assert.ok(contrast(token('ink-strong'), token('btn-bottom')) >= 4.5)
+    assert.equal(token('btn-bg').toLowerCase(), '#ffffff')
+    assert.equal(token('btn-border').toLowerCase(), '#bad4f5')
   })
 
-  it('主按钮文字与两种底色都达到 WCAG AA', () => {
-    assert.ok(contrast(token('ink-strong'), token('btn-top')) >= 4.5)
-    assert.ok(contrast(token('ink-strong'), token('btn-bottom')) >= 4.5)
+  it('白底按钮文字达到 WCAG AA', () => {
+    assert.ok(contrast(token('btn-ink'), token('btn-bg')) >= 4.5)
+    assert.ok(contrast(token('ink-strong'), token('btn-bg')) >= 4.5)
   })
 
   it('深色主题只换 token，并保留对比度', () => {
     assert.match(css, /prefers-color-scheme: dark/)
     const dark = css.slice(css.indexOf('prefers-color-scheme: dark'))
-    assert.match(dark, /--terminal-bg: #0b131a/)
-    assert.match(dark, /--ink: #e4f1f9/)
+    assert.match(dark, /--bg: #0b1726/)
+    assert.match(dark, /--ink: #e5f0fb/)
   })
 
   it('界面与脚本不出现 DeepSeek 品牌，产品名统一 mini-agent', () => {
