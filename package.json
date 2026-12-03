@@ -40,7 +40,7 @@
     "check": "npm run check:docs && npm run typecheck && npm run lint && npm run unused && npm run test:registry && npm run test",
     "ci": "npm run check && npm run check:diff && npm run check:guard && npm run check:agent",
     "build": "node scripts/build.mjs",
-    "launcher": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-launcher.ps1",
+    "launcher": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-launcher.ps1",
     "bench": "node --experimental-strip-types scripts/bench.ts",
     "cli": "node bin/dsh-min.mjs",
     "start": "node bin/dsh-min.mjs",

@@ -1,80 +1,123 @@
 /**
- * P0 CLI entry: version/help/contract plus a temporary delegate to the legacy
- * single-file CLI. P1 replaces the delegate with the four-mode command router.
+ * CLI router (four modes + management commands).
+ *
+ * Everything funnels through `main`: one error handler, one exit-code map.
+ * Legacy bridge commands (ask/run/demo) are delegated unchanged.
  */
-import { spawnSync } from 'node:child_process'
-import { resolve } from 'node:path'
+import { UsageError, intFlag, parseArgv, textFlag } from './args.ts'
+import { authCommand } from './auth.ts'
+import { doctorCommand, modelCommand, sessionsCommand, updateCommand, whoamiCommand } from './commands.ts'
+import { runPrint } from './print.ts'
+import { runRepl } from './repl.ts'
+import { runRpc } from './rpc.ts'
+import { runLegacy } from './legacy.ts'
+import { describeError, errorExitCode } from '../runtime/errors.ts'
+import { VERSION } from '../version.ts'
 
-import { MIN_AGENT_ERROR_CODES } from '../errors.ts'
-import { KNOWN_EVENT_TYPES, REQUIRED_EVENT_TYPES } from '../events.ts'
-import { DEFAULT_RETRY_POLICY } from '../retry.ts'
-import { MAX_TOKENS, TURN_TIMEOUT_MS } from '../contract.ts'
-
-export const VERSION = '0.4.0'
-
-const ROOT = resolve(import.meta.dirname, '..', '..')
-
-const HELP = `dsh-min — 最小 Agent 桥 + 独立终端 Agent
+const HELP = `dsh-min — 零依赖终端 Agent（不装 DSH 也能跑）
 
 用法:
-  dsh-min                    启动终端界面（P2 起）
-  dsh-min -p "<问题>"        单回合打印
-  dsh-min --mode json        事件流（NDJSON）
-  dsh-min --mode rpc         stdin/stdout JSON 协议
-  dsh-min help               显示帮助
-  dsh-min version            显示版本
-  dsh-min contract [--json]  打印闭集合契约
+  dsh-min                       交互模式（TTY）
+  dsh-min -p "<问题>"           单回合打印
+  dsh-min -p "<问题>" --mode json  NDJSON 事件流
+  dsh-min --mode rpc            stdin/stdout NDJSON 协议
 
-既有桥命令（P0 由 src/cli.ts 提供，P1 并入本入口）:
-  dsh-min demo
-  dsh-min ask --request <json|@file>
-  dsh-min run --message <text> --host <module>
+模式参数:
+  -p, --print <文本>            单回合输入
+  -m, --model <provider/model>  模型路由
+  --provider <名字>             deepseek | openai | 自定义
+  --base-url <URL>              OpenAI 兼容 /v1 端点
+  --permission ask|allow|deny   工具审批策略（默认 ask）
+  --yolo                        等同 --permission allow
+  -s, --session <id>            继续已有会话（前缀可唯一匹配）
+  --save                        保存本次会话
+  --cwd <路径>                  工作目录
+  --timeout <毫秒>              回合看门狗（默认 1200000）
+
+管理命令:
+  sessions [list|show|rm|new]   会话
+  model [show|list|set]         模型与端点
+  login | logout | whoami       凭据（复用 DSH 凭据文件）
+  doctor [--json]               环境诊断
+  update [--check]              升级指引
+  contract [--json]             闭集合契约
+  help | version
+
+既有桥命令（行为不变）:
+  demo · ask --request <json|@file> · run --message <文本> --host <模块>
+
+退出码: 0 成功 · 2 用法 · 3 UNAVAILABLE · 4 BUSY · 5 空回复 ·
+        6 取消 · 7 超时 · 8 协议 · 9 PROVIDER/内部 · 10 提问失败
 `
 
-/** Dispatch one argv; returns the process exit code. */
+/** Dispatch one argv and return the exit code. */
 export async function main(argv: readonly string[]): Promise<number> {
-  const [command = 'help', ...rest] = argv
-  switch (command) {
-    case 'help':
-    case '--help':
-    case '-h':
-      process.stdout.write(HELP)
-      return 0
-    case 'version':
-    case '--version':
-    case '-v':
+  try {
+    const parsed = parseArgv(argv)
+    if (parsed.flags.has('version')) {
       process.stdout.write(`dsh-min ${VERSION}\n`)
       return 0
-    case 'contract':
-      return contract(rest.includes('--json'))
-    default:
-      return delegate(argv)
+    }
+    if (parsed.flags.has('help') || parsed.command === 'help') {
+      process.stdout.write(HELP)
+      return 0
+    }
+    switch (parsed.command) {
+      case null:
+        return await runDefault(parsed)
+      case 'version':
+        process.stdout.write(`dsh-min ${VERSION}\n`)
+        return 0
+      case 'print':
+        return await printFrom(parsed)
+      case 'rpc':
+        return await runRpc(parsed)
+      case 'sessions':
+        return await sessionsCommand(parsed)
+      case 'model':
+        return await modelCommand(parsed)
+      case 'doctor':
+        return await doctorCommand(parsed)
+      case 'update':
+        return await updateCommand(parsed)
+      case 'whoami':
+        return await whoamiCommand(parsed)
+      case 'login':
+      case 'logout':
+        return await authCommand(parsed)
+      case 'contract':
+      case 'demo':
+      case 'ask':
+      case 'run':
+        return await runLegacy(argv)
+      default:
+        throw new UsageError(`unknown command: ${parsed.command}`)
+    }
+  } catch (error) {
+    if (error instanceof UsageError) {
+      process.stderr.write(`${error.message}\n\n${HELP}`)
+      return 2
+    }
+    process.stderr.write(`${describeError(error)}\n`)
+    return errorExitCode(error)
   }
 }
 
-/** Machine-readable contract: the closed sets this build implements. */
-function contract(json: boolean): number {
-  const payload = {
-    name: 'dsh-min',
-    version: VERSION,
-    errorCodes: [...MIN_AGENT_ERROR_CODES],
-    events: [...KNOWN_EVENT_TYPES],
-    requiredEvents: [...REQUIRED_EVENT_TYPES],
-    limits: { maxTokens: MAX_TOKENS, turnTimeoutMs: TURN_TIMEOUT_MS },
-    retry: DEFAULT_RETRY_POLICY,
-  }
-  if (json) {
-    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
-    return 0
-  }
-  process.stdout.write(`dsh-min ${VERSION}\nerrors: ${payload.errorCodes.join(', ')}\nevents: ${payload.events.join(', ')}\n`)
-  return 0
+/** No subcommand: pick a mode from flags, or start the REPL on a TTY. */
+async function runDefault(parsed: ReturnType<typeof parseArgv>): Promise<number> {
+  const mode = textFlag(parsed, 'mode')
+  if (mode === 'rpc') return await runRpc(parsed)
+  if (mode === 'print' || parsed.flags.has('print')) return await printFrom(parsed)
+  if (mode === 'json') throw new UsageError('--mode json needs -p "<text>"')
+  if (mode !== null && mode !== 'interactive') throw new UsageError(`unknown mode: ${mode} (interactive|print|json|rpc)`)
+  if (process.stdin.isTTY !== true) throw new UsageError('no TTY: use -p "<text>" or --mode rpc')
+  return await runRepl(parsed)
 }
 
-/** Temporary bridge to the legacy CLI until P1 owns the full command table. */
-function delegate(argv: readonly string[]): number {
-  const result = spawnSync(process.execPath, ['--experimental-strip-types', resolve(ROOT, 'src', 'cli.ts'), ...argv], {
-    stdio: 'inherit',
-  })
-  return result.status ?? 1
+/** Print mode; prompt comes from `-p` or the first positional. */
+async function printFrom(parsed: ReturnType<typeof parseArgv>): Promise<number> {
+  const prompt = textFlag(parsed, 'print') ?? parsed.positionals.join(' ').trim()
+  if (prompt === '') throw new UsageError('print needs a prompt: -p "<text>"')
+  intFlag(parsed, 'timeout', 1_200_000, 1)
+  return await runPrint(parsed, prompt, parsed.flags.has('json') || textFlag(parsed, 'mode') === 'json')
 }

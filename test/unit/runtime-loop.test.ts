@@ -1,0 +1,94 @@
+// 回合循环：文本、工具回填、空回复、工具失败不影响回合。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { runLoop } from '../../src/runtime/loop.ts'
+import { RuntimeError } from '../../src/runtime/errors.ts'
+import type { OpenAIProvider } from '../../src/runtime/provider.ts'
+import type { ChatMessage, ProviderResult } from '../../src/runtime/types.ts'
+
+function result(partial: Partial<ProviderResult>): ProviderResult {
+  return {
+    content: '',
+    reasoning: '',
+    toolCalls: [],
+    usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+    finishReason: 'stop',
+    ...partial,
+  }
+}
+
+function fakeProvider(steps: ProviderResult[]): OpenAIProvider {
+  let index = 0
+  return {
+    stream: async () => {
+      const step = steps[index]
+      index += 1
+      if (step === undefined) throw new Error('fake provider ran out of steps')
+      return step
+    },
+  } as unknown as OpenAIProvider
+}
+
+const base = { cwd: process.cwd(), permission: 'allow' as const }
+
+test('纯文本回复：一步结束，消息追加 assistant', async () => {
+  const messages: ChatMessage[] = [{ role: 'user', content: 'hi' }]
+  const out = await runLoop({ provider: fakeProvider([result({ content: 'hello' })]), messages, toolContext: base })
+  assert.equal(out.text, 'hello')
+  assert.equal(out.steps, 1)
+  assert.equal(out.usage.totalTokens, 2)
+  assert.equal(messages.at(-1)?.role, 'assistant')
+})
+
+test('工具调用：执行结果回填为 tool 消息，再走一步', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'dsh-min-loop-'))
+  await writeFile(join(cwd, 'a.txt'), 'content-a', 'utf8')
+  const messages: ChatMessage[] = [{ role: 'user', content: 'read a.txt' }]
+  const provider = fakeProvider([
+    result({ toolCalls: [{ id: 'c1', name: 'read', arguments: JSON.stringify({ path: 'a.txt' }) }] }),
+    result({ content: 'done' }),
+  ])
+  const out = await runLoop({ provider, messages, toolContext: { cwd, permission: 'allow' } })
+  assert.equal(out.steps, 2)
+  assert.equal(out.toolCalls, 1)
+  assert.equal(messages.at(-1)?.role, 'assistant')
+  const tool = messages.find(message => message.role === 'tool')
+  assert.match(tool?.content ?? '', /content-a/)
+  await rm(cwd, { recursive: true, force: true })
+})
+
+test('工具失败以 ERROR 文本回填，不终止回合', async () => {
+  const messages: ChatMessage[] = [{ role: 'user', content: 'x' }]
+  const provider = fakeProvider([
+    result({ toolCalls: [{ id: 'c1', name: 'nope', arguments: '{}' }] }),
+    result({ content: 'recovered' }),
+  ])
+  const out = await runLoop({ provider, messages, toolContext: base })
+  assert.equal(out.text, 'recovered')
+  assert.match(messages.find(message => message.role === 'tool')?.content ?? '', /ERROR TOOL/)
+})
+
+test('空回复 → EMPTY（退出码 5）', async () => {
+  await assert.rejects(
+    runLoop({ provider: fakeProvider([result({})]), messages: [{ role: 'user', content: 'x' }], toolContext: base }),
+    (error: unknown) => error instanceof RuntimeError && error.code === 'EMPTY',
+  )
+})
+
+test('外部取消 → CANCELED', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(
+    runLoop({
+      provider: { stream: async () => { throw new RuntimeError('CANCELED', 'stop') } } as unknown as OpenAIProvider,
+      messages: [{ role: 'user', content: 'x' }],
+      toolContext: base,
+      signal: controller.signal,
+    }),
+    (error: unknown) => error instanceof RuntimeError && error.code === 'CANCELED',
+  )
+})

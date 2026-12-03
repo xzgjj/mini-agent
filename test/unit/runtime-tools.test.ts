@@ -1,0 +1,91 @@
+// 内置工具的最小单测：路径边界、读截断、编辑唯一性、审批、bash 超时。
+import { test, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { RuntimeError } from '../../src/runtime/errors.ts'
+import {
+  BASH_DEFAULT_TIMEOUT_MS,
+  executeTool,
+  resolveInside,
+} from '../../src/runtime/tools.ts'
+import type { ToolContext } from '../../src/runtime/types.ts'
+
+const roots: string[] = []
+async function workspace(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-min-tools-'))
+  roots.push(dir)
+  return dir
+}
+after(async () => {
+  await Promise.all(roots.map(dir => rm(dir, { recursive: true, force: true })))
+})
+
+function context(cwd: string, extra: Partial<ToolContext> = {}): ToolContext {
+  return { cwd, permission: 'allow', ...extra }
+}
+
+test('resolveInside 拒绝逃出工作区', () => {
+  const cwd = join(tmpdir(), 'dsh-min-guard')
+  assert.throws(() => resolveInside(cwd, '../secret.txt'), (error: unknown) => error instanceof RuntimeError && error.code === 'PERMISSION')
+  assert.equal(resolveInside(cwd, 'a/b.txt'), join(cwd, 'a', 'b.txt'))
+})
+
+test('write → read 回读带行号，edit 保留其余内容', async () => {
+  const cwd = await workspace()
+  await executeTool('write', JSON.stringify({ path: 'note.txt', content: 'one\ntwo\nthree' }), context(cwd))
+  const read = await executeTool('read', JSON.stringify({ path: 'note.txt', offset: 2, limit: 1 }), context(cwd))
+  assert.match(read.content, /2\ttwo/)
+  await executeTool('edit', JSON.stringify({ path: 'note.txt', old_string: 'two', new_string: 'TWO' }), context(cwd))
+  assert.equal(await readFile(join(cwd, 'note.txt'), 'utf8'), 'one\nTWO\nthree')
+})
+
+test('edit 多处匹配且未 replace_all → TOOL 错误', async () => {
+  const cwd = await workspace()
+  await writeFile(join(cwd, 'dup.txt'), 'a a', 'utf8')
+  await assert.rejects(
+    executeTool('edit', JSON.stringify({ path: 'dup.txt', old_string: 'a', new_string: 'b' }), context(cwd)),
+    (error: unknown) => error instanceof RuntimeError && error.code === 'TOOL',
+  )
+  await executeTool('edit', JSON.stringify({ path: 'dup.txt', old_string: 'a', new_string: 'b', replace_all: true }), context(cwd))
+  assert.equal(await readFile(join(cwd, 'dup.txt'), 'utf8'), 'b b')
+})
+
+test('permission=deny 时写入被拒，read 不受影响', async () => {
+  const cwd = await workspace()
+  await assert.rejects(
+    executeTool('write', JSON.stringify({ path: 'x.txt', content: 'x' }), context(cwd, { permission: 'deny' })),
+    (error: unknown) => error instanceof RuntimeError && error.code === 'PERMISSION',
+  )
+  await executeTool('write', JSON.stringify({ path: 'ok.txt', content: 'ok' }), context(cwd))
+  const read = await executeTool('read', JSON.stringify({ path: 'ok.txt' }), context(cwd, { permission: 'deny' }))
+  assert.match(read.content, /ok/)
+})
+
+test('permission=ask 且无交互 → 明确拒绝而不是挂起', async () => {
+  const cwd = await workspace()
+  await assert.rejects(
+    executeTool('write', JSON.stringify({ path: 'x.txt', content: 'x' }), context(cwd, { permission: 'ask' })),
+    (error: unknown) => error instanceof RuntimeError && /no interactive UI/.test(error.message),
+  )
+})
+
+test('bash 返回退出码与输出；非法 timeout 被拒', async () => {
+  const cwd = await workspace()
+  const result = await executeTool('bash', JSON.stringify({ command: 'node -e "console.log(42)"', timeout: BASH_DEFAULT_TIMEOUT_MS }), context(cwd))
+  assert.equal(result.isError, false)
+  assert.match(result.content, /exit 0/)
+  assert.match(result.content, /42/)
+  await assert.rejects(
+    executeTool('bash', JSON.stringify({ command: 'x', timeout: 0 }), context(cwd)),
+    (error: unknown) => error instanceof RuntimeError && error.code === 'TOOL',
+  )
+})
+
+test('未知工具与坏 JSON 都是 TOOL 错误', async () => {
+  const cwd = await workspace()
+  await assert.rejects(executeTool('nope', '{}', context(cwd)), (error: unknown) => error instanceof RuntimeError && error.code === 'TOOL')
+  await assert.rejects(executeTool('read', '{', context(cwd)), (error: unknown) => error instanceof RuntimeError && error.code === 'TOOL')
+})

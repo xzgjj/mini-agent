@@ -1,0 +1,83 @@
+/**
+ * Runtime types shared by provider, loop, tools, store and CLI.
+ * Wire format is OpenAI-compatible: one message shape, one tool shape.
+ */
+export type ChatRole = 'system' | 'user' | 'assistant' | 'tool'
+
+export interface ToolCall {
+  id: string
+  name: string
+  /** Raw JSON string as streamed by the provider; parsed at execution time. */
+  arguments: string
+}
+
+export interface ChatMessage {
+  role: ChatRole
+  /** `null` is legal for an assistant message that only carries tool calls. */
+  content: string | null
+  toolCalls?: ToolCall[]
+  toolCallId?: string
+}
+
+export interface ToolSchema {
+  type: 'function'
+  function: {
+    name: string
+    description: string
+    parameters: Record<string, unknown>
+  }
+}
+
+export interface Usage {
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+}
+
+export interface ProviderConfig {
+  baseUrl: string
+  apiKey: string
+  model: string
+  /** Extra request headers, e.g. an organization id. */
+  headers?: Record<string, string>
+}
+
+export interface ProviderResult {
+  content: string
+  reasoning: string
+  toolCalls: ToolCall[]
+  usage: Usage
+  finishReason: string | null
+}
+
+/** Streaming events surfaced to the TUI/RPC layer. */
+export type StreamEvent =
+  | { type: 'text-delta'; text: string }
+  | { type: 'reasoning-delta'; text: string }
+  | { type: 'tool-call'; call: ToolCall }
+
+export interface StreamCallbacks {
+  onEvent?: (event: StreamEvent) => void
+  /** Called whenever the upstream connection produced bytes (idle timer reset). */
+  onActivity?: () => void
+}
+
+export interface ToolContext {
+  cwd: string
+  permission: PermissionMode
+  /** Approval hook; absent means non-interactive and write tools are denied. */
+  confirm?: (request: PermissionRequest) => Promise<boolean>
+}
+
+export type PermissionMode = 'ask' | 'allow' | 'deny'
+
+export interface PermissionRequest {
+  tool: string
+  summary: string
+  detail?: string
+}
+
+export interface ToolExecution {
+  content: string
+  isError: boolean
+}

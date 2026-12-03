@@ -1,0 +1,151 @@
+/**
+ * OpenAI-compatible streaming provider (DeepSeek, OpenAI, and any `/v1` clone).
+ * One POST per step, SSE in, assembled chunks out. No SDK, only `fetch`.
+ */
+import { RuntimeError, isRuntimeError } from './errors.ts'
+import { applyChunk, createStreamState, finalizeStream, parseDataLine } from './sse.ts'
+import type { ChatMessage, ProviderConfig, ProviderResult, StreamCallbacks, ToolSchema } from './types.ts'
+
+/** Upstream silence budget. Source: DSH stream-idle watchdog (300_000 ms). */
+const STREAM_IDLE_TIMEOUT_MS = 300_000
+
+/** Error bodies are read only for the message; cap keeps stderr readable. */
+const ERROR_BODY_LIMIT = 4096
+
+interface WireMessage {
+  role: string
+  content: string | null
+  tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[]
+  tool_call_id?: string
+}
+
+/** Provider calls one model step; the loop owns tool execution and history. */
+export class OpenAIProvider {
+  readonly config: ProviderConfig
+  readonly idleTimeoutMs: number
+  readonly fetchImpl: typeof fetch
+
+  constructor(config: ProviderConfig, options: { idleTimeoutMs?: number; fetchImpl?: typeof fetch } = {}) {
+    this.config = config
+    this.idleTimeoutMs = options.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS
+    this.fetchImpl = options.fetchImpl ?? fetch
+  }
+
+  /** POST one completion and stream it into `callbacks`. */
+  async stream(
+    messages: readonly ChatMessage[],
+    tools: readonly ToolSchema[],
+    callbacks: StreamCallbacks = {},
+    signal?: AbortSignal,
+  ): Promise<ProviderResult> {
+    const controller = new AbortController()
+    const onAbort = (): void => controller.abort(new RuntimeError('CANCELED', 'canceled'))
+    signal?.addEventListener('abort', onAbort, { once: true })
+    let timer: NodeJS.Timeout | undefined
+    const arm = (): void => {
+      if (timer !== undefined) clearTimeout(timer)
+      timer = setTimeout(() => {
+        controller.abort(new RuntimeError('TIMEOUT', `no bytes for ${String(this.idleTimeoutMs)} ms`))
+      }, this.idleTimeoutMs)
+    }
+    arm()
+
+    try {
+      const response = await this.fetchImpl(this.endpoint(), {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${this.config.apiKey}`,
+          accept: 'text/event-stream',
+          ...this.config.headers,
+        },
+        body: JSON.stringify(this.body(messages, tools)),
+        signal: controller.signal,
+      })
+      if (!response.ok) throw await this.httpError(response)
+
+      const state = createStreamState()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      const reader = response.body?.getReader()
+      if (reader === undefined) throw new RuntimeError('PROVIDER', 'upstream returned no body')
+
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        arm()
+        callbacks.onActivity?.()
+        buffer += decoder.decode(value, { stream: true })
+        let newline = buffer.indexOf('\n')
+        while (newline !== -1) {
+          const line = buffer.slice(0, newline).replace(/\r$/, '')
+          buffer = buffer.slice(newline + 1)
+          newline = buffer.indexOf('\n')
+          if (line === '') continue
+          const data = parseDataLine(line)
+          if (data === null) continue
+          if (data === '[DONE]') return finalizeStream(state)
+          let chunk: unknown
+          try {
+            chunk = JSON.parse(data)
+          } catch {
+            throw new RuntimeError('PROVIDER', `malformed SSE chunk: ${data.slice(0, 200)}`)
+          }
+          for (const event of applyChunk(state, chunk as Parameters<typeof applyChunk>[1])) callbacks.onEvent?.(event)
+        }
+      }
+      return finalizeStream(state)
+    } catch (error) {
+      if (isRuntimeError(error)) throw error
+      if (signal?.aborted === true) throw new RuntimeError('CANCELED', 'canceled', error)
+      const reason = controller.signal.reason
+      if (isRuntimeError(reason)) throw reason
+      throw new RuntimeError('TRANSPORT', `request failed: ${error instanceof Error ? error.message : String(error)}`, error)
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    }
+  }
+
+  /** `/v1/chat/completions`, accepting base URLs with or without `/v1`. */
+  private endpoint(): string {
+    const base = this.config.baseUrl.replace(/\/+$/, '')
+    return base.endsWith('/v1') ? `${base}/chat/completions` : `${base}/v1/chat/completions`
+  }
+
+  /** Request body; only fields this runtime actually understands. */
+  private body(messages: readonly ChatMessage[], tools: readonly ToolSchema[]): Record<string, unknown> {
+    return {
+      model: this.config.model,
+      messages: messages.map(toWire),
+      stream: true,
+      stream_options: { include_usage: true },
+      ...(tools.length === 0 ? {} : { tools }),
+    }
+  }
+
+  /** Map HTTP failures onto the small runtime vocabulary. */
+  private async httpError(response: Response): Promise<RuntimeError> {
+    const body = (await response.text().catch(() => '')).slice(0, ERROR_BODY_LIMIT)
+    const detail = body === '' ? response.statusText : body
+    if (response.status === 401 || response.status === 403) return new RuntimeError('AUTH', `HTTP ${String(response.status)}: ${detail}`)
+    if (response.status === 400 && /context|token|too long|maximum/i.test(body)) {
+      return new RuntimeError('CONTEXT', `HTTP 400: ${detail}`)
+    }
+    return new RuntimeError('PROVIDER', `HTTP ${String(response.status)}: ${detail}`)
+  }
+}
+
+/** ChatMessage → wire message (tool calls are snake_case upstream). */
+function toWire(message: ChatMessage): WireMessage {
+  const wire: WireMessage = { role: message.role, content: message.content }
+  if (message.toolCalls !== undefined && message.toolCalls.length > 0) {
+    wire.tool_calls = message.toolCalls.map(call => ({
+      id: call.id,
+      type: 'function',
+      function: { name: call.name, arguments: call.arguments },
+    }))
+  }
+  if (message.toolCallId !== undefined) wire.tool_call_id = message.toolCallId
+  return wire
+}

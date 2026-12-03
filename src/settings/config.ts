@@ -1,0 +1,111 @@
+/**
+ * Configuration resolution: defaults < config.json < environment < flags.
+ *
+ * `$DSH_MIN_HOME` (default `~/.dsh-min`) holds `config.json`. Secrets never
+ * live here; P3 reads them from the credentials file. Environment variables
+ * are the only secret source in P1, which keeps `doctor` honest.
+ */
+import { readFile, rename, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+import { RuntimeError } from '../runtime/errors.ts'
+import type { PermissionMode } from '../runtime/types.ts'
+
+export interface ModelConfig {
+  provider: string
+  baseUrl: string
+  model: string
+}
+
+interface FileConfig {
+  model?: Partial<ModelConfig>
+  permission?: PermissionMode
+  theme?: string
+}
+
+export interface ResolvedConfig {
+  home: string
+  model: ModelConfig
+  permission: PermissionMode
+  apiKey: string
+  theme: string
+}
+
+/** Provider presets; DeepSeek is the default because this project grew out of DSH. */
+export const PROVIDERS: Readonly<Record<string, { baseUrl: string; model: string }>> = {
+  deepseek: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' },
+  openai: { baseUrl: 'https://api.openai.com', model: 'gpt-4o-mini' },
+}
+
+/** Resolve the home directory once. */
+export function homeDir(): string {
+  return process.env['DSH_MIN_HOME'] ?? join(homedir(), '.dsh-min')
+}
+
+/** Path of the non-secret config file. */
+export function configPath(home = homeDir()): string {
+  return join(home, 'config.json')
+}
+
+/** Read config.json; a missing file means "all defaults". */
+async function readFileConfig(home = homeDir()): Promise<FileConfig> {
+  let raw: string
+  try {
+    raw = await readFile(configPath(home), 'utf8')
+  } catch {
+    return {}
+  }
+  try {
+    return JSON.parse(raw) as FileConfig
+  } catch (error) {
+    throw new RuntimeError('CONFIG', `${configPath(home)} is not valid JSON: ${errorMessage(error)}`)
+  }
+}
+
+/** Merge all layers into one resolved view. */
+export async function loadConfig(overrides: { model?: string; baseUrl?: string; provider?: string; permission?: PermissionMode } = {}): Promise<ResolvedConfig> {
+  const file = await readFileConfig()
+  const provider = overrides.provider ?? file.model?.provider ?? process.env['DSH_MIN_PROVIDER'] ?? 'deepseek'
+  const preset = PROVIDERS[provider]
+  const model = overrides.model ?? file.model?.model ?? process.env['DSH_MIN_MODEL'] ?? preset?.model
+  const baseUrl = overrides.baseUrl ?? file.model?.baseUrl ?? process.env['DSH_MIN_BASE_URL'] ?? preset?.baseUrl
+  if (model === undefined) throw new RuntimeError('CONFIG', `unknown provider "${provider}": pass --model or set model in config`)
+  if (baseUrl === undefined) throw new RuntimeError('CONFIG', `unknown provider "${provider}": pass --base-url`)
+  const permission = overrides.permission ?? file.permission ?? (process.env['DSH_MIN_PERMISSION'] as PermissionMode | undefined) ?? 'ask'
+  if (permission !== 'ask' && permission !== 'allow' && permission !== 'deny') {
+    throw new RuntimeError('CONFIG', `invalid permission "${permission}" (ask|allow|deny)`)
+  }
+  return {
+    home: homeDir(),
+    model: { provider, baseUrl, model },
+    permission,
+    apiKey: resolveApiKey(provider),
+    theme: file.theme ?? 'dsh',
+  }
+}
+
+/** Environment-only secret lookup; P3 prepends the credentials file. */
+export function resolveApiKey(provider: string): string {
+  const generic = process.env['DSH_MIN_API_KEY']
+  if (generic !== undefined && generic !== '') return generic
+  const named = provider === 'deepseek' ? process.env['DEEPSEEK_API_KEY'] : process.env['OPENAI_API_KEY']
+  return named ?? ''
+}
+
+/** Persist a model selection, preserving unrelated keys. */
+export async function saveModel(model: Partial<ModelConfig>, home = homeDir()): Promise<void> {
+  const current = await readFileConfig(home)
+  const next: FileConfig = { ...current, model: { ...current.model, ...model } }
+  await writeAtomic(configPath(home), `${JSON.stringify(next, null, 2)}\n`)
+}
+
+/** Write via temp+rename so a crash cannot leave half a config. */
+async function writeAtomic(path: string, content: string, mode = 0o600): Promise<void> {
+  await writeFile(`${path}.tmp`, content, { encoding: 'utf8', mode })
+  await rename(`${path}.tmp`, path)
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
