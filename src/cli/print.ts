@@ -12,6 +12,8 @@ const TOOL_LABEL: Readonly<Record<string, string>> = {
   write: '写入',
   edit: '编辑',
   bash: '命令',
+  web_search: '联网搜索',
+  web_fetch: '抓取网页',
 }
 
 /** Execute one prompt and return the process exit code. */
@@ -43,13 +45,15 @@ export async function runPrint(parsed: ParsedArgs, prompt: string, json: boolean
     else if (event.type === 'tool-end' && event.isError) process.stderr.write(`[失败] ${event.content.slice(0, 200)}\n`)
   }
 
+  const mode = parsed.flags.has('yolo') ? 'allow' : context.config.permission
   const result = await runLoop({
     provider: context.provider,
     messages,
-    tools: context.tools,
+    tools: () => context.toolRuntime.schemas(mode),
+    toolRuntime: context.toolRuntime,
     toolContext: {
       cwd: context.cwd,
-      permission: parsed.flags.has('yolo') ? 'allow' : context.config.permission,
+      permission: mode,
     },
     onEvent,
   })

@@ -106,6 +106,33 @@ test('tools 传函数时每步重读：计划批准后同一回合即拿到写�
   assert.match(messages.find(message => message.role === 'tool')?.content ?? '', /approved the plan/)
 })
 
+test('超过 maxSteps 中止回合，不做第 65 次模型调用', async () => {
+  const calls: string[] = []
+  const provider = {
+    stream: async () => {
+      calls.push('step')
+      return result({ toolCalls: [{ id: `c${String(calls.length)}`, name: 'read', arguments: '{"path":"x"}' }] })
+    },
+  } as unknown as OpenAIProvider
+  const messages: ChatMessage[] = [{ role: 'user', content: 'loop' }]
+  await assert.rejects(runLoop({ provider, messages, toolContext: base, maxSteps: 2 }), /step limit 2 exceeded/)
+  assert.equal(calls.length, 2)
+})
+
+test('连续 5 次同名同参数工具调用中止，前 4 次回填 ERROR LOOP', async () => {
+  let step = 0
+  const provider = {
+    stream: async () => {
+      step += 1
+      return result({ toolCalls: [{ id: `c${String(step)}`, name: 'read', arguments: '{"path":"x"}' }] })
+    },
+  } as unknown as OpenAIProvider
+  const messages: ChatMessage[] = [{ role: 'user', content: 'repeat' }]
+  await assert.rejects(runLoop({ provider, messages, toolContext: base }), /repeated identical tool call read 5 times/)
+  const looped = messages.filter(message => message.role === 'tool' && (message.content ?? '').startsWith('ERROR LOOP'))
+  assert.equal(looped.length, 3)
+})
+
 test('空回复 → EMPTY（退出码 5）', async () => {
   await assert.rejects(
     runLoop({ provider: fakeProvider([result({})]), messages: [{ role: 'user', content: 'x' }], toolContext: base }),

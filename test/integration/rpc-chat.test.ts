@@ -266,7 +266,7 @@ test('plan 模式 → exit_plan_mode 审批 → 切到 acceptEdits 并继续', a
 
   const init = await client.request('initialize', { permission: 'plan', newSession: true })
   assert.equal(init.permission, 'plan')
-  assert.deepEqual(init.tools, ['read', 'exit_plan_mode'])
+  assert.deepEqual(init.tools, ['read', 'exit_plan_mode', 'web_search', 'web_fetch'])
 
   const turn = client.request('prompt', { message: '给个计划' })
   const plan = await client.waitEvent(event => event.type === 'plan-request')

@@ -48,6 +48,7 @@ export async function runRepl(parsed: ParsedArgs): Promise<number> {
         continue
       }
 
+      const mode = parsed.flags.has('yolo') ? 'allow' as const : context.config.permission
       const before = messages.length
       messages.push({ role: 'user', content: line })
       active = new AbortController()
@@ -60,10 +61,11 @@ export async function runRepl(parsed: ParsedArgs): Promise<number> {
         await runLoop({
           provider: context.provider,
           messages,
-          tools: context.tools,
+          tools: () => context.toolRuntime.schemas(mode),
+          toolRuntime: context.toolRuntime,
           toolContext: {
             cwd: context.cwd,
-            permission: parsed.flags.has('yolo') ? 'allow' : context.config.permission,
+            permission: mode,
             confirm: async request => {
               const answer = await rl.question(`\n允许 ${request.tool}：${request.summary}? [y/N] `)
               return /^y(es)?$/i.test(answer.trim())

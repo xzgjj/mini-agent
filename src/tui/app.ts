@@ -20,7 +20,7 @@ import { RuntimeError, describeError, isRuntimeError } from '../runtime/errors.t
 import { runLoop, type LoopEvent } from '../runtime/loop.ts'
 import { isReadOnly, aliasPermission, nextPermission, permissionLabel } from '../runtime/permissions.ts'
 import { OpenAIProvider } from '../runtime/provider.ts'
-import { executeTool, toolsForPermission } from '../runtime/tools.ts'
+import { executeTool } from '../runtime/tools.ts'
 import type { ChatMessage, PermissionMode, PlanApproval, ToolContext } from '../runtime/types.ts'
 import {
   apiKeyFor,
@@ -43,7 +43,7 @@ import { decodeKeys, type Key } from './keys.ts'
 import { clearSequence, frameText, formatEntry, layoutLive, type StatusView, type TuiEntry } from './render.ts'
 
 const HELP = [
-  '/model 切模型  /config 配置  /compact 压缩上下文  /context [set N|reset] 用量/窗口  /permission 权限  /new 新会话  /clear 清屏  /exit 退出',
+  '/model 切模型  /config 配置  /tools 工具源  /compact 压缩上下文  /context [set N|reset] 用量/窗口  /permission 权限  /new 新会话  /clear 清屏  /exit 退出',
   'Shift+Tab 权限 · Esc 中断 · Ctrl+C 两次退出 · Ctrl+J 换行',
 ].join('\n')
 
@@ -376,7 +376,8 @@ class TuiApp {
       const result = await runLoop({
         provider: this.provider,
         messages: this.messages,
-        tools: () => toolsForPermission(self.permission),
+        tools: () => this.context.toolRuntime.schemas(self.permission),
+        toolRuntime: this.context.toolRuntime,
         toolContext,
         signal: this.abort.signal,
         onEvent: (event: LoopEvent) => this.onLoopEvent(event),
@@ -481,6 +482,9 @@ class TuiApp {
       case '/session':
         this.commit({ role: 'system', text: `会话 ${this.sessionId} · ${String(this.messages.length)} 条消息` })
         break
+      case '/tools':
+        this.showTools()
+        break
       case '/permission':
         this.setPermission(rest[0])
         break
@@ -533,6 +537,15 @@ class TuiApp {
         '设置：/context set <tokens> · /context reset；手动压缩：/compact [关注点]',
       ].join('\n'),
     })
+  }
+
+  /** `/tools`: show each registered source and the names visible right now. */
+  private showTools(): void {
+    const statuses = this.context.toolRuntime.describe()
+    const visible = this.context.toolRuntime.schemas(this.permission).map(tool => tool.function.name)
+    const rows = statuses.map(status => `- ${status.id} (${status.kind}) · ${String(status.tools)} 个工具 · ${status.state}${status.detail === undefined ? '' : ` · ${status.detail}`}`)
+    rows.push('', `当前权限可见：${visible.join(', ')}`)
+    this.commit({ role: 'system', text: rows.join('\n') })
   }
 
   /** `/context set N`: persist a manual cap and refresh the live budget. */

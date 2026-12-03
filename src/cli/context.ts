@@ -10,10 +10,12 @@ import { RuntimeError } from '../runtime/errors.ts'
 import { resumeFromCheckpoint } from '../runtime/checkpoint.ts'
 import { aliasPermission, isReadOnly, permissionHelp } from '../runtime/permissions.ts'
 import { OpenAIProvider } from '../runtime/provider.ts'
-import { DEFAULT_TOOLS, READ_MAX_BYTES } from '../runtime/tools.ts'
+import { READ_MAX_BYTES } from '../runtime/tools.ts'
+import { createToolRuntime, type ToolRuntime } from '../runtime/tool-runtime.ts'
+import { DeepSeekSearchProvider, DEEPSEEK_SEARCH_MODEL } from '../web/search.ts'
 import { SessionStore } from '../runtime/store.ts'
 import { loadConfig, type ResolvedConfig } from '../settings/config.ts'
-import type { ChatMessage, PermissionMode, ToolSchema } from '../runtime/types.ts'
+import type { ChatMessage, PermissionMode } from '../runtime/types.ts'
 import type { ParsedArgs } from './args.ts'
 import { textFlag as readText } from './args.ts'
 
@@ -22,7 +24,7 @@ export interface CliContext {
   provider: OpenAIProvider
   store: SessionStore
   cwd: string
-  tools: readonly ToolSchema[]
+  toolRuntime: ToolRuntime
   system: ChatMessage
 }
 
@@ -56,6 +58,12 @@ export async function createContext(parsed: ParsedArgs): Promise<CliContext> {
   }
   const cwd = resolve(readText(parsed, 'cwd') ?? process.cwd())
   const system = await buildSystemPrompt(cwd, permission ?? config.permission)
+  const webSearch = new DeepSeekSearchProvider({
+    apiKey: config.apiKey,
+    baseUrl: process.env['DEEPSEEK_SEARCH_BASE_URL'] ?? undefined,
+    model: process.env['DSH_MIN_SEARCH_MODEL'] ?? DEEPSEEK_SEARCH_MODEL,
+  })
+  const toolRuntime = await createToolRuntime({ webSearch })
   return {
     config,
     provider: new OpenAIProvider({
@@ -68,7 +76,7 @@ export async function createContext(parsed: ParsedArgs): Promise<CliContext> {
     }),
     store: new SessionStore(),
     cwd,
-    tools: DEFAULT_TOOLS,
+    toolRuntime,
     system,
   }
 }
@@ -109,7 +117,7 @@ export async function buildSystemPrompt(cwd: string, permission: PermissionMode)
     'You are dsh-min, a terminal coding agent.',
     `Workspace: ${cwd}`,
     `Permission mode: ${permission}.`,
-    `Tools: ${isReadOnly(permission) ? 'read' : 'read, write, edit, bash'}.`,
+    `Tools: ${isReadOnly(permission) ? 'read, web_search, web_fetch' : 'read, write, edit, bash, web_search, web_fetch'}.`,
     'Read before editing; keep changes minimal and explain them.',
     ...modeRules,
     'Answer in the language the user writes in. Do not invent file contents or command output.',

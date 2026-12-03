@@ -107,6 +107,26 @@ it('context set/show/reset round-trips through config.json', async () => {
   }
 })
 
+it('tools --json lists builtin/web sources and permission projection', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-e2e-tools-'))
+  const env = { DSH_MIN_HOME: home, DSH_MIN_API_KEY: 'test-key' }
+  try {
+    const run = dsh(['tools', '--json'], env)
+    assert.equal(run.status, 0, run.stderr)
+    const payload = JSON.parse(run.stdout) as {
+      sources: { id: string; state: string }[]
+      visible: { plan: string[]; ask: string[]; deny: string[] }
+    }
+    assert.deepEqual(payload.sources.map(source => source.id), ['builtin', 'web'])
+    assert.equal(payload.sources[1]?.state, 'ready')
+    assert.deepEqual(payload.visible.plan, ['read', 'exit_plan_mode', 'web_search', 'web_fetch'])
+    assert.equal(payload.visible.ask.includes('write'), true)
+    assert.deepEqual(payload.visible.deny, ['read', 'web_search', 'web_fetch'])
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
 /** `ask --request` fixture: two questions, one skipping. */
 const ASK_REQUEST = JSON.stringify({
   questions: [

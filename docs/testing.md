@@ -51,6 +51,11 @@
 | DeepSeek 请求体：`max_tokens`、`thinking`/`reasoning_effort`、`reasoning_content` 回传 | `test/unit/provider-reasoning.test.ts` |
 | `dsh-min context set/show/reset` 的 CLI 接线 | `test/e2e/cli.test.ts`（`context` 用例） |
 | RPC `context.set` 持久化与 reset | `test/integration/rpc-chat.test.ts` |
+| 工具源注册、权限投影、重名与分发 | `test/unit/tool-runtime.test.ts` |
+| 原生搜索映射、Web 结果格式与缺 key | `test/unit/web-tools.test.ts` |
+| SSRF、逐跳重定向、HTML 文本化、抓取上限 | `test/unit/web-tools.test.ts` |
+| 回合步数上限与重复调用熔断 | `test/unit/runtime-loop.test.ts` |
+| `tools --json` CLI 接线 | `test/e2e/cli.test.ts`（`tools` 用例） |
 
 ## 层级选择指引
 

@@ -92,7 +92,7 @@ export const DEFAULT_TOOLS: readonly ToolSchema[] = [
  * `exit_plan_mode` (计划批准): the only tool that can end plan mode. It never
  * mutates the workspace; the approval hook decides and the TUI flips the mode.
  */
-const EXIT_PLAN_TOOL: ToolSchema = {
+export const EXIT_PLAN_TOOL: ToolSchema = {
   type: 'function',
   function: {
     name: 'exit_plan_mode',

@@ -23,7 +23,6 @@ import { RuntimeError, describeError, isRuntimeError } from '../runtime/errors.t
 import { runLoop, type LoopEvent } from '../runtime/loop.ts'
 import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
 import { OpenAIProvider } from '../runtime/provider.ts'
-import { toolsForPermission } from '../runtime/tools.ts'
 import type { ChatMessage, PermissionMode, PermissionRequest, PlanApproval } from '../runtime/types.ts'
 import {
   apiKeyFor,
@@ -279,7 +278,8 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         const result = await runLoop({
           provider: ctx.provider,
           messages,
-          tools: () => toolsForPermission(permission),
+          tools: () => ctx.toolRuntime.schemas(permission),
+          toolRuntime: ctx.toolRuntime,
           toolContext: { cwd: ctx.cwd, permission, confirm: askTool, approvePlan: askPlan },
           signal: controller.signal,
           onEvent: frame => event(frame),
@@ -352,7 +352,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
               contextWindowLimit: context.config.contextWindowLimit,
               maxTokens: context.config.maxTokens,
               reasoningEffort: context.config.reasoningEffort,
-              tools: toolsForPermission(permission).map(tool => tool.function.name),
+              tools: context.toolRuntime.schemas(permission).map(tool => tool.function.name),
             },
           })
           break

@@ -72,6 +72,8 @@ export interface StreamCallbacks {
 export interface ToolContext {
   cwd: string
   permission: PermissionMode
+  /** Abort signal for long-running tools (web/MCP); absent means no external cancel. */
+  signal?: AbortSignal
   /** Approval hook; absent means non-interactive and write tools are denied. */
   confirm?: (request: PermissionRequest) => Promise<boolean>
   /** Plan approval hook (`exit_plan_mode`); absent means non-interactive. */

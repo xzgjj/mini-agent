@@ -112,6 +112,7 @@ dsh-min --mode rpc             # stdin/stdout 协议，供编辑器/脚本接入
 | `sessions [list\|show\|rm\|new]` | 会话浏览与删除 |
 | `model [show\|list\|set]` | 模型/端点/输出/推理 |
 | `context [show\|set\|reset]` | 手动上下文上限 |
+| `tools [--json]` | 工具源、健康状态与权限投影 |
 | `login / logout / whoami` | 凭据（DSH 共用） |
 | `doctor [--json]` | Node、配置、凭据来源、会话数、git |
 | `update [--check]` | 升级指引 |
@@ -132,6 +133,12 @@ dsh-min --mode rpc             # stdin/stdout 协议，供编辑器/脚本接入
 | 推理档位 | `max` | `reasoningEffort` / `DSH_MIN_REASONING` |
 | 流空闲超时 | `300000` ms | DSH stream-idle |
 | 凭据写锁 | `2000` ms | DSH credential store |
+
+联网搜索默认开启 `web_search` / `web_fetch`：搜索走 DeepSeek 原生 Anthropic Messages
+（`DEEPSEEK_SEARCH_BASE_URL`，默认 `https://api.deepseek.com/anthropic/v1`；模型
+`DSH_MIN_SEARCH_MODEL`，默认 `deepseek-v4-flash`），`web_fetch` 拒绝私网/回环并逐跳校验重定向。
+回合循环上限 64 步；同名同参数工具连续第 5 次中止并回填 `ERROR LOOP`。
+`dsh-min tools` 查看各源健康状态。
 
 更多数值（read 2000 行 / 2000 字符 / 50 KiB、bash 120 s 默认、600 s 上限、50 KiB 输出）在 `docs/SPEC-P1.md` 的配置表逐项标注来源。
 

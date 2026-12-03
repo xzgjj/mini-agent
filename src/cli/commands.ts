@@ -6,7 +6,9 @@ import { spawnSync } from 'node:child_process'
 import { access } from 'node:fs/promises'
 
 import { RuntimeError } from '../runtime/errors.ts'
+import { createToolRuntime } from '../runtime/tool-runtime.ts'
 import { SessionStore } from '../runtime/store.ts'
+import { DeepSeekSearchProvider, DEEPSEEK_SEARCH_MODEL } from '../web/search.ts'
 import {
   PROVIDERS,
   clearContextWindow,
@@ -161,6 +163,36 @@ export async function contextCommand(parsed: ParsedArgs): Promise<number> {
 
 async function clearManualContext(): Promise<void> {
   await clearContextWindow()
+}
+
+/** `dsh-min tools`: registered sources, health and permission-visible names. */
+export async function toolsCommand(parsed: ParsedArgs): Promise<number> {
+  const config = await loadConfig()
+  const webSearch = config.apiKey === ''
+    ? undefined
+    : new DeepSeekSearchProvider({
+        apiKey: config.apiKey,
+        baseUrl: process.env['DEEPSEEK_SEARCH_BASE_URL'] || undefined,
+        model: process.env['DSH_MIN_SEARCH_MODEL'] || DEEPSEEK_SEARCH_MODEL,
+      })
+  const runtime = await createToolRuntime({ webSearch })
+  const payload = {
+    sources: runtime.describe(),
+    visible: {
+      plan: runtime.schemas('plan').map(tool => tool.function.name),
+      ask: runtime.schemas('ask').map(tool => tool.function.name),
+      allow: runtime.schemas('allow').map(tool => tool.function.name),
+      deny: runtime.schemas('deny').map(tool => tool.function.name),
+    },
+  }
+  if (parsed.flags.has('json')) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+  else {
+    for (const source of payload.sources) {
+      process.stdout.write(`${source.id.padEnd(10)} ${source.kind.padEnd(8)} ${String(source.tools).padStart(2)} 个 · ${source.state}${source.detail === undefined ? '' : ` · ${source.detail}`}\n`)
+    }
+    process.stdout.write(`\nplan  ${payload.visible.plan.join(', ')}\nask   ${payload.visible.ask.join(', ')}\ndeny  ${payload.visible.deny.join(', ')}\n`)
+  }
+  return 0
 }
 
 interface GenerationFlags {
