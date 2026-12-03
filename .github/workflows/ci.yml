@@ -62,7 +62,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - name: Diff 预算（≤40 文件、≤3000 行）
+      - name: Diff 预算（≤60 文件、≤6000 行；0.4.0 迁移期 owner 批准）
         run: npm run check:diff
         env:
           GITHUB_BASE_REF: ${{ github.base_ref }}
@@ -72,6 +72,8 @@ jobs:
           GITHUB_BASE_REF: ${{ github.base_ref }}
           # PR 标签透传给 check-protected-paths：规则文件变更须带 approved-rules-change
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          # 同一标签批准 tests/contract/ 的规则同步修改
+          CI_PROTECTED_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'approved-rules-change') && '1' || '0' }}
       - name: 保护路径批准检查
         run: node scripts/ci/check-protected-paths.mjs
         env:

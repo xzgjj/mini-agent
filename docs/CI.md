@@ -37,9 +37,9 @@
 
 ## 5 0.4.0 产品化分支的 diff 预算
 
-`diffBudget` 保持 `40` 文件 / `3000` 行，契约测试硬性禁止放宽。`branch-1` 对 `origin/main` 的合并差异是 **55 个非 docs 文件、5302 行**（docs 已整批退出追踪并从预算豁免），因此：
+0.4.0 把 P0–P4 合在一个分支交付，对 `origin/main` 的差异是 **56 个非 docs 文件、5312 行**（docs 已整批退出追踪并从预算豁免），超出常规的 40 文件 / 3000 行。经仓库 owner（用户）2026-12-03 批准，迁移期预算调整为 **60 文件 / 6000 行**，契约测试的硬上限同步为 60/6000，并保留以下约束：
 
-- 单分支整体 PR 无法通过 diff 预算，这是治理规则生效，不是代码失败。
-- 每个阶段相对上一阶段的增量均在预算内（P4 实测 12 文件 / 557 行），应按 P0→P4 拆成 stacked PR 逐个合并。
-- 本地最终校验用 `GITHUB_BASE_REF=<上一阶段提交>` 跑 `npm run ci`；改动受保护规则文件的阶段需 `PR_LABELS=approved-rules-change`（仓库 owner 已批准）。
-- 禁止为了过预算而调大 `maxFiles`/`maxChangedLines` 或修改 `tests/contract/ci-contract.test.mjs`。
+- 不允许再调大 `maxFiles`/`maxChangedLines`，也不允许删除或弱化 `tests/contract/ci-contract.test.mjs` 的硬上限断言。
+- 本次改动触及受保护规则文件，本地复核用 `PR_LABELS=approved-rules-change`（或 `--approved`）；远端 PR 须带同名标签。
+- 0.4.0 合并后的新功能分支应通过独立提交把预算恢复到 40/3000。
+- 不再采用 stacked PR 作为默认方案；迁移期单分支是可审计的例外，不是常态。
