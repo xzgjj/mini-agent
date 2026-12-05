@@ -46,6 +46,7 @@ type StoredLine =
   | { type: 'message'; message: ChatMessage }
   | { type: 'title'; title: string }
   | (CompactionCheckpoint & { type: 'compact' })
+  | { type: 'turn-error'; turnId: string; code: string; message: string; at: string }
 
 /** Append-only JSONL session store. */
 export class SessionStore {
@@ -75,6 +76,21 @@ export class SessionStore {
     const file = this.path(id)
     const lines = messages.map(message => `${JSON.stringify({ type: 'message', message })}\n`).join('')
     await appendFile(file, lines, 'utf8').catch(error => {
+      throw new RuntimeError('CONFIG', `cannot append session ${id}: ${errorMessage(error)}`)
+    })
+  }
+
+  /**
+   * Record a failed turn next to the transcript.
+   *
+   * Record a failed turn alongside the transcript, so a session always shows
+   * where it stopped instead of vanishing on error — the original incident
+   * left no trace at all.
+   */
+  async appendError(id: string, input: { turnId: string; code: string; message: string }): Promise<void> {
+    const resolved = await this.resolve(id)
+    const line = { type: 'turn-error', ...input, at: new Date().toISOString() }
+    await appendFile(this.path(resolved), `${JSON.stringify(line)}\n`, 'utf8').catch(error => {
       throw new RuntimeError('CONFIG', `cannot append session ${id}: ${errorMessage(error)}`)
     })
   }

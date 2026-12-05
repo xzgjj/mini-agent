@@ -60,7 +60,7 @@ export function errorExitCode(error: unknown): number {
 }
 
 /** Convert anything thrown into a RuntimeError without losing the cause. */
-function toRuntimeError(error: unknown, fallback: RuntimeErrorCode = 'INTERNAL'): RuntimeError {
+export function toRuntimeError(error: unknown, fallback: RuntimeErrorCode = 'INTERNAL'): RuntimeError {
   if (isRuntimeError(error)) return error
   if (error instanceof Error) {
     const aborted = error.name === 'AbortError'

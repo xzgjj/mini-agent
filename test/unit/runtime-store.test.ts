@@ -31,6 +31,20 @@ test('create → append → load 往返', async () => {
   assert.equal(session.messages[0]?.content, '第一行\n第二行')
 })
 
+test('turn-error 行：失败回合留痕，重放仍只返回 message', async () => {
+  const store = new SessionStore(root)
+  const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
+  await store.append(meta.id, [
+    { role: 'user', content: '成都今天的天气' },
+    { role: 'assistant', content: null, toolCalls: [{ id: 'c1', name: 'web_search', arguments: '{}' }] },
+    { role: 'tool', content: 'ERROR INTERNAL: boom', toolCallId: 'c1' },
+  ])
+  await store.appendError(meta.id, { turnId: 'turn-1', code: 'INTERNAL', message: 'boom' })
+  const session = await store.load(meta.id)
+  assert.equal(session.messages.length, 3)
+  assert.equal(session.messages[1]?.toolCalls?.[0]?.id, 'c1')
+})
+
 test('compact 行：转录仍完整保留，检查点记录摘要边界', async () => {
   const store = new SessionStore(root)
   const meta = await store.create({ cwd: root, model: 'deepseek-chat' })

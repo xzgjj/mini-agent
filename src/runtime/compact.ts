@@ -32,7 +32,10 @@ export function estimateMessagesTokens(messages: readonly ChatMessage[]): number
   let total = 0
   for (const message of messages) {
     total += MESSAGE_OVERHEAD_TOKENS + estimateTokens(message.content ?? '')
-    for (const call of message.toolCalls ?? []) total += MESSAGE_OVERHEAD_TOKENS + estimateTokens(call.arguments)
+    // `toolCalls` can be `null` in hand-edited or legacy session rows.
+    for (const call of Array.isArray(message.toolCalls) ? message.toolCalls : []) {
+      total += MESSAGE_OVERHEAD_TOKENS + estimateTokens(call.arguments)
+    }
   }
   return total
 }
@@ -91,7 +94,9 @@ function renderTranscript(messages: readonly ChatMessage[]): string {
     if (message.role === 'system') continue
     const label = message.role === 'tool' ? `tool(${message.toolCallId ?? '?'})` : message.role
     const body = clip((message.content ?? '').trim(), CLIP_PER_MESSAGE_CHARS)
-    const calls = (message.toolCalls ?? []).map(call => `  → ${call.name} ${clip(call.arguments, 300)}`).join('\n')
+    const calls = (Array.isArray(message.toolCalls) ? message.toolCalls : [])
+      .map(call => `  → ${call.name} ${clip(call.arguments, 300)}`)
+      .join('\n')
     const block = `[${label}] ${body}${calls === '' ? '' : `\n${calls}`}`
     if (used + block.length > MAX_TRANSCRIPT_CHARS) {
       lines.push('[… transcript truncated before the end …]')

@@ -41,6 +41,27 @@ test('SSE 文本 + usage → ProviderResult', async () => {
   assert.deepEqual(events, ['text-delta', 'text-delta'])
 })
 
+test('历史里 toolCalls: null 不炸请求构造，也不发 tool_calls', async () => {
+  let body = ''
+  const baseUrl = await serve((req, res) => {
+    let raw = ''
+    req.on('data', chunk => { raw += String(chunk) })
+    req.on('end', () => {
+      body = raw
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.end('data: [DONE]\n\n')
+    })
+  })
+  const messages = [
+    { role: 'assistant', content: 'plan', toolCalls: null },
+    { role: 'user', content: 'go' },
+  ] as unknown as Parameters<OpenAIProvider['stream']>[0]
+  await provider(baseUrl).stream(messages, [])
+  const sent = JSON.parse(body) as { messages: Record<string, unknown>[] }
+  assert.equal(sent.messages[0]?.['tool_calls'], undefined)
+  assert.equal(sent.messages[1]?.['content'], 'go')
+})
+
 test('401 → AUTH', async () => {
   const baseUrl = await serve((_req, res) => {
     res.writeHead(401, { 'content-type': 'application/json' })

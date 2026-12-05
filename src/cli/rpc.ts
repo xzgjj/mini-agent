@@ -23,6 +23,7 @@ import { RuntimeError, describeError, isRuntimeError } from '../runtime/errors.t
 import { runLoop, type LoopEvent } from '../runtime/loop.ts'
 import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
 import { OpenAIProvider } from '../runtime/provider.ts'
+import { closeOpenToolCalls, repairTranscript, sanitizeMessages } from '../runtime/transcript.ts'
 import type { ChatMessage, PermissionMode, PermissionRequest, PlanApproval } from '../runtime/types.ts'
 import {
   apiKeyFor,
@@ -226,7 +227,10 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     const stored = await ctx.store.load(id)
     sessionId = stored.meta.id
     const system = await buildSystemPrompt(ctx.cwd, permission)
-    messages = resumeFromCheckpoint(system, stored.messages, stored.checkpoint)
+    // Older logs may hold a turn that died mid-tool-call; repair the whole
+    // history (orphans can sit anywhere once the user typed again) so the
+    // conversation can continue instead of failing with HTTP 400.
+    messages = repairTranscript(sanitizeMessages(resumeFromCheckpoint(system, stored.messages, stored.checkpoint)), 'CANCELED', 'session resumed after an interrupted turn')
     event({ type: 'session', session: sessionId })
     return messages
   }
@@ -267,12 +271,18 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     const turnId = `turn-${String(++turnSeq)}`
 
     void (async () => {
+      // Declared outside `try`: a failed turn still persists the slice it
+      // consumed (with the transcript repaired by `runLoop`) so the session
+      // log always shows what actually happened.
+      let before = messages.length
+      let turnStarted = false
       try {
         await ensureSession(message)
         await maybeCompact()
         // Start the persisted slice after compaction: the summary is already
         // represented by the checkpoint line and must not be appended twice.
-        const before = messages.length
+        before = messages.length
+        turnStarted = true
         event({ type: 'turn-start', turnId })
         messages.push({ role: 'user', content: message })
         const result = await runLoop({
@@ -296,6 +306,13 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         active = null
         const code = isRuntimeError(error) ? error.code : 'INTERNAL'
         const text = describeError(error)
+        // Failure diagnostics belong in the session log; a turn that dies
+        // silently is what made the original report impossible to trace.
+        closeOpenToolCalls(messages, code, text)
+        if (sessionId !== null && turnStarted) {
+          await ctx.store.append(sessionId, messages.slice(before)).catch(() => undefined)
+          await ctx.store.appendError(sessionId, { turnId, code, message: text }).catch(() => undefined)
+        }
         event({ type: 'turn-error', turnId, code, message: text })
         send({ id, error: { code, message: text } })
       }

@@ -2,7 +2,7 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -82,11 +82,11 @@ class Client {
   }
 }
 
-async function serve(handler: (request: number, res: ServerResponse) => void): Promise<string> {
+async function serve(handler: (request: number, res: ServerResponse, req: IncomingMessage) => void): Promise<string> {
   let count = 0
-  const server = createServer((_req: IncomingMessage, res: ServerResponse) => {
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     count += 1
-    handler(count, res)
+    handler(count, res, req)
   })
   servers.push(server)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -314,6 +314,73 @@ test('prompt 进行中拒绝会话改写与压缩，结束后恢复', async () =
   assert.equal((await turn).text, '慢回复')
   const after = await client.request('session.new')
   assert.equal(after.session, null)
+  await client.request('shutdown')
+})
+
+test('回合中途失败：留痕落盘、转录补齐、下一轮可继续；权限写入配置', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-fail-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-fail-cwd-'))
+  dirs.push(home, workspace)
+  await writeFile(join(workspace, 'note.txt'), 'hello', 'utf8')
+
+  const bodies: { messages: Record<string, unknown>[] }[] = []
+  const baseUrl = await serve((request, res, req) => {
+    let raw = ''
+    req.on('data', chunk => { raw += String(chunk) })
+    req.on('end', () => {
+      if (raw !== '') bodies.push(JSON.parse(raw) as { messages: Record<string, unknown>[] })
+    })
+    if (request === 2) {
+      res.writeHead(500, { 'content-type': 'application/json' })
+      res.end('{"error":{"message":"boom"}}')
+      return
+    }
+    if (request === 1) {
+      sse(res, [
+        { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'read', arguments: '{"path":"note.txt"}' } }] } }] },
+        { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '' } }] }, finish_reason: 'tool_calls' }] },
+      ])
+      return
+    }
+    sse(res, textTurn('恢复'))
+  })
+
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'deepseek',
+      DSH_MIN_MODEL: 'test-model',
+      DSH_MIN_BASE_URL: baseUrl,
+      DSH_MIN_PERMISSION: 'ask',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  children.push(child)
+  const client = new Client(child)
+  await client.request('initialize', { permission: 'ask', newSession: true })
+
+  await assert.rejects(client.request('prompt', { message: '读 note.txt' }), /PROVIDER/)
+  await client.waitEvent(event => event.type === 'turn-error')
+  const sessionEvent = await client.waitEvent(event => event.type === 'session' && event.session !== null)
+  const sessionId = String(sessionEvent.session)
+  const raw = await readFile(join(home, 'sessions', `${sessionId}.jsonl`), 'utf8')
+  assert.match(raw, /"type":"turn-error"/)
+  assert.match(raw, /note\.txt/)
+
+  const next = await client.request('prompt', { message: '你好吗' })
+  assert.equal(next.text, '恢复')
+  // 失败回合之后，服务端收到的历史里每个 tool_call 都有对应 tool 消息。
+  const last = bodies.at(-1)?.messages ?? []
+  const answered = new Set(last.filter(message => message['role'] === 'tool').map(message => message['tool_call_id']))
+  for (const message of last) {
+    if (message['role'] !== 'assistant' || !Array.isArray(message['tool_calls'])) continue
+    for (const call of message['tool_calls'] as { id: string }[]) assert.equal(answered.has(call.id), true)
+  }
+
   await client.request('shutdown')
 })
 

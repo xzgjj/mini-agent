@@ -6,7 +6,7 @@
  * failures abort the turn and surface through `RuntimeError`.
  */
 import { TURN_TIMEOUT_MS } from '../contract.ts'
-import { RuntimeError, isRuntimeError } from './errors.ts'
+import { RuntimeError, toRuntimeError } from './errors.ts'
 import { executeTool } from './tools.ts'
 import type { ToolRuntime } from './tool-runtime.ts'
 import type {
@@ -19,6 +19,7 @@ import type {
   Usage,
 } from './types.ts'
 import type { OpenAIProvider } from './provider.ts'
+import { closeOpenToolCalls } from './transcript.ts'
 
 export type LoopEvent =
   | { type: 'text-delta'; text: string }
@@ -93,24 +94,26 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       )
       accumulate(usage, result.usage)
       text += result.content
+      const calls = Array.isArray(result.toolCalls) ? result.toolCalls : []
       options.messages.push({
         role: 'assistant',
         content: result.content === '' ? null : result.content,
-        ...(result.toolCalls.length === 0 ? {} : { toolCalls: result.toolCalls }),
+        ...(calls.length === 0 ? {} : { toolCalls: calls }),
         // DeepSeek requires reasoning_content only when this turn carries tool calls.
-        ...(result.toolCalls.length === 0 || result.reasoning === ''
+        ...(calls.length === 0 || result.reasoning === ''
           ? {}
           : { reasoningContent: result.reasoning }),
       })
 
-      if (result.toolCalls.length === 0) {
+      if (calls.length === 0) {
         options.onEvent?.({ type: 'usage', usage })
         options.onEvent?.({ type: 'done', result })
         if (result.content.trim() === '') throw new RuntimeError('EMPTY', 'model returned an empty reply')
         return { messages: options.messages, text, steps, toolCalls, usage }
       }
 
-      for (const call of result.toolCalls) {
+      let loopBroken: RuntimeError | undefined
+      for (const call of calls) {
         toolCalls += 1
         const key = `${call.name}\u0000${call.arguments}`
         if (key === lastCallKey) repeated += 1
@@ -118,17 +121,27 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
           lastCallKey = key
           repeated = 1
         }
-        if (repeated >= repeatLimit) {
-          throw new RuntimeError('TOOL', `repeated identical tool call ${String(call.name)} ${String(repeatLimit)} times`)
+        const overLimit = repeated >= repeatLimit
+        if (overLimit && loopBroken === undefined) {
+          loopBroken = new RuntimeError('TOOL', `repeated identical tool call ${String(call.name)} ${String(repeatLimit)} times`)
         }
         options.onEvent?.({ type: 'tool-start', call })
-        const execution = repeated > 1
+        const execution = repeated > 1 || loopBroken !== undefined
           ? { content: 'ERROR LOOP: repeated identical tool call; change strategy or arguments', isError: true }
           : await runTool(call, { ...options.toolContext, signal: controller.signal }, options.toolRuntime)
-        options.onEvent?.({ type: 'tool-end', call, content: execution.content, isError: execution.isError })
+        // Always answer every tool_call: an orphaned call makes the next request a 400.
         options.messages.push({ role: 'tool', content: execution.content, toolCallId: call.id })
+        options.onEvent?.({ type: 'tool-end', call, content: execution.content, isError: execution.isError })
       }
+      if (loopBroken !== undefined) throw loopBroken
     }
+  } catch (error) {
+    // Any abort between "assistant pushed" and "tool results pushed" leaves an
+    // orphaned tool_call. Answer it here so the conversation stays replayable;
+    // otherwise the next prompt is rejected with HTTP 400.
+    const runtimeError = toRuntimeError(error)
+    closeOpenToolCalls(options.messages, runtimeError.code, runtimeError.message)
+    throw runtimeError
   } finally {
     clearTimeout(timer)
     options.signal?.removeEventListener('abort', onAbort)
@@ -141,15 +154,17 @@ function resolveTools(tools: LoopOptions['tools']): readonly ToolSchema[] {
   return tools ?? []
 }
 
-/** Execute one call, converting failures into tool results the model can read. */
+/** Execute one call, converting every failure into a tool result the model can read. */
 async function runTool(call: ToolCall, context: ToolContext, runtime?: ToolRuntime): Promise<{ content: string; isError: boolean }> {
   try {
     return runtime === undefined
       ? await executeTool(call.name, call.arguments, context)
       : await runtime.execute(call, context)
   } catch (error) {
-    if (!isRuntimeError(error)) throw error
-    return { content: `ERROR ${error.code}: ${error.message}`, isError: true }
+    // A thrown tool must still produce a tool message: the transcript contract
+    // (one tool message per tool_call id) is what the provider validates.
+    const runtimeError = toRuntimeError(error)
+    return { content: `ERROR ${runtimeError.code}: ${runtimeError.message}`, isError: true }
   }
 }
 

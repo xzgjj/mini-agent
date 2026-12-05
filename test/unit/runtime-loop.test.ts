@@ -119,7 +119,7 @@ test('超过 maxSteps 中止回合，不做第 65 次模型调用', async () => 
   assert.equal(calls.length, 2)
 })
 
-test('连续 5 次同名同参数工具调用中止，前 4 次回填 ERROR LOOP', async () => {
+test('连续 5 次同名同参数工具调用中止，5 次都回填 ERROR LOOP', async () => {
   let step = 0
   const provider = {
     stream: async () => {
@@ -129,8 +129,79 @@ test('连续 5 次同名同参数工具调用中止，前 4 次回填 ERROR LOOP
   } as unknown as OpenAIProvider
   const messages: ChatMessage[] = [{ role: 'user', content: 'repeat' }]
   await assert.rejects(runLoop({ provider, messages, toolContext: base }), /repeated identical tool call read 5 times/)
+  // 第 5 次也先回填再中止：宁可多一条 ERROR LOOP，也不留悬空 tool_call。
   const looped = messages.filter(message => message.role === 'tool' && (message.content ?? '').startsWith('ERROR LOOP'))
-  assert.equal(looped.length, 3)
+  assert.equal(looped.length, 4)
+  assert.equal(messages.filter(message => message.role === 'tool').length, 5)
+})
+
+test('工具抛非 RuntimeError 时仍回填 tool 消息，tool_call 不悬空', async () => {
+  const seen: ChatMessage[][] = []
+  const calls = [
+    { id: 'c1', name: 'boom', arguments: '{}' },
+    { id: 'c2', name: 'read', arguments: '{"path":"x"}' },
+  ]
+  const provider = {
+    stream: async (messages: ChatMessage[]) => {
+      seen.push(messages.map(message => ({ ...message })))
+      return seen.length === 1 ? result({ toolCalls: calls }) : result({ content: 'recovered' })
+    },
+  } as unknown as OpenAIProvider
+  const runtime = {
+    execute: async (call: { id: string }) => {
+      if (call.id === 'c1') throw new TypeError("Cannot read properties of null (reading 'length')")
+      return { content: 'ok', isError: false }
+    },
+  }
+  const messages: ChatMessage[] = [{ role: 'user', content: 'x' }]
+  const out = await runLoop({ provider, messages, toolContext: base, toolRuntime: runtime as never })
+  assert.equal(out.text, 'recovered')
+  const toolMessages = messages.filter(message => message.role === 'tool')
+  assert.deepEqual(toolMessages.map(message => message.toolCallId), ['c1', 'c2'])
+  assert.match(toolMessages[0]?.content ?? '', /ERROR INTERNAL: Cannot read properties of null/u)
+  assert.match(toolMessages[1]?.content ?? '', /ok/u)
+  // 下一轮请求里每个 tool_call 都有对应 tool 消息（provider 不会再 400）。
+  const followUp = seen[1] ?? []
+  const assistant = followUp.find(message => message.role === 'assistant' && message.toolCalls !== undefined)
+  const answered = new Set(followUp.filter(message => message.role === 'tool').map(message => message.toolCallId))
+  assert.deepEqual(assistant?.toolCalls?.map(call => call.id), ['c1', 'c2'])
+  assert.equal(assistant?.toolCalls?.every(call => answered.has(call.id)), true)
+})
+
+test('工具事件回调抛错时也补齐 tool 消息，下一轮不会 400', async () => {
+  const messages: ChatMessage[] = [{ role: 'user', content: 'x' }]
+  const provider = fakeProvider([
+    result({
+      toolCalls: [
+        { id: 'c1', name: 'read', arguments: '{"path":"a"}' },
+        { id: 'c2', name: 'read', arguments: '{"path":"b"}' },
+      ],
+    }),
+  ])
+  await assert.rejects(
+    runLoop({
+      provider,
+      messages,
+      toolContext: base,
+      onEvent: event => {
+        if (event.type === 'tool-start') throw new Error('listener died')
+      },
+    }),
+    /listener died/,
+  )
+  const answered = messages.filter(message => message.role === 'tool').map(message => message.toolCallId)
+  assert.deepEqual(answered, ['c1', 'c2'])
+  assert.match(messages.at(-1)?.content ?? '', /^ERROR INTERNAL: listener died$/u)
+})
+
+test('provider 返回 toolCalls: null 时按纯文本收尾，不抛 null.length', async () => {
+  const provider = {
+    stream: async () => ({ ...result({ content: 'ok' }), toolCalls: null }),
+  } as unknown as OpenAIProvider
+  const messages: ChatMessage[] = [{ role: 'user', content: 'x' }]
+  const out = await runLoop({ provider, messages, toolContext: base })
+  assert.equal(out.text, 'ok')
+  assert.equal(messages.at(-1)?.role, 'assistant')
 })
 
 test('空回复 → EMPTY（退出码 5）', async () => {

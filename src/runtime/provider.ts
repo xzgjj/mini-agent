@@ -157,8 +157,11 @@ function wasAborted(signal?: AbortSignal): boolean {
 /** ChatMessage → wire message (tool calls are snake_case upstream). */
 function toWire(message: ChatMessage): WireMessage {
   const wire: WireMessage = { role: message.role, content: message.content }
-  if (message.toolCalls !== undefined && message.toolCalls.length > 0) {
-    wire.tool_calls = message.toolCalls.map(call => ({
+  // Older session rows may carry `toolCalls: null`; treat it as "no calls"
+  // instead of crashing the request build with a bare TypeError.
+  const calls = Array.isArray(message.toolCalls) ? message.toolCalls : []
+  if (calls.length > 0) {
+    wire.tool_calls = calls.map(call => ({
       id: call.id,
       type: 'function',
       function: { name: call.name, arguments: call.arguments },
@@ -167,6 +170,6 @@ function toWire(message: ChatMessage): WireMessage {
       wire.reasoning_content = message.reasoningContent
     }
   }
-  if (message.toolCallId !== undefined) wire.tool_call_id = message.toolCallId
+  if (typeof message.toolCallId === 'string') wire.tool_call_id = message.toolCallId
   return wire
 }
