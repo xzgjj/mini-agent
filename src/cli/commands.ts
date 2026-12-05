@@ -106,32 +106,11 @@ export async function modelCommand(parsed: ParsedArgs): Promise<number> {
   if (action === 'provider') {
     return await modelProviderCommand(parsed)
   }
+  if (action === 'modalities') {
+    return await modelModalitiesCommand(parsed)
+  }
   if (action === 'show') {
-    const config = await loadConfig()
-    const state = await describeModelState(config)
-    const payload = {
-      provider: config.model.provider,
-      model: config.model.model,
-      modelLabel: config.modelLabel,
-      baseUrl: config.model.baseUrl,
-      permission: config.permission,
-      apiKey: config.apiKey === '' ? 'missing' : 'configured',
-      contextWindowLimit: config.contextWindowLimit,
-      contextWindow: config.contextWindow,
-      maxTokens: config.maxTokens,
-      reasoningEffort: config.reasoningEffort,
-      configPath: configPath(),
-      providers: state.providers.map(provider => ({
-        id: provider.id,
-        configured: provider.configured,
-        apiKeyEnv: provider.apiKeyEnv,
-        custom: provider.custom,
-        current: provider.current,
-      })),
-    }
-    if (parsed.flags.has('json')) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
-    else for (const [key, value] of Object.entries(payload)) process.stdout.write(`${key.padEnd(18)} ${typeof value === 'string' ? value : JSON.stringify(value)}\n`)
-    return 0
+    return await modelShow(parsed)
   }
   if (action === 'set') {
     const value = parsed.positionals[1]
@@ -152,6 +131,46 @@ export async function modelCommand(parsed: ParsedArgs): Promise<number> {
     return 0
   }
   throw new RuntimeError('CONFIG', `unknown model action: ${action} (show|list|set|provider)`)
+}
+
+/** `model show` — the effective route plus provider readiness. */
+async function modelShow(parsed: ParsedArgs): Promise<number> {
+  const config = await loadConfig()
+  const state = await describeModelState(config)
+  const payload = {
+    provider: config.model.provider,
+    model: config.model.model,
+    modelLabel: config.modelLabel,
+    baseUrl: config.model.baseUrl,
+    inputModalities: config.inputModalities,
+    permission: config.permission,
+    apiKey: config.apiKey === '' ? 'missing' : 'configured',
+    contextWindowLimit: config.contextWindowLimit,
+    contextWindow: config.contextWindow,
+    maxTokens: config.maxTokens,
+    reasoningEffort: config.reasoningEffort,
+    configPath: configPath(),
+    providers: state.providers.map(provider => ({
+      id: provider.id,
+      configured: provider.configured,
+      apiKeyEnv: provider.apiKeyEnv,
+      custom: provider.custom,
+      current: provider.current,
+    })),
+  }
+  if (parsed.flags.has('json')) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+  else for (const [key, value] of Object.entries(payload)) process.stdout.write(`${key.padEnd(18)} ${typeof value === 'string' ? value : JSON.stringify(value)}\n`)
+  return 0
+}
+
+/** `model modalities text,image`: the route's image capability is a declaration. */
+async function modelModalitiesCommand(parsed: ParsedArgs): Promise<number> {
+  const value = parsed.positionals[1] ?? ''
+  const list = value.split(',').map(item => item.trim()).filter(item => item !== '')
+  if (list.length === 0) throw new RuntimeError('CONFIG', 'model modalities needs <text|image>[,image]')
+  await saveModel({ inputModalities: list })
+  process.stdout.write(`已声明输入模态：${list.join(',')}（重开会话生效）\n`)
+  return 0
 }
 
 /** `model provider set|rm` — the custom-provider half of DSH's models page. */

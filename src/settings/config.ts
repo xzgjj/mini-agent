@@ -18,6 +18,8 @@ import { BUILTIN_PROVIDERS, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, PINNED_P
 import type { CustomProviderConfig, ModelPreset, ProviderApi, ProviderPreset } from './catalog.ts'
 import { resolveWebConfig } from './web.ts'
 import type { ResolvedWebConfig, WebFileConfig } from './web.ts'
+import { resolveSubagentSettings, type SubagentSettings } from './subagent.ts'
+import { resolveSubagentConfig, resolveUiSettings, type SubagentConfig, type UiSettings } from './ui.ts'
 
 export { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS }
 
@@ -25,6 +27,8 @@ export interface ModelConfig {
   provider: string
   baseUrl: string
   model: string
+  /** Declared input modalities; only `image` changes the request shape. */
+  inputModalities?: readonly string[]
 }
 
 /** Reasoning modes exposed by the current DeepSeek V4.1 route. */
@@ -59,6 +63,10 @@ interface FileConfig {
   reasoningEffort?: ReasoningEffort
   /** Web search/fetch providers and tool limits (DSH `web.*` schema). */
   web?: WebFileConfig
+  /** Desktop workbench preferences (DSH `ui.*`). */
+  ui?: Partial<UiSettings> & { subagent?: Partial<SubagentSettings> }
+  /** Delegation switchboard (DSH `subagent.*`). */
+  subagent?: Partial<SubagentConfig>
   /** Custom model providers, DSH's "自定义模型 API" equivalent. */
   providers?: Record<string, CustomProviderConfig>
   mcpServers?: Record<string, Partial<McpServerConfig>>
@@ -72,6 +80,8 @@ export interface ResolvedConfig {
   api: ProviderApi
   /** Human label for the selected catalog row, e.g. DeepSeek-V4.1-Flash. */
   modelLabel: string
+  /** Declared input modalities (`text` always implied). */
+  inputModalities: readonly string[]
   permission: PermissionMode
   apiKey: string
   theme: string
@@ -88,6 +98,10 @@ export interface ResolvedConfig {
   providers: Providers
   /** Web providers and tool limits after defaults and validation. */
   web: ResolvedWebConfig
+  /** Resolved `ui.*` block; every field is validated on load. */
+  ui: UiSettings & { subagent: SubagentSettings }
+  /** Resolved `subagent.*` switchboard. */
+  subagent: SubagentConfig
   mcpServers: Readonly<Record<string, McpServerConfig>>
   cliTools: Readonly<Record<string, CliToolConfig>>
 }
@@ -224,6 +238,7 @@ export async function loadConfig(overrides: {
     model: { provider, baseUrl, model },
     api: preset?.api ?? 'openai-completions',
     modelLabel: modelLabel(provider, model, providers),
+    inputModalities: normalizeModalities(file.model?.inputModalities),
     permission,
     apiKey: await resolveApiKey(provider, providers),
     theme: file.theme ?? 'dsh',
@@ -234,6 +249,8 @@ export async function loadConfig(overrides: {
     reasoningEffort,
     providers,
     web: resolveWebConfig(file.web),
+    ui: { ...resolveUiSettings(file.ui), subagent: resolveSubagentSettings(file.ui?.subagent) },
+    subagent: resolveSubagentConfig(file.subagent),
     mcpServers: parseMcpServers(file.mcpServers),
     cliTools: parseCliTools(file.cliTools),
   }
@@ -310,6 +327,34 @@ export async function describeApiKey(
 export async function savePermission(permission: PermissionMode, home = homeDir()): Promise<void> {
   const current = await readFileConfig(home)
   await writeConfig(home, { ...current, permission })
+}
+
+/** Only `text` and `image` are meaningful today; unknown values are rejected. */
+function normalizeModalities(raw: unknown): readonly string[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw) || raw.some(item => typeof item !== 'string')) {
+    throw new RuntimeError('CONFIG', 'model.inputModalities must be a string[]')
+  }
+  for (const item of raw) {
+    if (item !== 'text' && item !== 'image') throw new RuntimeError('CONFIG', `model.inputModalities has unknown value: ${item}`)
+  }
+  return [...new Set(['text', ...raw])]
+}
+
+/** Persist UI preferences; the merged block is validated before it reaches disk. */
+export async function saveUiSettings(patch: Partial<UiSettings>, home = homeDir()): Promise<void> {
+  const current = await readFileConfig(home)
+  const ui = { ...current.ui, ...patch }
+  resolveUiSettings(ui)
+  await writeConfig(home, { ...current, ui })
+}
+
+/** Persist the delegation switchboard, preserving unrelated keys. */
+export async function saveSubagentConfig(patch: Partial<SubagentConfig>, home = homeDir()): Promise<void> {
+  const current = await readFileConfig(home)
+  const subagent = { ...current.subagent, ...patch }
+  resolveSubagentConfig(subagent)
+  await writeConfig(home, { ...current, subagent })
 }
 
 /** Persist a model selection, preserving unrelated keys. */

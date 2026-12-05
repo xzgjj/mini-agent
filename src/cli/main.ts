@@ -8,6 +8,7 @@ import { UsageError, intFlag, parseArgv, textFlag } from './args.ts'
 import { authCommand } from './auth.ts'
 import { createContext } from './context.ts'
 import { contextCommand, doctorCommand, modelCommand, sessionsCommand, toolsCommand, updateCommand, webCommand, whoamiCommand, balanceCommand } from './commands.ts'
+import { settingsCommand } from './settings-command.ts'
 import { runPrint } from './print.ts'
 import { runRepl } from './repl.ts'
 import { runRpc } from './rpc.ts'
@@ -42,10 +43,12 @@ const HELP = `dsh-min — 零依赖终端 Agent（不装 DSH 也能跑）
 管理命令:
   sessions [list|show|rm|new]   会话
   model [show|list|set]         模型、上下文、输出与推理档位
+  model modalities text,image   声明模型输入模态（图片输入的门）
   model provider set|rm         自定义模型提供商（第三方 / 自建端点）
   context [show|set|reset]      手动上下文上限
   tools [--json]                工具源、健康状态与各权限可见工具
   web [status|search|fetch|set] 联网：提供方、来源数、DeepSeek Search API
+  settings [show|set]           界面与子代理开关（ui.* / subagent.*）
   balance [--json]              余额：按 API 凭据查 DeepSeek / OpenRouter / Kimi 等
   login | logout | whoami       凭据（复用 DSH 凭据文件）
   doctor [--json]               环境诊断
@@ -64,14 +67,8 @@ const HELP = `dsh-min — 零依赖终端 Agent（不装 DSH 也能跑）
 export async function main(argv: readonly string[]): Promise<number> {
   try {
     const parsed = parseArgv(argv)
-    if (parsed.flags.has('version')) {
-      process.stdout.write(`dsh-min ${VERSION}\n`)
-      return 0
-    }
-    if (parsed.flags.has('help') || parsed.command === 'help') {
-      process.stdout.write(HELP)
-      return 0
-    }
+    const early = earlyCode(parsed)
+    if (early !== null) return early
     switch (parsed.command) {
       case null:
         return await runDefault(parsed)
@@ -92,6 +89,8 @@ export async function main(argv: readonly string[]): Promise<number> {
         return await toolsCommand(parsed)
       case 'web':
         return await webCommand(parsed)
+      case 'settings':
+        return await settingsCommand(parsed)
       case 'balance':
         return await balanceCommand(parsed)
       case 'doctor':
@@ -119,6 +118,19 @@ export async function main(argv: readonly string[]): Promise<number> {
     process.stderr.write(`${describeError(error)}\n`)
     return errorExitCode(error)
   }
+}
+
+/** `--version` / `--help` are answered before any command work. */
+function earlyCode(parsed: ReturnType<typeof parseArgv>): number | null {
+  if (parsed.flags.has('version')) {
+    process.stdout.write(`dsh-min ${VERSION}\n`)
+    return 0
+  }
+  if (parsed.flags.has('help') || parsed.command === 'help') {
+    process.stdout.write(HELP)
+    return 0
+  }
+  return null
 }
 
 /** No subcommand: pick a mode from flags, or start the REPL on a TTY. */

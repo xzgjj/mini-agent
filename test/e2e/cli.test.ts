@@ -122,9 +122,9 @@ it('tools --json lists builtin/web sources and permission projection', async () 
     }
     assert.deepEqual(payload.sources.map(source => source.id), ['builtin', 'web', 'cli'])
     assert.equal(payload.sources[1]?.state, 'ready')
-    assert.deepEqual(payload.visible.plan, ['read', 'exit_plan_mode', 'web_search', 'web_fetch', 'cli__echo'])
+    assert.deepEqual(payload.visible.plan, ['read', 'read_image', 'exit_plan_mode', 'web_search', 'web_fetch', 'cli__echo'])
     assert.equal(payload.visible.ask.includes('write'), true)
-    assert.deepEqual(payload.visible.deny, ['read', 'web_search', 'web_fetch', 'cli__echo'])
+    assert.deepEqual(payload.visible.deny, ['read', 'read_image', 'web_search', 'web_fetch', 'cli__echo'])
   } finally {
     await rm(home, { recursive: true, force: true })
   }
