@@ -47,7 +47,8 @@
 | 命令 | 语法 | 说明 |
 | --- | --- | --- |
 | `sessions` | `sessions [list\|show <id>\|rm <id>\|new] [--json]` | 会话列表/轨迹/删除/新建 |
-| `model` | `model [show\|list\|set <provider/model>\|provider <set\|rm>] [--json]` | 当前模型、目录与检测、切换、自定义 provider |
+| `model` | `model [show\|list\|set <provider/model>\|modalities text,image\|provider <set\|rm>] [--json]` | 当前模型、目录与检测、切换、输入模态声明、自定义 provider |
+| `settings` | `settings [show\|set <key> <value>] [--json]` | 七项界面/子代理设置（`ui.*` / `subagent.*`），桌面设置页共用 |
 | `context` | `context [show\|set <tokens>\|reset] [--json]` | 手动上下文上限 |
 | `tools` | `tools [--json]` | 工具源、健康状态、各权限可见工具 |
 | `web` | `web [status\|search <query>\|fetch <url>\|set] [--json]` | 联网提供方、检索、抓取、改配置 |
@@ -73,6 +74,10 @@
 | 机制 | 行为 | 限制/入口 |
 | --- | --- | --- |
 | `read` | 流式逐行读取，带行号与续读提示 | 单次最多 51,200 字节、2,000 行、每行 2,000 字符；前 8 KiB 含 NUL 视为二进制 |
+| `read_image` | magic bytes 认 PNG/JPEG/WebP/GIF，入库后回 image block | 只读、受能力门与三档预算约束；不认格式报 `IMAGE_UNSUPPORTED_FORMAT` |
+| `memory_write` | 写项目层或私有层长期记忆 | 项目层 `acceptEdits` 直写；私有层永远要确认；`plan`/`deny` 拒绝 |
+| `reference_session` | 读取另一个会话的只读快照 | 按 id 或唯一前缀；快照上限 8,000 字符，不复制统计/待办 |
+| `subagent` | 一次性子代理，可后台 | `subagent.enabled` 为真才出现；深度/并发/步数受设置约束 |
 | `bash` | 捕获 stdout/stderr，末尾标记退出码 | 默认超时 120 s、最大 600 s；捕获上限 4 MiB；超时/取消保留已产生的部分输出，标记 `[timed out after N ms]` / `[canceled]`；成功或失败都以 `[exit code: N]` 结尾 |
 | spill | 工具结果超过 12,500 估算 token 时落盘，只把首尾预览写回转录 | 存在 `$DSH_MIN_HOME/spill/session-<hash>/`；`read` 与错误结果豁免；通知含完整路径，可用 `read`/`bash grep` 取回；保存失败保留原文 |
 | 压缩 | 上下文达到 80% 先修剪超大工具结果；仍不够才让模型生成结构化摘要 | 摘要保留最近 16% 窗口的逐字尾部；摘要不缩小则拒绝；溢出只压缩重试一次；手动 `compact` 允许极小历史 |
@@ -91,7 +96,7 @@
 | --- | --- | --- | --- |
 | `initialize` | `permission?`、`session?`、`newSession?` | 版本/模型/权限/会话/消息/工具名/`todos` | 必须先调用，否则其余方法回 `CONFIG` |
 | `ping` | — | `{pong:true}` | 存活探测 |
-| `prompt` | `message` | 回合结束后 `{text,steps,toolCalls,usage}` | 立即受理，过程走事件；在飞时回 `BUSY` |
+| `prompt` | `message`、`images?`（绝对路径数组） | 回合结束后 `{text,steps,toolCalls,usage}` | 立即受理，过程走事件；在飞时回 `BUSY`；图片经六步管线变成 content blocks |
 | `cancel` | — | `{canceled:boolean}` | 取消在飞回合并清空挂起审批 |
 | `permission` | `requestId`、`allow`、`feedback?` | `{ok:true}` | 回答 `permission-request` / `plan-request` |
 | `permission.set` | `mode` | `{permission}` | 写回 `config.json` |
@@ -99,6 +104,7 @@
 | `context.set` | `value`、`reset?` | 上下文上限 | 仅空闲时允许 |
 | `session.new` / `session.load` / `session.delete` / `session.rename` | `session`、`title` | 会话状态 | 全部要求空闲 |
 | `session.list` / `session.trace` | `session?` | 会话列表 / 完整轨迹 | `trace` 可读在跑会话 |
+| `subagent.list` / `subagent.interrupt` | `id`（interrupt） | 快照列表 / `{accepted}` | 只列出子任务快照；未知 id 的 interrupt 是 no-op |
 | `config.get` | — | 当前配置 | 与桌面状态栏同源 |
 | `compact` | `focus?` | `{ok,summary,tokens}` | 手动压缩，要求空闲 |
 | `shutdown` | — | `{bye:true}` | 先等回合结束（30 s 后强制取消） |
@@ -118,6 +124,7 @@
 | `permission-canceled` | 回合结束/取消时关闭仍打开的审批卡，带 `requestId` |
 | `loop-reminder` | 3/5 次精确重复调用的建议提醒，带 `level`/`tool`/`count`/`text` |
 | `todo-updated` | `todo_write` 成功后的整张任务表，带 `todos[]` |
+| `subagent.started` / `subagent.finished` | 子任务快照（id/label/status/depth/steps/usage）；finished 带最后文本 |
 | `compaction-error` | 自动压缩失败但回合继续，带错误码与消息 |
 | `permission-changed` / `session` / `config` / `compacting` | 状态广播 |
 
@@ -131,11 +138,13 @@
 
 ```json
 {
-  "model": { "provider": "deepseek", "model": "deepseek-flash", "baseUrl": "https://api.deepseek.com" },
+  "model": { "provider": "deepseek", "model": "deepseek-flash", "baseUrl": "https://api.deepseek.com", "inputModalities": ["text", "image"] },
   "permission": "ask",
   "contextWindow": 1000000,
   "maxTokens": 256000,
   "reasoningEffort": "max",
+  "ui": { "fontSize": 14, "locale": "zh-CN", "density": "normal" },
+  "subagent": { "enabled": false, "permission": "ask", "maxDepth": 3, "maxConcurrent": 1 },
   "web": {
     "searchProvider": "deepseek-official",
     "fetchProvider": "http",
@@ -150,6 +159,10 @@
   "cliTools": {}
 }
 ```
+
+`model.inputModalities` 是图片输入的**声明**，不是探测：只有声明含 `image`，图片才装配成 `image_url` / `image` 块；否则走能力门占位文本。用 `dsh-min model modalities text,image` 写入。
+
+`ui.*` 三项即时生效（字号/语言/密度）；`subagent.*` 四项在 RPC 会话初始化时冻结，改完需重开会话（桌面重连或重启 `dsh-min rpc`）才生效。七项都可用 `settings set` 或桌面「设置 → 通用 / 子 Agent」修改，非法值在落盘前以 `CONFIG` 失败。
 
 模型目录：内置 23 家厂商（`src/settings/providers.ts`，对齐 DSH 的 pi-ai 目录）：DeepSeek、OpenAI、Anthropic、Google Gemini、Moonshot AI（国际/国内）、Z.AI（含 Coding CN）、MiniMax（国际/国内）、xAI、Groq、Mistral、Together、OpenRouter、NVIDIA、Cerebras、Hugging Face Router、Ant Ling、Fireworks、小米 MiMo、Qwen Token Plan（国际/国内）。每条带自己的 `apiKeyEnv`、`baseURL`、模型上限与协议（`openai-completions` 或 `anthropic-messages`）；`providers.<id>` 合并成同一个 resolved 目录；未知模型保留配置上限，`min(配置, 模型上限)` 生效。需要云端 IAM / 部署 id / OAuth 应用的厂商（Bedrock、Vertex、Azure OpenAI、Codex、Copilot、Cloudflare 账号路由）未列入——没有对应鉴权流程就不在设置页里假装可用。provider 行与凭据状态由 `model list --json` 统一产出，CLI、TUI、桌面设置页读同一份。
 
@@ -239,6 +252,18 @@ dsh-min web search "今天的汇率" --json
 dsh-min balance
 dsh-min balance --json
 dsh-min balance --provider deepseek --json
+
+# 图片输入与七项设置
+dsh-min model modalities text,image      # 声明当前路由能看图（重开会话生效）
+dsh-min settings show --json
+dsh-min settings set fontSize 16
+dsh-min settings set enabled true        # 子 Agent 工具总开关；重开会话生效
+dsh-min settings set maxConcurrent 2
+
+# 子 Agent / 记忆 / 跨会话（模型在回合内按需调用）
+dsh-min -p "把这个仓库的 CI 失败原因拆成两个子任务并行调查" --permission acceptEdits
+dsh-min -p "记住：这个项目只用 pnpm，构建前先跑 npm run check"
+dsh-min -p "把上一个会话里关于 CI 的结论引用过来"
 
 # 凭据
 echo "sk-..." | dsh-min login --provider deepseek

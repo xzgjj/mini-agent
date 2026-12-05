@@ -319,3 +319,37 @@ node --test test/integration/
 | read 流式/字节 | `test/unit/runtime-tools.test.ts` | unit | 字节上限与续读提示、二进制拒绝、`readRoots`、行号 |
 | bash 部分输出 | `test/unit/runtime-tools.test.ts` | unit | 超时保留已输出、`[exit code: N]`、取消/超时错误位 |
 | todo 状态 | `test/unit/repeat-guard.test.ts`、`test/unit/runtime-turn.test.ts`、`test/unit/runtime-store.test.ts` | unit | 整表校验、`todo-updated` 事件、回合加载、JSONL 往返与删除 |
+
+## P23 子 Agent 与设置（0.5.0）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 一次性子代理驱动 | `test/unit/subagent-driver.test.ts` | unit | 平衡前缀不含在飞轮、父子数组互不串改、失败 stopReason、取消级联、dispose 幂等、maxSteps |
+| 管理器并发与快照 | `test/unit/subagent-manager.test.ts` | unit | FIFO 信号量、waiting/running/settled、started/finished 配对、未知 interrupt no-op |
+| 委派工具 schema 与深度 | `test/unit/subagent-source.test.ts` | unit | run_in_background、权限快照、toolFilter 强制拦截、深度上限 PERMISSION |
+| 七项设置 | `test/unit/settings-ui.test.ts`、`test/unit/settings-subagent.test.ts` | unit | 默认值、非法枚举/越界 CONFIG、原子写回只改目标键 |
+| 设置分页 | `test/unit/desktop-settings-nav.test.mjs` | unit | 子 Agent 页命中、既有六页顺序、未知页回退 |
+| 同步契约 | `test/unit/settings-sync-contract.test.ts` | unit | 八类不同步字段白名单、冲突解析 |
+
+## P24 资源视图与图像输入（0.5.0）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 图像存储 | `test/unit/image-store.test.ts` | unit | magic 嗅探、sha256 内容寻址去重、坏 hash 拒绝 |
+| 三档预算 | `test/unit/image-budget.test.ts` | unit | 单图/张数/累积 20 MiB、最旧先 offload、reason |
+| 能力门与占位 | `test/unit/image-gate.test.ts` | unit | 未声明 image 走占位、三条固定文案 |
+| 六步管线 | `test/unit/image-pipeline.test.ts` | unit | 文本路由不装配像素、跳过坏格式、句柄+像素双块、空图说明 |
+| `read_image` | `test/unit/read-image.test.ts` | unit | 钉根、`IMAGE_UNSUPPORTED_FORMAT`、结果带 image block |
+| Provider 装配 | `test/unit/provider-image.test.ts` | unit | OpenAI data URL、Anthropic 裸 base64/file、tool_result blocks |
+| 资源视图注册/派发 | `test/unit/desktop-viewer.test.mjs` | unit | priority→detect→exts→兜底、重复 id、disposer |
+| Viewer IPC 契约 | `test/unit/desktop-viewer-contract.test.mjs` | unit | 通道唯一、绝对路径/../NUL/超长拒绝 |
+| Viewer 读路径 | `test/unit/desktop-viewer-io.test.mjs` | unit | realpath 钉根、文本/二进制/图片分支 |
+
+## P25 记忆与跨会话（0.5.0）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 双层记忆存储 | `test/unit/memory-store.test.ts` | unit | 项目/私有分文件、幂等去重、坏行容错、5 条/4000 字预算 |
+| 轻量索引 | `test/unit/memory-index.test.ts` | unit | CJK 二元切词、命中排序、空查询回退 |
+| 写入权限矩阵 | `test/unit/memory-tools.test.ts` | unit | plan/deny 拒绝、私有必确认、项目直写、参数错误写前失败 |
+| 跨会话引用 | `test/unit/session-reference.test.ts` | unit | 快照截断、XML 转义、未知 id 抛 CONFIG、无 sessions 明确失败 |

@@ -25,6 +25,10 @@
 - **工具源可扩展（tool source）**：MCP stdio 服务与命名 CLI 工具在 `config.json` 注册，模型侧名字为 `mcp__<server>__<tool>` 与 `cli__<name>`；CLI 参数按 argv 传递、不经 shell，坏掉的 MCP 服务降级而不拖垮会话。
 - **回合可靠**：1 200 000 ms 看门狗、工具失败以 tool 结果回填、精确重复第 3/5 次只提醒、第 8 次同结果/副作用才熔断、单回合 64 步上限；中断时区分 `TOOL_OUTCOME_UNKNOWN` 与 `TOOL_NOT_STARTED` 并补齐孤儿 tool_call，下一轮不会撞 provider 的 400。
 - **长会话可压缩（compaction）**：按 CJK/ASCII 估算 token，达到窗口 80% 先无模型修剪超大工具结果，仍超阈值才生成结构化摘要并保留最近 16% 尾部；摘要作为检查点写入会话日志，恢复时按“摘要 + 保留尾部 + 检查点之后的消息”重建上下文。
+- **图像输入**：`read_image` 与桌面附件走同一条六步管线（magic 嗅探 → sha256 内容寻址 → 单图/张数/20 MiB 三档预算 → 能力门占位 → provider 装配）；只有 `model.inputModalities` 声明 `image` 才真正发送像素，否则回固定占位文本。
+- **子 Agent**：`subagent` 工具在独立消息数组与独立工具面里跑一次性子任务，父级冻结深度/权限/白名单/预算；父中断级联子中断，结果只以一条 tool 消息回填。默认关闭，用 `settings set enabled true` 打开。
+- **记忆与跨会话**：项目层与私有层 JSONL 记忆（去重、锁内追加、坏行跳过），系统提示只注入最多 5 条/4,000 字；`reference_session` 只读回放另一会话的 8,000 字快照。
+- **桌面资源视图**：文本/图片/Markdown/HTML 统一 tab，viewer 按 priority→detect→扩展名派发；读路径 realpath 钉根，HTML 走无 `allow-same-origin` 的 sandbox。
 - **终端体验（TUI）**：全屏界面、状态栏、`@` 文件补全、`/` 命令面板、逐次审批卡片；回答按 ANSI Markdown 渲染，标题/列表/表格/代码块不再吐原文，折行按显示宽度计算（CJK 记 2 列）。
 
 
