@@ -6,7 +6,7 @@
  * and get the same shape whether or not the session was ever compacted.
  */
 import { compactionSummaryMessage } from './compact.ts'
-import type { CompactionCheckpoint } from './store.ts'
+import type { CompactionCheckpoint } from './repository.ts'
 import type { ChatMessage } from './types.ts'
 
 /**

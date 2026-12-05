@@ -21,7 +21,14 @@ export {
   type TurnSession,
 } from './runtime/turn.ts'
 export { enforceTurnInvariants, findTranscriptViolations } from './runtime/transcript.ts'
-export { SessionStore, type CompactionCheckpoint } from './runtime/store.ts'
+export { SessionStore } from './runtime/store.ts'
+export type {
+  CompactionCheckpoint,
+  SessionMeta,
+  SessionRecord,
+  SessionRepository,
+  TurnPersistence,
+} from './runtime/repository.ts'
 export { CliToolSource, type CliToolSpec } from './runtime/cli-source.ts'
 export { createTurnRecorder, type TurnRecorder, type TurnStats } from './runtime/turn-stats.ts'
 export {

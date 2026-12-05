@@ -11,33 +11,10 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { RuntimeError } from './errors.ts'
+import type { CompactionCheckpoint, SessionMeta, SessionRecord, SessionRepository } from './repository.ts'
 import type { ChatMessage } from './types.ts'
 import { isTurnStats, type TurnStats } from './turn-stats.ts'
 
-interface SessionMeta {
-  id: string
-  createdAt: string
-  cwd: string
-  model: string
-  title: string
-}
-
-/** A committed compaction: the summary plus where the pre-summary history ends. */
-export interface CompactionCheckpoint {
-  summary: string
-  focus: string
-  upto: number
-  at: string
-}
-
-interface Session {
-  meta: SessionMeta
-  messages: ChatMessage[]
-  /** Last committed `compact` line, or null for a never-compacted session. */
-  checkpoint: CompactionCheckpoint | null
-  /** Per-turn stats, oldest first; turns summarized by a checkpoint are dropped. */
-  turnStats: TurnStats[]
-}
 
 interface HeaderLine extends SessionMeta {
   type: 'header'
@@ -52,8 +29,8 @@ type StoredLine =
   | { type: 'turn-error'; turnId: string; code: string; message: string; at: string }
   | (TurnStats & { type: 'turn-stats' })
 
-/** Append-only JSONL session store. */
-export class SessionStore {
+/** Append-only JSONL implementation of `SessionRepository`. */
+export class SessionStore implements SessionRepository {
   readonly root: string
 
   constructor(root = join(process.env['DSH_MIN_HOME'] ?? join(homedir(), '.dsh-min'), 'sessions')) {
@@ -146,7 +123,7 @@ export class SessionStore {
   }
 
   /** Load a session by full id or unique prefix. */
-  async load(id: string): Promise<Session> {
+  async load(id: string): Promise<SessionRecord> {
     const resolved = await this.resolve(id)
     const raw = await readFile(this.path(resolved), 'utf8')
     const lines = raw.split('\n').filter(line => line.trim() !== '')

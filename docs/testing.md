@@ -276,3 +276,10 @@ node --test test/integration/
 | 脱敏 | 同上 | unit | 文本/推理增量、工具参数、工具输出、`done` 里的 provider 结果都替换密钥，非文本帧原样 |
 | 唯一出口 | 同上 | unit | `runLoop` 的 `onEvent` 只看到拦截后的帧，而返回的 `text` 与用量保持原值（脱敏只作用于展示面） |
 | 桌面消费 | `src/cli/rpc.ts` 的 `hooks.stages` | 集成 | RPC 帧在离开进程前已脱敏，桌面无需各自实现 |
+## P19 会话仓储接口（P2）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 可换实现 | `test/unit/session-repository.test.ts` | unit | 内存实现与 `SessionStore` 都满足 `SessionRepository`；`TurnPersistence` 是其子集，回合只认这一面 |
+| 落盘不变 | 同上 | unit | 换实现不改变调用方语义：create/append/load/list/remove 全走接口 |
+| 错误出口统一 | 同上 | unit | 空摘要、未知 id、路径形 id、无头文件一律 `RuntimeError('CONFIG')`，不泄漏 `ENOENT` 等底层异常 |

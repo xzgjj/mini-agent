@@ -19,7 +19,7 @@ import { isReadOnly, aliasPermission, nextPermission, permissionLabel } from '..
 import { createProvider, type ChatProvider } from '../runtime/factory.ts'
 import { buildSystemPrompt } from '../runtime/system-prompt.ts'
 import { executeTool } from '../runtime/tools.ts'
-import type { SessionStore } from '../runtime/store.ts'
+import type { SessionRepository } from '../runtime/repository.ts'
 import type { ToolRuntime } from '../runtime/tool-runtime.ts'
 import { compactTranscript, createTurn, runTurn } from '../runtime/turn.ts'
 import type { ChatMessage, PermissionMode, PlanApproval, ToolContext } from '../runtime/types.ts'
@@ -63,7 +63,7 @@ const BODY_LIMIT = 400
 export interface TuiContext {
   config: ResolvedConfig
   provider: ChatProvider
-  store: SessionStore
+  store: SessionRepository
   cwd: string
   toolRuntime: ToolRuntime
 }

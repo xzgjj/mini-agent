@@ -26,6 +26,7 @@ import { createEventPipe, type EventStage } from './event-pipe.ts'
 import type { ChatProvider } from './factory.ts'
 import { runLoop, type LoopEvent } from './loop.ts'
 import { enforceTurnInvariants } from './transcript.ts'
+import type { TurnPersistence } from './repository.ts'
 import { createTurnRecorder, type TurnRecorder, type TurnStats } from './turn-stats.ts'
 import type { ToolRuntime } from './tool-runtime.ts'
 import type { ChatMessage, ToolContext, ToolSchema, Usage } from './types.ts'
@@ -47,13 +48,6 @@ export function createTurn(input: { turnIndex: number; message: string; now?: ()
     startedAt: (input.now ?? Date.now)(),
     input: input.message,
   }
-}
-
-/** Transcript durability port; `SessionStore` implements it. */
-interface TurnPersistence {
-  append(sessionId: string, messages: readonly ChatMessage[]): Promise<void>
-  appendTurnStats(sessionId: string, stats: TurnStats): Promise<void>
-  appendError(sessionId: string, input: { turnId: string; code: string; message: string }): Promise<void>
 }
 
 /**

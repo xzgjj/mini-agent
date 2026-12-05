@@ -11,6 +11,7 @@ import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
 import { createProvider, type ChatProvider } from '../runtime/factory.ts'
 import type { ToolRuntime } from '../runtime/tool-runtime.ts'
 import { SessionStore } from '../runtime/store.ts'
+import type { SessionRepository } from '../runtime/repository.ts'
 import { buildSystemPrompt } from '../runtime/system-prompt.ts'
 import { loadConfig, type ResolvedConfig } from '../settings/config.ts'
 import type { ChatMessage, PermissionMode } from '../runtime/types.ts'
@@ -23,7 +24,7 @@ export { buildSystemPrompt }
 export interface CliContext {
   config: ResolvedConfig
   provider: ChatProvider
-  store: SessionStore
+  store: SessionRepository
   cwd: string
   toolRuntime: ToolRuntime
   system: ChatMessage
