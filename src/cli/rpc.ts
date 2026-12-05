@@ -307,37 +307,49 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     })
 
     void (async () => {
-      const outcome = await runTurn({
-        context,
-        input: message,
-        provider: ctx.provider,
-        messages,
-        tools: () => ctx.toolRuntime.schemas(permission),
-        toolRuntime: ctx.toolRuntime,
-        toolContext: { cwd: ctx.cwd, permission, confirm: askTool, approvePlan: askPlan },
-        signal: controller.signal,
-        session: turnSession,
-        compaction: {
-          contextWindow: ctx.config.contextWindow,
-          persist: async (summary, focus) => {
-            if (sessionId !== null) await ctx.store.appendCompaction(sessionId, { summary, focus })
+      let outcome: Awaited<ReturnType<typeof runTurn>>
+      try {
+        outcome = await runTurn({
+          context,
+          input: message,
+          provider: ctx.provider,
+          messages,
+          tools: () => ctx.toolRuntime.schemas(permission),
+          toolRuntime: ctx.toolRuntime,
+          toolContext: { cwd: ctx.cwd, permission, confirm: askTool, approvePlan: askPlan },
+          signal: controller.signal,
+          session: turnSession,
+          compaction: {
+            contextWindow: ctx.config.contextWindow,
+            persist: async (summary, focus) => {
+              if (sessionId !== null) await ctx.store.appendCompaction(sessionId, { summary, focus })
+            },
           },
-        },
-        hooks: {
-          // The desktop renders frames verbatim; mask anything key-shaped the
-          // model echoed before a frame leaves this process.
-          stages: [redactSecrets()],
-          onStart: started => { event({ type: 'turn-start', turnId: started.turn.id, session: started.session, model: started.model }) },
-          onEvent: frame => { event(frame) },
-          // The pills move while the turn runs; only the closed turn is written
-          // to the session log, which `runTurn` already did.
-          onStats: stats => { if (!stats.final) event({ type: 'turn-stats', stats }) },
-          onCompacting: reason => { event({ type: 'compacting', reason }) },
-        },
-      })
-      // Go idle before announcing the boundary: a client that immediately sends
-      // the next prompt must not race the outcome handling below.
-      gate.leave(controller)
+          hooks: {
+            // The desktop renders frames verbatim; mask anything key-shaped the
+            // model echoed before a frame leaves this process.
+            stages: [redactSecrets()],
+            onStart: started => { event({ type: 'turn-start', turnId: started.turn.id, session: started.session, model: started.model }) },
+            onEvent: frame => { event(frame) },
+            // The pills move while the turn runs; only the closed turn is written
+            // to the session log, which `runTurn` already did.
+            onStats: stats => { if (!stats.final) event({ type: 'turn-stats', stats }) },
+            onCompacting: reason => { event({ type: 'compacting', reason }) },
+          },
+        })
+      } catch (error) {
+        // `runTurn` returns an outcome instead of throwing; if that ever changes,
+        // the turn must still release the gate and answer the request, otherwise
+        // every later prompt is refused with BUSY.
+        const code = isRuntimeError(error) ? error.code : 'INTERNAL'
+        event({ type: 'turn-error', turnId: turn.id, code, message: describeError(error) })
+        send({ id, error: { code, message: describeError(error) } })
+        return
+      } finally {
+        // Go idle before announcing the boundary: a client that immediately sends
+        // the next prompt must not race the outcome handling below.
+        gate.leave(controller)
+      }
       if (outcome.ok) {
         loadedTurns = [...loadedTurns.filter(item => item.turnId !== outcome.stats.turnId), outcome.stats]
         event({ type: 'turn-stats', stats: outcome.stats })
