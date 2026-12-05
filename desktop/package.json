@@ -12,8 +12,9 @@
     "postinstall": "node scripts/prepare-native.mjs && node scripts/prepare-vendor.mjs",
     "vendor": "node scripts/prepare-vendor.mjs",
     "test": "node --test ../test/unit/desktop-*.test.mjs",
-    "dist": "node scripts/prepare-node.mjs && electron-builder --win nsis portable --x64",
-    "dist:dir": "node scripts/prepare-node.mjs && electron-builder --win dir --x64"
+    "dist": "node scripts/prepare-node.mjs && electron-builder --win nsis portable --x64 && node scripts/clean-dist.mjs",
+    "dist:dir": "node scripts/prepare-node.mjs && electron-builder --win dir --x64",
+    "dist:clean": "node scripts/clean-dist.mjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",

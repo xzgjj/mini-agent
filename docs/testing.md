@@ -182,7 +182,8 @@ node --test test/integration/
 | 回答复制 | `test/e2e/desktop-copy.test.mjs` | e2e | 回合结束后复制行出现、悬停 opacity=1、点击后 aria 变「已复制到剪贴板」、系统剪贴板等于回答正文；默认跳过 |
 | 选区复制 | `test/e2e/desktop-copy.test.mjs` | e2e | 选中回答文本后浮层出现且落在内容区、Esc 只收起浮层、点击后标签变「已复制」、系统剪贴板等于选中文本；默认跳过 |
 | 打包白名单 | `test/unit/desktop-package-files.test.mjs` | unit | 主进程/preload 的相对导入都在 `build.files` 内且有实体、`index.html` 引用的 renderer 资源可被覆盖、`lib/**` 与根目录脚本的 glob 语义 |
-| 打包版复制 | `test/e2e/desktop-packaged.test.mjs` | e2e | 直接跑 `release/win-unpacked/mini-agent.exe`：回答按钮与选区胶囊在**打包产物里**生效、写入系统剪贴板；需先 `npm run dist` 且 `DESKTOP_E2E_PACKAGED=1` |
+| 构建收尾 | `test/unit/desktop-clean-dist.test.mjs` | unit | `dist` 末尾只留 setup 与 portable 两个交付件：`win-unpacked/`、`builder-debug.yml`、`*.blockmap` 全删，`release/` 不存在时不报错；占用时告警跳过不失败 |
+| 打包版复制 | `test/e2e/desktop-packaged.test.mjs` | e2e | 直接跑 `release/win-unpacked/mini-agent.exe`：回答按钮与选区胶囊在**打包产物里**生效、写入系统剪贴板；需先 `npm run dist:dir`（`dist` 会清掉 win-unpacked）且 `DESKTOP_E2E_PACKAGED=1` |
 | 打包版渲染 | 同上文件第 3 条 | e2e | 同一个 exe 里答一段带标题/列表/表格/代码的 Markdown：定稿后 h2、`li`、表头、单元格、`python` 语言条、语法 token 全部就位，气泡不残留 `**`，代码卡复制写入剪贴板 |
 
 ## P12 回答 Markdown 渲染（对齐 DSH MarkdownText）

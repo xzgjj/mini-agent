@@ -114,7 +114,7 @@ npm start          # development
 npm run dist       # NSIS installer + portable (needs the mirror variable, see desktop/README.md)
 ```
 
-Artifacts land in `release/`: `win-unpacked/`, `mini-agent-0.5.0-x64-setup.exe`, `mini-agent-0.5.0-x64-portable.exe`. The installers are unsigned and bundle a Node runtime; the UI is white with very light blue buttons, and the chat page follows the system light/dark theme.
+Artifacts land in `release/` with exactly two deliverables: `mini-agent-0.5.0-x64-setup.exe` (NSIS installer) and `mini-agent-0.5.0-x64-portable.exe` (no-install build). The build runs `clean-dist.mjs` at the end, which removes `win-unpacked/`, `builder-debug.yml` and `*.blockmap`; if a directory is locked by a running app it warns and skips, and `npm run dist:clean` finishes the job later. The installers are unsigned and bundle a Node runtime; the UI is white with very light blue buttons, and the chat page follows the system light/dark theme.
 
 ## Getting started
 

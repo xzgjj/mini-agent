@@ -44,11 +44,12 @@ npm run dist:dir      # 只出 release/win-unpacked
 
 `build.electronDist` 指向 `node_modules/electron/dist`，打包不再下载 Electron；仍建议设置上面的镜像变量，NSIS/7zip 首次需要下载。
 
-产物：
+产物只有两个交付件（`dist` 末尾自动跑 `clean-dist.mjs`，中间产物不留在 `release/`）：
 
-- `release/win-unpacked/mini-agent.exe`
 - `release/mini-agent-0.5.0-x64-setup.exe`
 - `release/mini-agent-0.5.0-x64-portable.exe`
+
+需要看解包目录时用 `npm run dist:dir`，它会保留 `release/win-unpacked/mini-agent.exe`；目录被占用导致清理跳过时，关掉应用后跑 `npm run dist:clean`。
 
 安装包未签名；首次运行 SmartScreen 会提示。图标在 `assets/icon.png`。
 
