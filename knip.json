@@ -16,6 +16,8 @@
     "desktop/renderer/app.js",
     "desktop/renderer/copy-model.cjs",
     "desktop/renderer/copy-ui.cjs",
+    "desktop/renderer/composer-model.cjs",
+    "desktop/renderer/settings-nav.cjs",
     "desktop/renderer/markdown.cjs",
     "desktop/renderer/turn-rail.cjs",
     "desktop/renderer/turn-rail-ui.cjs",

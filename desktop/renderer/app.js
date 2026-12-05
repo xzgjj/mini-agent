@@ -14,6 +14,8 @@ const TurnRailUI = window.TurnRailUI
 const ProcessCard = window.ProcessCard
 const ProcessCardUI = window.ProcessCardUI
 const MiniMarkdown = window.MiniMarkdown
+const ComposerModel = window.ComposerModel
+const SettingsNav = window.SettingsNav
 const $ = id => document.getElementById(id)
 
 let state = Chat.emptyState()
@@ -236,10 +238,13 @@ function renderHeader() {
   $('chat-sub').textContent = modelLine()
   // One primary slot: while a turn runs Stop replaces Send in place, so the
   // click target does not move and there is no small ghost button to miss.
-  $('stop').hidden = !state.busy
-  $('send').hidden = state.busy
+  const submit = ComposerModel.submitState(state.busy)
+  $('stop').hidden = submit.stopHidden
+  $('send').hidden = submit.sendHidden
   $('send').disabled = state.busy
-  $('composer-hint').textContent = state.busy ? '生成中 · Esc 停止 · 审批会在这里弹出' : 'Shift+Enter 换行 · Esc 停止'
+  $('composer-hint').textContent = submit.hint
+  $('composer-model').textContent = state.model === null ? '默认模型' : String(state.model)
+  $('composer-permission').textContent = state.permission === null ? 'ask' : String(state.permission)
 }
 
 function modelLine() {
@@ -1317,9 +1322,17 @@ function bindChrome() {
     if (event.ctrlKey && event.key.toLowerCase() === 'i') {
       event.preventDefault()
       showView(traceVisible ? 'chat' : 'trace')
+      return
+    }
+    if (event.ctrlKey && event.key === ',') {
+      event.preventDefault()
+      void openSettings()
+      return
     }
     if (event.key === 'Escape') {
-      if (!$('settings').hidden) closeSettings()
+      // Top-most layer closes first: provider dialog → settings → running turn.
+      if (!$('provider-dialog').hidden) closeProviderDialog()
+      else if (!$('settings').hidden) closeSettings()
       else if (state.busy) void cancelTurn()
     }
   })
@@ -1377,13 +1390,20 @@ function handleOpenCompletion(event) {
 function autoGrow() {
   const input = $('prompt')
   input.style.height = 'auto'
-  input.style.height = `${String(Math.min(200, input.scrollHeight))}px`
+  input.style.height = `${String(ComposerModel.clampHeight(input.scrollHeight))}px`
 }
 
 function bindSettings() {
+  buildSettingsNav()
   $('open-settings').addEventListener('click', () => void openSettings())
   $('close-settings').addEventListener('click', closeSettings)
-  $('drawer-backdrop').addEventListener('click', closeSettings)
+  $('settings-done').addEventListener('click', closeSettings)
+  $('settings').addEventListener('click', event => {
+    // Click on the mask (never on the card) closes, like any modal.
+    if (event.target === $('settings')) closeSettings()
+  })
+  $('composer-model').addEventListener('click', () => void openSettings('models'))
+  $('composer-permission').addEventListener('click', () => void openSettings('permission'))
   $('save-key').addEventListener('click', () => void saveKey())
   $('save-model').addEventListener('click', () => void saveModel())
   $('save-web').addEventListener('click', () => void saveWeb())
@@ -1399,15 +1419,60 @@ function bindSettings() {
   }
 }
 
-async function openSettings() {
-  $('drawer-backdrop').hidden = false
+/** Active settings page; kept across closes so reopening lands where you left. */
+let settingsPage = SettingsNav.DEFAULT_SECTION
+/** Element that had focus before the dialog opened, restored on close. */
+let settingsReturnFocus = null
+
+function buildSettingsNav() {
+  const nav = $('settings-nav')
+  nav.replaceChildren()
+  for (const section of SettingsNav.SECTIONS) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.dataset.section = section.id
+    button.textContent = section.label
+    button.addEventListener('click', () => showSettingsPage(section.id, { focus: false }))
+    nav.append(button)
+  }
+  nav.addEventListener('keydown', onSettingsNavKey)
+}
+
+function onSettingsNavKey(event) {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+  event.preventDefault()
+  const next = SettingsNav.step(settingsPage, event.key === 'ArrowDown' ? 1 : -1)
+  showSettingsPage(next)
+}
+
+function showSettingsPage(id, { focus = true } = {}) {
+  settingsPage = SettingsNav.resolve(id)
+  for (const button of $('settings-nav').querySelectorAll('[data-section]')) {
+    const active = button.dataset.section === settingsPage
+    button.classList.toggle('is-active', active)
+    if (active) button.setAttribute('aria-current', 'page')
+    else button.removeAttribute('aria-current')
+    if (active && focus) button.focus()
+  }
+  for (const page of $('settings').querySelectorAll('[data-page]')) {
+    page.hidden = page.dataset.page !== settingsPage
+  }
+}
+
+async function openSettings(page = null) {
+  if (page !== null) settingsPage = SettingsNav.resolve(page)
+  if ($('settings').hidden) settingsReturnFocus = document.activeElement
   $('settings').hidden = false
+  showSettingsPage(settingsPage, { focus: false })
+  $('settings-nav').querySelector('.is-active')?.focus()
   await refreshSettings()
 }
 
 function closeSettings() {
-  $('drawer-backdrop').hidden = true
   $('settings').hidden = true
+  const back = settingsReturnFocus
+  settingsReturnFocus = null
+  if (back !== null && typeof back.focus === 'function') back.focus()
 }
 
 function relativeTime(iso) {
@@ -1431,8 +1496,10 @@ function updateTheme() {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  if (window.ChatState === undefined || window.WorkspaceState === undefined || window.TurnRail === undefined || window.TurnRailUI === undefined) {
-    toast('renderer 模块缺失，无法启动', true)
+  const missing = ['ChatState', 'WorkspaceState', 'TurnRail', 'TurnRailUI', 'ComposerModel', 'SettingsNav']
+    .filter(name => window[name] === undefined)
+  if (missing.length > 0) {
+    toast(`renderer 模块缺失：${missing.join('、')}，无法启动`, true)
     return
   }
   boot()

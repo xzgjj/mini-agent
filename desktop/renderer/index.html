@@ -83,15 +83,20 @@
         </div>
 
         <div class="composer">
-          <div class="composer-menu" id="composer-menu" hidden>
-            <div class="composer-menu-title" id="composer-menu-title"></div>
-            <ul class="composer-menu-list" id="composer-menu-list"></ul>
-          </div>
-          <textarea id="prompt" rows="1" placeholder="问 mini-agent，Enter 发送，Shift+Enter 换行"></textarea>
-          <div class="composer-actions">
-            <span class="composer-hint" id="composer-hint">Shift+Enter 换行 · Esc 停止</span>
-            <button class="ghost-btn" id="stop" type="button" hidden>停止</button>
-            <button class="primary-btn" id="send" type="button">发送</button>
+          <div class="composer-card">
+            <div class="composer-menu" id="composer-menu" hidden>
+              <div class="composer-menu-title" id="composer-menu-title"></div>
+              <ul class="composer-menu-list" id="composer-menu-list"></ul>
+            </div>
+            <textarea id="prompt" rows="3" placeholder="问 mini-agent，Enter 发送，Shift+Enter 换行"></textarea>
+            <div class="composer-toolbar">
+              <button class="composer-chip" id="composer-permission" type="button" title="权限模式（打开设置）">ask</button>
+              <span class="composer-hint" id="composer-hint">Shift+Enter 换行 · Esc 停止</span>
+              <span class="composer-spacer"></span>
+              <button class="composer-chip" id="composer-model" type="button" title="模型（打开设置）">—</button>
+              <button class="composer-primary" id="stop" type="button" hidden>停止</button>
+              <button class="composer-primary is-send" id="send" type="button">发送</button>
+            </div>
           </div>
         </div>
       </section>
@@ -122,100 +127,115 @@
     </footer>
   </div>
 
-  <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
-  <aside class="settings-drawer" id="settings" aria-label="设置" hidden>
-    <header class="drawer-head">
-      <div>
-        <h2>设置</h2>
-        <p>凭据与现有 CLI 共用，不创建第二份。</p>
-      </div>
-      <button class="icon-btn" id="close-settings" type="button" aria-label="关闭设置">×</button>
-    </header>
+  <div class="modal settings-modal" id="settings" hidden>
+    <div class="settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <header class="settings-head">
+        <h2 id="settings-title">设置</h2>
+        <button class="icon-btn" id="close-settings" type="button" aria-label="关闭设置">×</button>
+      </header>
+      <div class="settings-shell">
+        <nav class="settings-nav" id="settings-nav" aria-label="设置分页"></nav>
+        <div class="settings-body">
+          <section class="settings-page" data-page="general" hidden>
+            <h3>通用</h3>
+            <div class="kv"><span>版本</span><strong id="drawer-version">mini-agent</strong></div>
+            <div class="kv"><span>凭据</span><span class="muted">与 CLI / TUI 共用一份，不创建第二份</span></div>
+            <h4>快捷键</h4>
+            <ul class="key-list">
+              <li><kbd>Enter</kbd><span>发送</span></li>
+              <li><kbd>Shift</kbd> + <kbd>Enter</kbd><span>换行</span></li>
+              <li><kbd>Esc</kbd><span>停止本轮 / 关闭浮层</span></li>
+              <li><kbd>Ctrl</kbd> + <kbd>I</kbd><span>检查器（轨迹）</span></li>
+              <li><kbd>Ctrl</kbd> + <kbd>,</kbd><span>打开设置</span></li>
+            </ul>
+          </section>
 
-    <section class="setting-group">
-      <h3>模型</h3>
-      <div class="kv">
-        <span>当前</span>
-        <strong id="model-current">—</strong>
-      </div>
-      <div class="provider-list" id="provider-list" aria-label="模型提供商"></div>
-      <button class="secondary-btn" id="open-provider" type="button">＋ 添加模型提供商</button>
-      <label class="field">
-        <span>切换</span>
-        <select id="model-select"></select>
-      </label>
-      <button class="secondary-btn" id="save-model" type="button">应用模型</button>
-      <div class="kv">
-        <span>上下文窗口</span>
-        <strong id="context-state">—</strong>
-      </div>
-    </section>
+          <section class="settings-page" data-page="models" hidden>
+            <h3>模型</h3>
+            <div class="kv">
+              <span>当前</span>
+              <strong id="model-current">—</strong>
+            </div>
+            <div class="provider-list" id="provider-list" aria-label="模型提供商"></div>
+            <button class="secondary-btn" id="open-provider" type="button">＋ 添加模型提供商</button>
+            <label class="field">
+              <span>切换</span>
+              <select id="model-select"></select>
+            </label>
+            <button class="secondary-btn" id="save-model" type="button">应用模型</button>
+            <div class="kv">
+              <span>上下文窗口</span>
+              <strong id="context-state">—</strong>
+            </div>
+          </section>
 
-    <section class="setting-group">
-      <h3>登录</h3>
-      <div class="kv">
-        <span>API key</span>
-        <strong id="api-state">检查中</strong>
-      </div>
-      <div class="kv">
-        <span>来源</span>
-        <span id="api-source" class="muted">—</span>
-      </div>
-      <label class="field">
-        <span>Provider</span>
-        <select id="provider">
-          <option value="deepseek">deepseek</option>
-          <option value="openai">openai</option>
-        </select>
-      </label>
-      <label class="field">
-        <span>API key</span>
-        <input id="api-key" type="password" autocomplete="off" placeholder="只经 stdin 写入，不进 argv">
-      </label>
-      <button class="primary-btn" id="save-key" type="button">写入共享凭据</button>
-      <p class="hint">凭据写进 DSH 的 <code>.credentials.yaml</code>，与 CLI、TUI 共用一份。</p>
-    </section>
+          <section class="settings-page" data-page="account" hidden>
+            <h3>登录</h3>
+            <div class="kv">
+              <span>API key</span>
+              <strong id="api-state">检查中</strong>
+            </div>
+            <div class="kv">
+              <span>来源</span>
+              <span id="api-source" class="muted">—</span>
+            </div>
+            <label class="field">
+              <span>Provider</span>
+              <select id="provider">
+                <option value="deepseek">deepseek</option>
+                <option value="openai">openai</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>API key</span>
+              <input id="api-key" type="password" autocomplete="off" placeholder="只经 stdin 写入，不进 argv">
+            </label>
+            <button class="primary-btn" id="save-key" type="button">写入共享凭据</button>
+            <p class="hint">凭据写进 DSH 的 <code>.credentials.yaml</code>，与 CLI、TUI 共用一份。</p>
+          </section>
 
-    <section class="setting-group">
-      <h3>联网</h3>
-      <div class="kv">
-        <span>搜索</span>
-        <select id="web-search-provider">
-          <option value="deepseek-official">服务端搜索（默认）</option>
-          <option value="deepseek-search-api">Search API（新版）</option>
-        </select>
-      </div>
-      <div class="kv">
-        <span>抓取</span>
-        <select id="web-fetch-provider">
-          <option value="http">本地抓取（默认）</option>
-          <option value="deepseek-fetch-api">Fetch API（服务端）</option>
-        </select>
-      </div>
-      <label class="field">
-        <span>每次结果</span>
-        <input id="web-count" type="number" min="1" max="50" step="1" value="10">
-      </label>
-      <button class="secondary-btn" id="save-web" type="button">保存联网设置</button>
-      <p class="hint" id="web-hint">—</p>
-    </section>
+          <section class="settings-page" data-page="web" hidden>
+            <h3>联网</h3>
+            <div class="kv">
+              <span>搜索</span>
+              <select id="web-search-provider">
+                <option value="deepseek-official">服务端搜索（默认）</option>
+                <option value="deepseek-search-api">Search API（新版）</option>
+              </select>
+            </div>
+            <div class="kv">
+              <span>抓取</span>
+              <select id="web-fetch-provider">
+                <option value="http">本地抓取（默认）</option>
+                <option value="deepseek-fetch-api">Fetch API（服务端）</option>
+              </select>
+            </div>
+            <label class="field">
+              <span>每次结果</span>
+              <input id="web-count" type="number" min="1" max="50" step="1" value="10">
+            </label>
+            <button class="secondary-btn" id="save-web" type="button">保存联网设置</button>
+            <p class="hint" id="web-hint">—</p>
+          </section>
 
-    <section class="setting-group">
-      <h3>权限</h3>
-      <div class="segmented" id="permission-group" role="group" aria-label="权限模式">
-        <button type="button" data-mode="ask" class="is-active">ask</button>
-        <button type="button" data-mode="acceptEdits">acceptEdits</button>
-        <button type="button" data-mode="plan">plan</button>
-        <button type="button" data-mode="allow">allow</button>
+          <section class="settings-page" data-page="permission" hidden>
+            <h3>权限</h3>
+            <div class="segmented" id="permission-group" role="group" aria-label="权限模式">
+              <button type="button" data-mode="ask" class="is-active">ask</button>
+              <button type="button" data-mode="acceptEdits">acceptEdits</button>
+              <button type="button" data-mode="plan">plan</button>
+              <button type="button" data-mode="allow">allow</button>
+            </div>
+            <p class="hint">立即作用于当前对话；plan 模式先出计划再批准。</p>
+          </section>
+        </div>
       </div>
-      <p class="hint">立即作用于当前对话；plan 模式先出计划再批准。</p>
-    </section>
-
-    <footer class="drawer-foot">
-      <span id="drawer-version">mini-agent</span>
-      <span class="muted">desktop · 0.4.0</span>
-    </footer>
-  </aside>
+      <footer class="settings-foot">
+        <span class="muted" id="settings-foot-note">desktop · 0.4.0</span>
+        <button class="secondary-btn" id="settings-done" type="button">完成</button>
+      </footer>
+    </div>
+  </div>
 
   <div class="modal" id="provider-dialog" hidden>
     <form class="modal-card" id="provider-form">
@@ -268,6 +288,8 @@
   <script src="process-card.cjs"></script>
   <script src="process-card-ui.cjs"></script>
   <script src="completion.cjs"></script>
+  <script src="composer-model.cjs"></script>
+  <script src="settings-nav.cjs"></script>
   <script src="markdown.cjs"></script>
   <script src="copy-model.cjs"></script>
   <script src="copy-ui.cjs"></script>
