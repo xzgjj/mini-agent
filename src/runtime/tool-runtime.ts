@@ -5,9 +5,6 @@
  */
 import { RuntimeError } from './errors.ts'
 import { DEFAULT_TOOLS, EXIT_PLAN_TOOL, executeTool } from './tools.ts'
-import { CliToolSource } from './cli-source.ts'
-import { createMcpSources } from '../mcp/source.ts'
-import type { CliToolConfig, McpServerConfig } from '../settings/config.ts'
 import type { PermissionMode, ToolCall, ToolContext, ToolExecution, ToolSchema } from './types.ts'
 
 export type ToolSourceKind = 'builtin' | 'web' | 'mcp' | 'cli'
@@ -121,19 +118,21 @@ export class ToolRuntime {
   }
 }
 
-/** Build the default built-in + web + MCP + CLI surface. */
+/**
+ * Assemble the tool surface from already-created sources.
+ *
+ * The kernel deliberately does not read configuration or spawn MCP processes:
+ * `cli/tool-wiring.ts` (the composition root) prepares external sources and
+ * passes them in. That keeps `runtime/` free of `mcp/**` and `settings/**`.
+ */
 export async function createToolRuntime(options: {
   /** Composed web source (`src/web/tools.ts`); absent means no web tools. */
   web?: ToolSource
-  mcpServers?: Readonly<Record<string, McpServerConfig>>
-  cliTools?: Readonly<Record<string, CliToolConfig>>
-  cwd?: string
+  /** MCP, CLI and any future external sources, already connected. */
+  sources?: readonly ToolSource[]
 }): Promise<ToolRuntime> {
-  const cwd = options.cwd ?? process.cwd()
-  const mcp = options.mcpServers === undefined ? [] : await createMcpSources(options.mcpServers, cwd)
-  const cli = options.cliTools === undefined ? [] : [new CliToolSource(options.cliTools)]
   const web = options.web === undefined ? [] : [options.web]
-  const runtime = new ToolRuntime([new BuiltinToolSource(), ...web, ...mcp, ...cli])
+  const runtime = new ToolRuntime([new BuiltinToolSource(), ...web, ...(options.sources ?? [])])
   try {
     await runtime.refresh()
     return runtime

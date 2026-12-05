@@ -11,16 +11,16 @@
  * 2. `clearLive` first returns to the bottom row of the live region, because
  *    `paint` leaves the cursor inside the input box for IME anchoring.
  */
-import type { ParsedArgs } from '../cli/args.ts'
-import { textFlag } from '../cli/args.ts'
-import { buildSystemPrompt, createContext } from '../cli/context.ts'
 import { COMPACT_RATIO, estimateMessagesTokens, formatTokens } from '../runtime/compact.ts'
 import { resumeFromCheckpoint } from '../runtime/checkpoint.ts'
 import { describeError, isRuntimeError } from '../runtime/errors.ts'
 import type { LoopEvent } from '../runtime/loop.ts'
 import { isReadOnly, aliasPermission, nextPermission, permissionLabel } from '../runtime/permissions.ts'
 import { createProvider, type ChatProvider } from '../runtime/factory.ts'
+import { buildSystemPrompt } from '../runtime/system-prompt.ts'
 import { executeTool } from '../runtime/tools.ts'
+import type { SessionStore } from '../runtime/store.ts'
+import type { ToolRuntime } from '../runtime/tool-runtime.ts'
 import { compactTranscript, createTurn, runTurn } from '../runtime/turn.ts'
 import type { ChatMessage, PermissionMode, PlanApproval, ToolContext } from '../runtime/types.ts'
 import {
@@ -40,6 +40,7 @@ import {
   type ModelChoice,
   type ModelConfig,
   type ReasoningEffort,
+  type ResolvedConfig,
 } from '../settings/config.ts'
 import { decodeKeys, type Key } from './keys.ts'
 import { applyFileToken, applySlashToken, atToken, fileItems, slashItems, slashToken, type CompletionItem, type CompletionToken } from './completion.ts'
@@ -53,12 +54,34 @@ const HELP = [
 const CTRL_C_WINDOW_MS = 1500
 const BODY_LIMIT = 400
 
+/**
+ * Everything the view needs from the process, declared as a view-owned port.
+ *
+ * The CLI composition root builds this; `tui/` never imports `cli/**`, so the
+ * view can be instantiated (and unit-tested) without argv or a process entry.
+ */
+export interface TuiContext {
+  config: ResolvedConfig
+  provider: ChatProvider
+  store: SessionStore
+  cwd: string
+  toolRuntime: ToolRuntime
+}
+
+/** Flags the view cares about, mapped by `main` from argv. */
+export interface TuiOptions {
+  /** Session id/prefix to resume, or null for a fresh one. */
+  session: string | null
+  /** `--yolo`: bypass approvals from the first turn. */
+  yolo: boolean
+}
+
 /** One running terminal app. */
 class TuiApp {
   private readonly out = process.stdout
   private readonly input = process.stdin
-  private readonly context: Awaited<ReturnType<typeof createContext>>
-  private readonly parsed: ParsedArgs
+  private readonly context: TuiContext
+  private readonly options: TuiOptions
   private model: ModelConfig
   private provider: ChatProvider
   private messages: ChatMessage[] = []
@@ -91,12 +114,12 @@ class TuiApp {
   private closed = false
   private finish: (() => void) | null = null
 
-  constructor(context: Awaited<ReturnType<typeof createContext>>, parsed: ParsedArgs) {
+  constructor(context: TuiContext, options: TuiOptions) {
     this.context = context
-    this.parsed = parsed
+    this.options = options
     this.model = context.config.model
     this.provider = context.provider
-    this.permission = parsed.flags.has('yolo') ? 'allow' : context.config.permission
+    this.permission = options.yolo ? 'allow' : context.config.permission
     this.keyConfigured = context.config.apiKey !== ''
     this.contextLimit = context.config.contextWindowLimit
     this.contextWindow = context.config.contextWindow
@@ -108,7 +131,7 @@ class TuiApp {
   /** Boot the screen, restore an optional session, then enter the read loop. */
   async run(): Promise<void> {
     const system = await buildSystemPrompt(this.context.cwd, this.permission)
-    const resume = textFlag(this.parsed, 'session')
+    const resume = this.options.session
     const stored = resume === null ? null : await this.context.store.load(resume)
     if (stored === null) {
       const meta = await this.context.store.create({ cwd: this.context.cwd, model: this.model.model })
@@ -989,10 +1012,15 @@ export function resumeMessages(system: ChatMessage, stored: readonly ChatMessage
   return resumeFromCheckpoint(system, stored, null)
 }
 
-/** Entry point used by `main` when stdin/stdout are TTYs. */export async function runTui(parsed: ParsedArgs): Promise<number> {
+/**
+ * Entry point used by `main` when stdin/stdout are TTYs.
+ *
+ * The context is built by the CLI composition root and handed in, so this module
+ * has no dependency on argv or on `cli/context.ts`.
+ */
+export async function runTui(context: TuiContext, options: TuiOptions): Promise<number> {
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return 2
-  const context = await createContext(parsed)
-  const app = new TuiApp(context, parsed)
+  const app = new TuiApp(context, options)
   await app.run()
   return 0
 }

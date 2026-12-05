@@ -7,7 +7,19 @@
  * and each backend keeps its own block (`deepseekApi`, `official`).
  */
 import { RuntimeError } from '../runtime/errors.ts'
-import { DEEPSEEK_DEFAULT_COUNT, DEEPSEEK_WEB_API_BASE_URL, DEEPSEEK_WEB_API_KEY_ENV } from '../web/deepseek-api.ts'
+
+/**
+ * DeepSeek web API defaults.
+ *
+ * These used to live in `web/deepseek-api.ts`, which made settings import the
+ * web layer *and* the web layer import settings — a cycle the import-boundary
+ * gate now forbids. Defaults for a backend belong to the config module that
+ * validates them; the provider reads them from here.
+ */
+const DEEPSEEK_WEB_API_BASE_URL = 'https://api.deepseek.com/v1/tools'
+const DEEPSEEK_WEB_API_KEY_ENV = 'DEEPSEEK_API_KEY'
+const DEEPSEEK_DEFAULT_COUNT = 10
+
 
 export interface WebFileConfig {
   searchProvider?: string

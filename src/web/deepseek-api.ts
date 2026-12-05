@@ -17,12 +17,6 @@ import type { ProviderSearchResult, WebFetchResult, WebFetchProvider, WebSearchP
 
 const DEEPSEEK_SEARCH_API_PROVIDER_ID = 'deepseek-search-api'
 const DEEPSEEK_FETCH_API_PROVIDER_ID = 'deepseek-fetch-api'
-/** DSH's default endpoint base; `/search` and `/fetch` are appended. */
-export const DEEPSEEK_WEB_API_BASE_URL = 'https://api.deepseek.com/v1/tools'
-/** DSH's default credential ref for the web API. */
-export const DEEPSEEK_WEB_API_KEY_ENV = 'DEEPSEEK_API_KEY'
-/** DSH's default result count (1-50, upstream default 10). */
-export const DEEPSEEK_DEFAULT_COUNT = 10
 /** Per-request ceiling used by the official guide examples. */
 const DEEPSEEK_WEB_TIMEOUT_MS = 20_000
 

@@ -6,9 +6,9 @@ import { spawnSync } from 'node:child_process'
 import { access } from 'node:fs/promises'
 
 import { RuntimeError } from '../runtime/errors.ts'
-import { createToolRuntime } from '../runtime/tool-runtime.ts'
 import { SessionStore } from '../runtime/store.ts'
 import { createWebRuntime, createWebToolSource } from '../web/runtime.ts'
+import { buildToolRuntime } from './tool-wiring.ts'
 import {
   clearContextWindow,
   configPath,
@@ -242,13 +242,7 @@ async function clearManualContext(): Promise<void> {
 /** `dsh-min tools`: registered sources, health and permission-visible names. */
 export async function toolsCommand(parsed: ParsedArgs): Promise<number> {
   const config = await loadConfig()
-  const web = createWebToolSource(config.web, { chatApiKey: config.apiKey, cwd: process.cwd() })
-  const runtime = await createToolRuntime({
-    web,
-    mcpServers: config.mcpServers,
-    cliTools: config.cliTools,
-    cwd: process.cwd(),
-  })
+  const runtime = await buildToolRuntime(config, process.cwd())
   const payload = {
     sources: runtime.describe(),
     visible: {

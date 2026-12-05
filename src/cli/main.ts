@@ -6,11 +6,12 @@
  */
 import { UsageError, intFlag, parseArgv, textFlag } from './args.ts'
 import { authCommand } from './auth.ts'
+import { createContext } from './context.ts'
 import { contextCommand, doctorCommand, modelCommand, sessionsCommand, toolsCommand, updateCommand, webCommand, whoamiCommand, balanceCommand } from './commands.ts'
 import { runPrint } from './print.ts'
 import { runRepl } from './repl.ts'
 import { runRpc } from './rpc.ts'
-import { runTui } from '../tui/app.ts'
+import { runTui, type TuiContext, type TuiOptions } from '../tui/app.ts'
 import { runLegacy } from './legacy.ts'
 import { describeError, errorExitCode } from '../runtime/errors.ts'
 import { VERSION } from '../version.ts'
@@ -129,7 +130,9 @@ async function runDefault(parsed: ReturnType<typeof parseArgv>): Promise<number>
   if (mode !== null && mode !== 'interactive') throw new UsageError(`unknown mode: ${mode} (interactive|print|json|rpc)`)
   if (process.stdin.isTTY !== true) throw new UsageError('no TTY: use -p "<text>" or --mode rpc')
   if (parsed.flags.has('no-tui')) return await runRepl(parsed)
-  return await runTui(parsed)
+  const context: TuiContext = await createContext(parsed)
+  const options: TuiOptions = { session: textFlag(parsed, 'session'), yolo: parsed.flags.has('yolo') }
+  return await runTui(context, options)
 }
 
 /** Print mode; prompt comes from `-p` or the first positional. */
