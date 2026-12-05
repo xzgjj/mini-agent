@@ -14,13 +14,14 @@
 import type { ParsedArgs } from '../cli/args.ts'
 import { textFlag } from '../cli/args.ts'
 import { buildSystemPrompt, createContext } from '../cli/context.ts'
-import { COMPACT_RATIO, buildCompactionMessages, compactedMessages, estimateMessagesTokens, formatTokens, shouldCompact } from '../runtime/compact.ts'
+import { COMPACT_RATIO, estimateMessagesTokens, formatTokens } from '../runtime/compact.ts'
 import { resumeFromCheckpoint } from '../runtime/checkpoint.ts'
-import { RuntimeError, describeError, isRuntimeError } from '../runtime/errors.ts'
-import { runLoop, type LoopEvent } from '../runtime/loop.ts'
+import { describeError, isRuntimeError } from '../runtime/errors.ts'
+import type { LoopEvent } from '../runtime/loop.ts'
 import { isReadOnly, aliasPermission, nextPermission, permissionLabel } from '../runtime/permissions.ts'
 import { createProvider, type ChatProvider } from '../runtime/factory.ts'
 import { executeTool } from '../runtime/tools.ts'
+import { compactTranscript, createTurn, runTurn } from '../runtime/turn.ts'
 import type { ChatMessage, PermissionMode, PlanApproval, ToolContext } from '../runtime/types.ts'
 import {
   apiKeyFor,
@@ -73,6 +74,8 @@ class TuiApp {
   private busy = false
   private tokens = 0
   private sessionId = ''
+  /** 1-based ordinal of the next turn; continues across session restores. */
+  private turnIndex = 0
   private permission: PermissionMode
   private keyConfigured: boolean
   private contextLimit: number
@@ -114,6 +117,9 @@ class TuiApp {
     } else {
       this.sessionId = stored.meta.id
       this.messages = resumeFromCheckpoint(system, stored.messages, stored.checkpoint)
+      // Continue numbering after the persisted ledger; restarting at 1 would
+      // collide with stored turn ids and pair stats with the wrong turn.
+      this.turnIndex = stored.turnStats.reduce((max, turn) => Math.max(max, turn.turnIndex), 0)
     }
     this.input.setRawMode(true)
     this.input.resume()
@@ -376,10 +382,7 @@ class TuiApp {
     this.history.push(prompt)
     this.historyIndex = this.history.length
     this.commit({ role: 'user', text: prompt })
-    await this.autoCompactIfNeeded()
     const self = this
-    const before = this.messages.length
-    this.messages.push({ role: 'user', content: prompt })
     this.busy = true
     this.streaming = ''
     this.paint()
@@ -394,26 +397,45 @@ class TuiApp {
         confirm: request => this.askPermission(`允许 ${request.tool} · ${request.summary}  [y/N]`),
         approvePlan: plan => this.approvePlan(plan),
       }
-      const result = await runLoop({
+      const outcome = await runTurn({
+        turn: createTurn({ turnIndex: this.turnIndex + 1, message: prompt }),
+        input: prompt,
         provider: this.provider,
         messages: this.messages,
         tools: () => this.context.toolRuntime.schemas(self.permission),
         toolRuntime: this.context.toolRuntime,
         toolContext,
         signal: this.abort.signal,
-        onEvent: (event: LoopEvent) => this.onLoopEvent(event),
+        model: this.model.model,
+        session: {
+          id: this.sessionId,
+          append: async (session, slice) => { await this.context.store.append(session, slice) },
+          appendTurnStats: async (session, stats) => { await this.context.store.appendTurnStats(session, stats) },
+          appendError: async (session, input) => { await this.context.store.appendError(session, input) },
+        },
+        compaction: {
+          contextWindow: this.contextWindow,
+          persist: async (summary, focus) => {
+            await this.context.store.appendCompaction(this.sessionId, { summary, focus })
+          },
+        },
+        hooks: {
+          onEvent: (event: LoopEvent) => this.onLoopEvent(event),
+          onStats: stats => { this.tokens = stats.usage.totalTokens },
+          onCompacting: reason => this.commit({ role: 'system', text: reason }),
+        },
       })
+      this.turnIndex += 1
       if (this.streaming !== '') this.commit({ role: 'assistant', text: this.streaming })
       this.streaming = ''
-      this.tokens = result.usage.totalTokens
-      await this.context.store.append(this.sessionId, this.messages.slice(before))
-    } catch (error) {
-      if (this.streaming !== '') this.commit({ role: 'assistant', text: this.streaming })
-      this.streaming = ''
-      if (isRuntimeError(error) && error.code === 'CANCELED') {
+      if (outcome.ok) {
+        this.tokens = outcome.usage.totalTokens
+        return
+      }
+      if (isRuntimeError(outcome.error) && outcome.error.code === 'CANCELED') {
         this.commit({ role: 'system', text: '已中断；已完成的内容保留，可直接继续。' })
       } else {
-        this.commit({ role: 'system', text: describeError(error) })
+        this.commit({ role: 'system', text: describeError(outcome.error) })
       }
     } finally {
       this.busy = false
@@ -647,15 +669,7 @@ class TuiApp {
     return { approved: true }
   }
 
-  /** Auto-compaction before a turn once the estimate crosses the ratio. */
-  private async autoCompactIfNeeded(): Promise<void> {
-    if (this.busy || this.messages.length < 4) return
-    const used = this.contextUsed()
-    if (!shouldCompact(used, this.contextWindow)) return
-    await this.compactRun(`上下文 ~${formatTokens(used)} / ${formatTokens(this.contextWindow)}，自动压缩`, '')
-  }
-
-  /** Summarize history with the model, then keep `[system, summary]`. */
+  /** `/compact`: summarize history with the model, then keep `[system, summary]`. */
   private async compactRun(reason: string, focus: string): Promise<boolean> {
     if (this.busy) return false
     if (this.messages.length <= 1) {
@@ -667,15 +681,19 @@ class TuiApp {
     this.abort = new AbortController()
     this.paint()
     try {
-      const target = Math.max(400, Math.floor(this.contextWindow * 0.15))
-      const request = buildCompactionMessages(this.messages, target, focus)
-      const result = await this.provider.stream(request, [], {}, this.abort.signal)
-      const summary = result.content.trim()
-      if (summary === '') throw new RuntimeError('EMPTY', 'compaction produced an empty summary')
-      // Persist the checkpoint before swapping memory, so a failed write leaves
-      // the uncompacted history intact instead of silently dropping it on resume.
-      const checkpoint = await this.context.store.appendCompaction(this.sessionId, { summary, focus })
-      this.messages = compactedMessages(this.messages[0]!, checkpoint.summary)
+      await compactTranscript({
+        provider: this.provider,
+        messages: this.messages,
+        contextWindow: this.contextWindow,
+        reason,
+        focus,
+        signal: this.abort.signal,
+        // Persist the checkpoint before memory is swapped, so a failed write
+        // leaves the uncompacted history intact instead of dropping it on resume.
+        persist: async (summary, usedFocus) => {
+          await this.context.store.appendCompaction(this.sessionId, { summary, focus: usedFocus })
+        },
+      })
       this.tokens = estimateMessagesTokens(this.messages)
       this.commit({
         role: 'system',

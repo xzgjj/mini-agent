@@ -1,11 +1,17 @@
 /**
  * Print mode: one user message, one turn, no UI.
  * `--mode json` streams NDJSON events on stdout; text mode streams text only.
+ *
+ * Compaction runs here too: "same loop, same semantics" is only true when the
+ * context budget is enforced in every mode (print used to skip it entirely and
+ * would fail a long conversation with a provider 400 instead).
  */
 import type { ParsedArgs } from './args.ts'
 import { textFlag } from './args.ts'
 import { createContext, startMessages } from './context.ts'
-import { runLoop, type LoopEvent } from '../runtime/loop.ts'
+import type { LoopEvent } from '../runtime/loop.ts'
+import type { TurnSession } from '../runtime/turn.ts'
+import { createTurn, runTurn } from '../runtime/turn.ts'
 
 const TOOL_LABEL: Readonly<Record<string, string>> = {
   read: '读取',
@@ -30,8 +36,6 @@ export async function runPrint(parsed: ParsedArgs, prompt: string, json: boolean
     }
     const messages = started.messages
     const createdNew = save && sessionId !== null && started.id === null
-    messages.push({ role: 'user', content: prompt })
-    const before = messages.length
 
     const onEvent = (event: LoopEvent): void => {
       if (json) {
@@ -47,34 +51,47 @@ export async function runPrint(parsed: ParsedArgs, prompt: string, json: boolean
     }
 
     const mode = parsed.flags.has('yolo') ? 'allow' : context.config.permission
-    const result = await runLoop({
+    const session: TurnSession | null = sessionId === null
+      ? null
+      : {
+          id: sessionId,
+          append: async (target, slice) => { await context.store.append(target, slice) },
+          appendTurnStats: async (target, stats) => { await context.store.appendTurnStats(target, stats) },
+          appendError: async (target, input) => { await context.store.appendError(target, input) },
+        }
+    const outcome = await runTurn({
+      turn: createTurn({ turnIndex: 1, message: prompt }),
+      input: prompt,
       provider: context.provider,
       messages,
       tools: () => context.toolRuntime.schemas(mode),
       toolRuntime: context.toolRuntime,
-      toolContext: {
-        cwd: context.cwd,
-        permission: mode,
+      toolContext: { cwd: context.cwd, permission: mode },
+      model: context.config.model.model,
+      session,
+      compaction: {
+        contextWindow: context.config.contextWindow,
+        persist: async (summary, focus) => {
+          if (sessionId !== null) await context.store.appendCompaction(sessionId, { summary, focus })
+        },
       },
-      onEvent,
+      hooks: { onEvent },
     })
+    if (!outcome.ok) throw outcome.error
 
-    if (sessionId !== null) {
-      await context.store.append(sessionId, messages.slice(before))
-      if (createdNew) await context.store.retitle(sessionId, prompt.slice(0, 40))
-    }
+    if (sessionId !== null && createdNew) await context.store.retitle(sessionId, prompt.slice(0, 40))
 
     if (json) {
       emit({
         type: 'result',
-        text: result.text,
-        steps: result.steps,
-        toolCalls: result.toolCalls,
-        usage: result.usage,
+        text: outcome.text,
+        steps: outcome.steps,
+        toolCalls: outcome.toolCalls,
+        usage: outcome.usage,
         session: sessionId,
       })
     } else {
-      process.stderr.write(`\n[${String(result.steps)} 步 · ${String(result.toolCalls)} 个工具 · ${String(result.usage.totalTokens)} tokens]\n`)
+      process.stderr.write(`\n[${String(outcome.steps)} 步 · ${String(outcome.toolCalls)} 个工具 · ${String(outcome.usage.totalTokens)} tokens]\n`)
     }
     return 0
   } finally {

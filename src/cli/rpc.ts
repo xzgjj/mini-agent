@@ -13,18 +13,15 @@
 import { createInterface } from 'node:readline'
 
 import { resumeFromCheckpoint } from '../runtime/checkpoint.ts'
-import {
-  buildCompactionMessages,
-  compactedMessages,
-  estimateMessagesTokens,
-  shouldCompact,
-} from '../runtime/compact.ts'
+import { estimateMessagesTokens } from '../runtime/compact.ts'
 import { RuntimeError, describeError, isRuntimeError } from '../runtime/errors.ts'
-import { runLoop, type LoopEvent } from '../runtime/loop.ts'
+import type { LoopEvent } from '../runtime/loop.ts'
 import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
 import { createProvider } from '../runtime/factory.ts'
-import { closeOpenToolCalls, repairTranscript, sanitizeMessages } from '../runtime/transcript.ts'
-import { createTurnRecorder, type TurnRecorder, type TurnStats } from '../runtime/turn-stats.ts'
+import { repairTranscript, sanitizeMessages } from '../runtime/transcript.ts'
+import type { TurnSession } from '../runtime/turn.ts'
+import { compactTranscript, createTurn, runTurn } from '../runtime/turn.ts'
+import type { TurnStats } from '../runtime/turn-stats.ts'
 import type { ChatMessage, PermissionMode, PermissionRequest, PlanApproval } from '../runtime/types.ts'
 import {
   apiKeyFor,
@@ -216,22 +213,18 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   const compact = async (focus: string, reason: string): Promise<{ ok: boolean; summary: string; tokens: number }> => {
     const ctx = needContext()
     if (messages.length <= 1) return { ok: false, summary: '', tokens: estimateMessagesTokens(messages) }
-    event({ type: 'compacting', reason })
-    const target = Math.max(400, Math.floor(ctx.config.contextWindow * 0.15))
-    const request = buildCompactionMessages(messages, target, focus)
-    const result = await ctx.provider.stream(request, [], {}, undefined)
-    const summary = result.content.trim()
-    if (summary === '') throw new RuntimeError('EMPTY', 'compaction produced an empty summary')
-    if (sessionId !== null) await ctx.store.appendCompaction(sessionId, { summary, focus })
-    messages = compactedMessages(messages[0]!, summary)
+    const summary = await compactTranscript({
+      provider: ctx.provider,
+      messages,
+      contextWindow: ctx.config.contextWindow,
+      reason,
+      focus,
+      persist: async (text, usedFocus) => {
+        if (sessionId !== null) await ctx.store.appendCompaction(sessionId, { summary: text, focus: usedFocus })
+      },
+      onStart: started => { event({ type: 'compacting', reason: started }) },
+    })
     return { ok: true, summary, tokens: estimateMessagesTokens(messages) }
-  }
-
-  const maybeCompact = async (): Promise<void> => {
-    const ctx = needContext()
-    const used = estimateMessagesTokens(messages)
-    if (!shouldCompact(used, ctx.config.contextWindow)) return
-    await compact('', `上下文 ~${String(used)} / ${String(ctx.config.contextWindow)}，自动压缩`)
   }
 
   const loadSession = async (id: string): Promise<ChatMessage[]> => {
@@ -273,6 +266,22 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     return sessionId
   }
 
+  /**
+   * The session this RPC server writes turns into. `id` is a getter because the
+   * conversation is allocated lazily and replaced on `session.new`/`load`.
+   */
+  const turnSession: TurnSession = {
+    get id() {
+      return sessionId
+    },
+    ensure: async (title: string) => {
+      await ensureSession(title)
+    },
+    append: async (session, slice) => { await needContext().store.append(session, slice) },
+    appendTurnStats: async (session, stats) => { await needContext().store.appendTurnStats(session, stats) },
+    appendError: async (session, input) => { await needContext().store.appendError(session, input) },
+  }
+
   const startPrompt = (id: string | number | undefined, message: string): void => {
     const ctx = needContext()
     if (busy) {
@@ -286,71 +295,50 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     busy = true
     active = new AbortController()
     const controller = active
-    const turnIndex = ++turnSeq
-    const turnId = `turn-${String(turnIndex)}`
-    // One recorder per turn: it folds the same frames the UI sees, so token
-    // counts and timings are measured once, in the process that owns the loop.
-    const recorder: TurnRecorder = createTurnRecorder({ turnId, turnIndex, model: ctx.config.model.model })
+    const turn = createTurn({ turnIndex: ++turnSeq, message })
 
     void (async () => {
-      // Declared outside `try`: a failed turn still persists the slice it
-      // consumed (with the transcript repaired by `runLoop`) so the session
-      // log always shows what actually happened.
-      let before = messages.length
-      let turnStarted = false
-      try {
-        await ensureSession(message)
-        await maybeCompact()
-        // Start the persisted slice after compaction: the summary is already
-        // represented by the checkpoint line and must not be appended twice.
-        before = messages.length
-        turnStarted = true
-        event({ type: 'turn-start', turnId })
-        messages.push({ role: 'user', content: message })
-        const result = await runLoop({
-          provider: ctx.provider,
-          messages,
-          tools: () => ctx.toolRuntime.schemas(permission),
-          toolRuntime: ctx.toolRuntime,
-          toolContext: { cwd: ctx.cwd, permission, confirm: askTool, approvePlan: askPlan },
-          signal: controller.signal,
-          onEvent: frame => {
-            recorder.observe(frame)
-            event(frame)
-            // Publish a partial snapshot per step so the pills move while the
-            // turn runs; only the closed turn is written to the session log.
-            if (frame.type === 'step-end') event({ type: 'turn-stats', stats: recorder.snapshot() })
+      const outcome = await runTurn({
+        turn,
+        input: message,
+        provider: ctx.provider,
+        messages,
+        tools: () => ctx.toolRuntime.schemas(permission),
+        toolRuntime: ctx.toolRuntime,
+        toolContext: { cwd: ctx.cwd, permission, confirm: askTool, approvePlan: askPlan },
+        signal: controller.signal,
+        model: ctx.config.model.model,
+        session: turnSession,
+        compaction: {
+          contextWindow: ctx.config.contextWindow,
+          persist: async (summary, focus) => {
+            if (sessionId !== null) await ctx.store.appendCompaction(sessionId, { summary, focus })
           },
-        })
-        if (sessionId !== null) await ctx.store.append(sessionId, messages.slice(before))
-        const stats = recorder.finish()
-        loadedTurns = [...loadedTurns.filter(item => item.turnId !== stats.turnId), stats]
-        if (sessionId !== null) await ctx.store.appendTurnStats(sessionId, stats).catch(() => undefined)
-        // Go idle before announcing the boundary: a client that immediately
-        // sends the next prompt must not race the finally block.
-        busy = false
-        active = null
-        event({ type: 'turn-stats', stats })
-        event({ type: 'turn-end', turnId, text: result.text, steps: result.steps, toolCalls: result.toolCalls })
-        send({ id, result: { text: result.text, steps: result.steps, toolCalls: result.toolCalls, usage: result.usage } })
-      } catch (error) {
-        busy = false
-        active = null
-        const code = isRuntimeError(error) ? error.code : 'INTERNAL'
-        const text = describeError(error)
-        // Failure diagnostics belong in the session log; a turn that dies
-        // silently is what made the original report impossible to trace.
-        closeOpenToolCalls(messages, code, text)
-        const stats = recorder.finish()
-        if (sessionId !== null && turnStarted) {
-          await ctx.store.append(sessionId, messages.slice(before)).catch(() => undefined)
-          await ctx.store.appendTurnStats(sessionId, stats).catch(() => undefined)
-          await ctx.store.appendError(sessionId, { turnId, code, message: text }).catch(() => undefined)
-        }
-        if (turnStarted) event({ type: 'turn-stats', stats })
-        event({ type: 'turn-error', turnId, code, message: text })
-        send({ id, error: { code, message: text } })
+        },
+        hooks: {
+          onStart: () => { event({ type: 'turn-start', turnId: turn.id }) },
+          onEvent: frame => { event(frame) },
+          // The pills move while the turn runs; only the closed turn is written
+          // to the session log, which `runTurn` already did.
+          onStats: stats => { if (!stats.final) event({ type: 'turn-stats', stats }) },
+          onCompacting: reason => { event({ type: 'compacting', reason }) },
+        },
+      })
+      // Go idle before announcing the boundary: a client that immediately sends
+      // the next prompt must not race the outcome handling below.
+      busy = false
+      active = null
+      if (outcome.ok) {
+        loadedTurns = [...loadedTurns.filter(item => item.turnId !== outcome.stats.turnId), outcome.stats]
+        event({ type: 'turn-stats', stats: outcome.stats })
+        event({ type: 'turn-end', turnId: turn.id, text: outcome.text, steps: outcome.steps, toolCalls: outcome.toolCalls })
+        send({ id, result: { text: outcome.text, steps: outcome.steps, toolCalls: outcome.toolCalls, usage: outcome.usage } })
+        return
       }
+      const text = describeError(outcome.error)
+      if (outcome.started) event({ type: 'turn-stats', stats: outcome.stats })
+      event({ type: 'turn-error', turnId: turn.id, code: outcome.error.code, message: text })
+      send({ id, error: { code: outcome.error.code, message: text } })
     })()
   }
 
