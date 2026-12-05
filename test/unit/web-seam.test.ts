@@ -167,3 +167,29 @@ test('服务端搜索映射：结果块 + 引用片段按 URL 去重', () => {
   ])
   assert.throws(() => mapOfficialResponse({ content: [{ type: 'text', text: 'see https://a.test' }] }), /no web_search_tool_result/)
 })
+
+test('服务端搜索映射：字段为 null 时按缺失处理，不把异常抛给循环', () => {
+  // 真实 API 会返回 null 字段，类型声明却是 string：用 unknown 构造现场。
+  const payload = {
+    content: [{
+      type: 'web_search_tool_result',
+      content: [
+        { type: 'web_search_result', url: 'https://a.test', title: null, page_age: null },
+        { type: 'web_search_result', url: null, title: 'no url' },
+      ],
+    }, { type: 'text', text: 'x', citations: [{ url: 'https://a.test', cited_text: null }] }],
+  } as unknown as Parameters<typeof mapOfficialResponse>[0]
+  const result = mapOfficialResponse(payload)
+  assert.deepEqual(result.sources, [{ url: 'https://a.test' }])
+})
+
+test('capSources 拒绝非数组，搜索边界统一成 WEB_PROVIDER_ERROR', async () => {
+  assert.throws(() => capSources(null as never, 8), /no source list/)
+  const runtime = new WebRuntime(() => ({ searchProvider: 'bad' }))
+  runtime.registerSearch({
+    id: 'bad',
+    available: () => true,
+    search: async () => ({ sources: null }) as never,
+  })
+  await assert.rejects(runtime.search('q', { maxResults: 8 }), (error: unknown) => error instanceof WebError && error.webCode === 'WEB_PROVIDER_ERROR')
+})

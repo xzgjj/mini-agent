@@ -188,7 +188,7 @@ export class DeepSeekFetchApiProvider implements WebFetchProvider {
 
   async fetch(request: { url: string; signal?: AbortSignal }): Promise<WebFetchResult> {
     const apiKey = await resolveApiKey(this.config, this.id)
-    const remote = await postJson(`/fetch`, { url: request.url }, apiKey, request.signal)
+    const remote = await postJson(`${this.config.baseURL}/fetch`, { url: request.url }, apiKey, request.signal)
     return mapFetchResponse(remote.data)
   }
 }

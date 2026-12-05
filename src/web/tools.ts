@@ -34,7 +34,7 @@ interface WebToolLimits {
 
 /** Display label for a source: its title, else its hostname. */
 function sourceLabel(url: string, title: string | undefined): string {
-  if (title !== undefined && title.length > 0) return title
+  if (typeof title === 'string' && title !== '') return title
   try {
     return new URL(url).hostname
   } catch {
@@ -45,11 +45,12 @@ function sourceLabel(url: string, title: string | undefined): string {
 /** One model-facing text block for a merged search result. */
 export function formatSearchOutput(result: WebSearchResult): string {
   const parts = [EXTERNAL_WEB_CONTENT_NOTICE]
-  if (result.sources.length > 0) {
-    const lines = result.sources.map(source => {
+  const sources = Array.isArray(result.sources) ? result.sources : []
+  if (sources.length > 0) {
+    const lines = sources.map(source => {
       const meta: string[] = []
-      if (source.snippet !== undefined && source.snippet.length > 0) meta.push(source.snippet)
-      if (source.publishedAt !== undefined && source.publishedAt.length > 0) meta.push(`(${source.publishedAt})`)
+      if (typeof source.snippet === 'string' && source.snippet !== '') meta.push(source.snippet)
+      if (typeof source.publishedAt === 'string' && source.publishedAt !== '') meta.push(`(${source.publishedAt})`)
       const suffix = meta.length > 0 ? ` — ${meta.join(' ')}` : ''
       return `- [${sourceLabel(source.url, source.title)}](${source.url})${suffix}`
     })
@@ -65,7 +66,7 @@ export function formatSearchOutput(result: WebSearchResult): string {
 /** One model-facing text block for a fetched page, capped like DSH. */
 export function formatFetchOutput(result: WebFetchResult, maxOutputChars: number): string {
   const header = `Fetched ${result.url} (HTTP ${String(result.statusCode)})\n\n${EXTERNAL_WEB_CONTENT_NOTICE}\n\n`
-  const body = result.body.content
+  const body = typeof result.body?.content === 'string' ? result.body.content : ''
   const cap = Math.max(1, maxOutputChars - header.length)
   const text = body.length > cap ? `${body.slice(0, cap)}\n\n… (truncated)` : `${body}${result.truncated ? '\n\n… (truncated)' : ''}`
   return `${header}${text}`

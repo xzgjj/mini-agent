@@ -115,6 +115,9 @@ interface ProviderInfo {
 
 /** Cap a provider result set; never mutates the provider's array. */
 export function capSources(sources: readonly WebSource[], maxResults: number): WebSearchResult {
+  if (!Array.isArray(sources)) {
+    throw new WebError('WEB_PROVIDER_ERROR', 'web search provider returned no source list')
+  }
   const limit = Math.max(1, Math.floor(maxResults))
   if (sources.length <= limit) return { sources: [...sources], truncated: false }
   return { sources: sources.slice(0, limit), truncated: true }
@@ -148,13 +151,12 @@ export class WebRuntime {
   async search(query: string, options: { maxResults: number; signal?: AbortSignal }): Promise<WebSearchResult> {
     const provider = this.pickSearch()
     const { signal } = options
-    let result: ProviderSearchResult
     try {
-      result = await provider.search({ query, ...(signal === undefined ? {} : { signal }) })
+      const result = await provider.search({ query, ...(signal === undefined ? {} : { signal }) })
+      return capSources(result.sources, options.maxResults)
     } catch (error) {
       throw this.providerFailure('search', provider.id, error)
     }
-    return capSources(result.sources, options.maxResults)
   }
 
   /** Fetch through the selected provider; failures are WebError. */

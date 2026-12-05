@@ -61,37 +61,48 @@ interface AnthropicResponse {
   message?: string
 }
 
+/** Provider payloads are untrusted: only strings survive, `null` becomes absent. */
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
 /**
  * Map a DeepSeek Messages response to sources. `text` block citations supply
- * snippets because `web_search_result` items usually carry none.
+ * snippets because `web_search_result` items usually carry none. Every field is
+ * type-checked: the API sends `null` for missing titles/page ages.
  */
 export function mapSearchResponse(response: AnthropicResponse): ProviderSearchResult {
-  const blocks = response.content ?? []
-  const resultBlocks = blocks.filter((block): block is SearchResultBlock => block.type === 'web_search_tool_result')
+  const blocks = Array.isArray(response.content) ? response.content : []
+  const resultBlocks = blocks.filter((block): block is SearchResultBlock => block?.type === 'web_search_tool_result')
   if (resultBlocks.length === 0) {
     throw new RuntimeError('PROVIDER', 'DeepSeek returned no web_search_tool_result blocks; native search did not run')
   }
   const snippets = new Map<string, string>()
   for (const block of blocks) {
     if (block.type !== 'text') continue
-    for (const cite of (block as TextBlock).citations ?? []) {
-      if (cite.url !== undefined && cite.url !== '' && cite.cited_text !== undefined && cite.cited_text !== '' && !snippets.has(cite.url)) {
-        snippets.set(cite.url, cite.cited_text)
-      }
+    const citations = Array.isArray((block as TextBlock).citations) ? (block as TextBlock).citations ?? [] : []
+    for (const cite of citations) {
+      const url = text(cite.url)
+      const cited = text(cite.cited_text)
+      if (url !== '' && cited !== '' && !snippets.has(url)) snippets.set(url, cited)
     }
   }
   const seen = new Set<string>()
   const sources: Source[] = []
   for (const block of resultBlocks) {
-    for (const item of block.content ?? []) {
-      if (item.type !== 'web_search_result' || item.url === '' || seen.has(item.url)) continue
-      seen.add(item.url)
-      const snippet = snippets.get(item.url)
+    const items = Array.isArray(block.content) ? block.content : []
+    for (const item of items) {
+      const url = text(item.url)
+      if (item.type !== 'web_search_result' || url === '' || seen.has(url)) continue
+      seen.add(url)
+      const snippet = snippets.get(url)
+      const title = text(item.title)
+      const pageAge = text(item.page_age)
       sources.push({
-        url: item.url,
-        ...(item.title === undefined || item.title === '' ? {} : { title: item.title }),
+        url,
+        ...(title === '' ? {} : { title }),
         ...(snippet === undefined ? {} : { snippet }),
-        ...(item.page_age === undefined || item.page_age === '' ? {} : { publishedAt: item.page_age }),
+        ...(pageAge === '' ? {} : { publishedAt: pageAge }),
       })
     }
   }
