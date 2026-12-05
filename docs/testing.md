@@ -210,3 +210,18 @@ node --test test/integration/
 | 拖放 E2E | `test/e2e/desktop-smoke.test.mjs` | e2e | 合成 `dragenter` 出遮罩、`dragleave` 收起、附件条空态隐藏、preload 暴露 `attachments.accept`、真文件走 IPC 收下文本/拒掉 exe 并读回内容 |
 | 通用页精简 | 同上 | e2e | 通用页 `kbd` 数量为 0、凭据文案含 `$DSH_HOME/.credentials.yaml` 与环境变量 |
 | 模型页删除按钮 | 同上 | e2e | 两个内置提供商的删除按钮都渲染且 `disabled`、切换下拉在没有可用模型时不列任何选项 |
+
+## P14 厂商目录、Anthropic 协议与密钥边界
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 厂商目录自洽 | `test/unit/model-catalog.test.ts` | unit | 至少 20 家、关键厂商齐全、id/协议/baseURL/环境变量/默认模型/上限逐条合法、`HF_TOKEN`、Anthropic 与 MiniMax 走 anthropic 协议 |
+| 自定义厂商协议 | 同上 | unit | 自定义 provider 默认 openai 协议、显式 anthropic 生效、非法协议报错 |
+| Anthropic SSE 折叠 | `test/unit/anthropic-provider.test.ts` | unit | 文本/思考/工具参数增量、停止原因映射、error 事件、usage 合并 |
+| Anthropic 请求体 | 同上 | unit | system 上提、tool_use/tool_result 块、`input_schema`、`x-api-key`/`anthropic-version` 头、`/v1` 不重复拼 |
+| Anthropic 错误归一 | 同上 | unit | 401 → AUTH、坏帧 → PROVIDER |
+| 配置不含密钥 | `test/unit/config-secrets.test.ts` | unit | 带 `apiKey` 的 provider 条目被拒且不落盘、正常条目 0600 |
+| 密钥守卫 | `scripts/ci/check-secrets.mjs`（`npm run check:secrets`） | ci | 已跟踪文件不出现真实 key 形状、不跟踪 `config.json`/`.credentials.yaml`/`.env` |
+| 模型页只列可用厂商 | `test/e2e/desktop-smoke.test.mjs` | e2e | 默认只渲染当前那一家；添加弹窗目录仍 ≥20 家；内置不可删 |
+| 登录=一个账号 | 同上 | e2e | 登录页没有厂商选择器，有账号卡 / 凭据输入 / 登录按钮 |
+| 输入卡白底 | 同上 | e2e | `.composer-card` 计算样式为纯白 + ≤1.5px 发丝边 |

@@ -193,12 +193,19 @@
     let pendingText = ''
     let timer = null
     let frame = null
+    let fallback = null
     let copying = false
+
+    const cancelScheduled = () => {
+      if (frame !== null) globalThis.cancelAnimationFrame(frame)
+      frame = null
+      if (fallback !== null) globalThis.clearTimeout(fallback)
+      fallback = null
+    }
 
     const hide = () => {
       clearTimeout(timer)
-      if (frame !== null) globalThis.cancelAnimationFrame(frame)
-      frame = null
+      cancelScheduled()
       pendingText = ''
       capsule.hidden = true
       paintCapsule(capsule, button, Model.IDLE, '复制选中文本')
@@ -218,6 +225,10 @@
 
     const show = () => {
       frame = null
+      if (fallback !== null) {
+        globalThis.clearTimeout(fallback)
+        fallback = null
+      }
       if (copying) return
       const found = current()
       if (found === null) {
@@ -234,8 +245,10 @@
     }
 
     const schedule = () => {
-      if (frame !== null) return
+      if (frame !== null || fallback !== null) return
       frame = globalThis.requestAnimationFrame(show)
+      // 窗口被遮挡时 rAF 会被暂停（打包版尤其明显）；定时器兜底，保证选中后胶囊仍会出现。
+      fallback = globalThis.setTimeout(show, 80)
     }
 
     const onPointerUp = event => {

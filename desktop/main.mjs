@@ -412,7 +412,11 @@ async function probeUi() {
       sendInside: document.getElementById('send').closest('.composer-card') !== null,
       permission: document.getElementById('composer-permission').textContent,
       model: document.getElementById('composer-model').textContent,
-      placeholder: document.getElementById('prompt').getAttribute('placeholder') ?? ''
+      placeholder: document.getElementById('prompt').getAttribute('placeholder') ?? '',
+      // 用户要求的是「输入框纯白」：白底 + 发丝边，而不是浅蓝卡片。
+      background: getComputedStyle(document.querySelector('.composer-card')).backgroundColor,
+      border: getComputedStyle(document.querySelector('.composer-card')).borderTopColor,
+      borderWidth: getComputedStyle(document.querySelector('.composer-card')).borderTopWidth
     },
     drop: {
       enter: document.body.dataset.smokeDropEnter ?? '',
@@ -435,6 +439,14 @@ async function probeUi() {
       generalKeys: document.querySelectorAll('.settings-page[data-page="general"] kbd').length,
       credential: document.getElementById('general-credential')?.textContent ?? '',
       modelOptions: [...document.querySelectorAll('#model-select option')].map(node => node.value),
+      catalogOptions: [...document.querySelectorAll('#catalog-provider option')].map(node => node.value),
+      account: {
+        state: document.getElementById('account-state')?.textContent ?? '',
+        logout: document.getElementById('account-logout')?.hidden === false,
+        key: document.getElementById('account-key') !== null,
+        login: document.getElementById('account-login') !== null,
+        providerSelect: document.getElementById('provider') !== null
+      },
       deleteButtons: [...document.querySelectorAll('.provider-row .mini-btn.danger')].map(node => ({
         label: node.textContent,
         disabled: node.disabled
@@ -442,6 +454,7 @@ async function probeUi() {
       current: document.getElementById('model-current').textContent,
       context: document.getElementById('context-state').textContent,
       providers: [...document.querySelectorAll('.provider-row')].map(node => ({
+        id: node.dataset.provider ?? '',
         name: node.querySelector('strong')?.textContent ?? '',
         meta: node.querySelector('.muted')?.textContent ?? '',
         missing: Boolean(node.querySelector('.status-dot.is-missing')),

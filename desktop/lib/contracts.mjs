@@ -154,8 +154,15 @@ export function assertCliRun(command, args) {
   if (assertSessionCommand(command, args)) return
   if (assertModelCommand(command, args)) return
   if (assertWebCommand(command, args)) return
-  if (command === 'logout' && args.length === 0) return
+  if (isLogoutCommand(command, args)) return
   throw new TypeError(`cli command not allowed: ${command} ${args.join(' ')}`.trim())
+}
+
+/** `logout` 可整体退出（当前厂商），也可显式指定厂商，但没有第三个参数。 */
+function isLogoutCommand(command, args) {
+  if (command !== 'logout') return false
+  if (args.length === 0) return true
+  return args.length === 2 && args[0] === '--provider' && PROVIDER.test(args[1])
 }
 
 function hasSecretFlag(args) {

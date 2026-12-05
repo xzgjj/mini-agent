@@ -38,13 +38,15 @@ async function providerServer(slowFirst = false) {
     request.on('data', chunk => { body += chunk })
     request.on('end', () => {
       const slow = slowFirst && (body.includes('慢问') || body.includes('\\u6162\\u95ee') || body.includes('慢'))
-      setTimeout(() => {
+      // 慢轮要压住「切回时仍在生成」（≈6s）又要在最终快照（≈10s）前答完，8s 两头都留余量。
+      const timer = setTimeout(() => {
         response.writeHead(200, { 'content-type': 'text/event-stream' })
         response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '收到' } }] })}\n\n`)
         response.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`)
         response.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 } })}\n\n`)
         response.end('data: [DONE]\n\n')
-      }, slow ? 6000 : 0)
+      }, slow ? 8000 : 0)
+      timer.unref()
     })
   })
   await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
@@ -274,10 +276,19 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       }))
       const settings = result.ui.settings
       assert.equal(settings.open, true)
-      assert.equal(settings.providers.length, 2)
-      assert.deepEqual(settings.providers.map(provider => provider.name), ['DeepSeek', 'OpenAI'])
-      assert.equal(settings.providers.every(provider => provider.missing), true)
-      assert.equal(settings.providers.every(provider => provider.removable), false)
+      assert.equal(settings.providers.length, 1, '未配置的厂商不该铺满模型页')
+      assert.equal(settings.providers[0].id, 'deepseek')
+      assert.equal(settings.providers[0].removable, false)
+      assert.ok(settings.catalogOptions.length >= 20, `添加弹窗仍要含全部厂商：${String(settings.catalogOptions.length)}`)
+      for (const required of ['deepseek', 'openai', 'anthropic', 'google', 'moonshotai']) {
+        assert.ok(settings.catalogOptions.includes(required), `目录缺厂商：${required}`)
+      }
+
+      // 登录是登录：只有一个 DeepSeek 账号，没有厂商选择器，也不再是 API key 面板。
+      assert.equal(settings.account.providerSelect, false)
+      assert.equal(settings.account.login, true)
+      assert.equal(settings.account.key, true)
+      assert.match(settings.account.state, /未登录|已登录/u)
       assert.match(settings.current, /deepseek\//u)
       assert.match(settings.context, /\d+(\.\d)?M · 输出 \d+K/u)
       assert.equal(settings.webSearch, 'deepseek-official')
@@ -301,10 +312,10 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.match(settings.credential, /\$DSH_HOME\/\.credentials\.yaml/u)
       assert.match(settings.credential, /环境变量/u)
 
-      // 两个内置提供商都没凭据：切换下拉不列任何模型，删除按钮禁用但看得见。
-      // Note: navClick 已切到模型页，这里读到的就是模型页状态。
+      // 默认只看到当前那一家：切换下拉不列模型，内置删不掉。
       assert.deepEqual(settings.modelOptions, [])
-      assert.deepEqual(settings.deleteButtons.map(button => button.disabled), [true, true])
+      assert.equal(settings.deleteButtons.length, 1)
+      assert.equal(settings.deleteButtons[0].disabled, true, '内置提供商不可删')
     } finally {
       await rm(home, { recursive: true, force: true })
     }
@@ -323,6 +334,10 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.equal(composer.sendInside, true)
       assert.equal(composer.permission, 'ask')
       assert.match(composer.placeholder, /拖/u)
+      // 「纯白」落在输入卡上：白底 + 1px 发丝边，不是浅蓝底。
+      assert.match(composer.background, /^rgb\(255, 255, 255\)$/u, `输入卡应为白底：${composer.background}`)
+      assert.ok(Number.parseFloat(composer.borderWidth) > 0 && Number.parseFloat(composer.borderWidth) <= 1.5, `输入卡边框应为发丝线：${composer.borderWidth}`)
+      assert.match(composer.border, /rgba?\(17, 24, 39/u, `输入卡边框应为发丝线：${composer.border}`)
       assert.equal(result.ui.sendVisible, true)
       assert.equal(result.ui.stopVisible, false)
     } finally {

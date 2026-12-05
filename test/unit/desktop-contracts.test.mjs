@@ -44,6 +44,13 @@ describe('桌面 IPC 契约', () => {
     assert.throws(() => assertCliRun('model', ['set', 'x/y; rm']), /not allowed/)
   })
 
+  it('退出登录只删指定厂商的凭据', () => {
+    assertCliRun('logout', [])
+    assertCliRun('logout', ['--provider', 'deepseek'])
+    assert.throws(() => assertCliRun('logout', ['--provider', 'DeepSeek']), /not allowed/)
+    assert.throws(() => assertCliRun('logout', ['--provider', 'deepseek', '--key', 'sk-x']), /secrets|not allowed/)
+  })
+
   it('模型提供商命令只接受白名单参数且校验 URL/模型', () => {
     assertCliRun('model', ['provider', 'set', '--id', 'moonshot', '--base-url', 'https://api.moonshot.cn/v1', '--model', 'kimi-k2'])
     assertCliRun('model', ['provider', 'set', '--id', 'moonshot', '--base-url', 'http://127.0.0.1:8080/v1', '--model', 'kimi-k2,kimi-k2-turbo'])

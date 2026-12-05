@@ -164,7 +164,7 @@
               <span>切换</span>
               <select id="model-select"></select>
             </label>
-            <p class="hint" id="model-empty" hidden>还没有可切换的模型：先在「登录」里配置凭据，或添加一个模型提供商。</p>
+            <p class="hint" id="model-empty" hidden>还没有可切换的模型：点「添加模型提供商」选一家并写入 key。</p>
             <button class="secondary-btn" id="save-model" type="button">应用模型</button>
             <div class="kv">
               <span>上下文窗口</span>
@@ -174,27 +174,20 @@
 
           <section class="settings-page" data-page="account" hidden>
             <h3>登录</h3>
-            <div class="kv">
-              <span>API key</span>
-              <strong id="api-state">检查中</strong>
-            </div>
-            <div class="kv">
-              <span>来源</span>
-              <span id="api-source" class="muted">—</span>
+            <div class="account-card">
+              <span class="account-avatar" aria-hidden="true">MA</span>
+              <div class="account-text">
+                <strong>mini-agent 账号</strong>
+                <span class="muted" id="account-state">未登录</span>
+              </div>
+              <button class="secondary-btn" id="account-logout" type="button" hidden>退出登录</button>
             </div>
             <label class="field">
-              <span>Provider</span>
-              <select id="provider">
-                <option value="deepseek">deepseek</option>
-                <option value="openai">openai</option>
-              </select>
+              <span>账号凭据</span>
+              <input id="account-key" type="password" autocomplete="off" placeholder="粘贴 API key，只经 stdin 写入">
             </label>
-            <label class="field">
-              <span>API key</span>
-              <input id="api-key" type="password" autocomplete="off" placeholder="只经 stdin 写入，不进 argv">
-            </label>
-            <button class="primary-btn" id="save-key" type="button">写入共享凭据</button>
-            <p class="hint">凭据写进 DSH 的 <code>.credentials.yaml</code>，与 CLI、TUI 共用一份。</p>
+            <button class="primary-btn" id="account-login" type="button">登录</button>
+            <p class="hint">账号只有一个。其他厂商的 API key 不在这里，去「模型」页对应的提供商里配置；凭据写进 DSH 的 <code>.credentials.yaml</code>，与 CLI、TUI 共用一份。</p>
           </section>
 
           <section class="settings-page" data-page="web" hidden>
@@ -269,10 +262,17 @@
           <span>模型</span>
           <input id="custom-models" autocomplete="off" placeholder="kimi-k2,kimi-k2-turbo">
         </label>
+        <label class="field">
+          <span>协议</span>
+          <select id="custom-api">
+            <option value="openai-completions">OpenAI 兼容（/chat/completions）</option>
+            <option value="anthropic-messages">Anthropic（/v1/messages）</option>
+          </select>
+        </label>
       </div>
       <label class="field">
         <span>API key</span>
-        <input id="provider-key" type="password" autocomplete="off" placeholder="留空则稍后在「登录」里写">
+        <input id="provider-key" type="password" autocomplete="off" placeholder="留空则只保存配置，不写 key">
       </label>
       <p class="hint" id="provider-env">—</p>
       <footer class="modal-foot">

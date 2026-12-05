@@ -84,6 +84,9 @@ export async function smokeSelectionCopy(win, { smokeValue, typePrompt }) {
   if (smokeValue('DESKTOP_SMOKE_SELECT') !== '1' || win === null) return
   await typePrompt('选中我')
   await delay(TURN_WAIT_MS)
+  // 胶囊靠 requestAnimationFrame 显示；窗口被遮挡时 rAF 会被降频，探针必须先把窗口亮出来。
+  win.showInactive()
+  await delay(SETTLE_MS)
   await selectAnswer(win)
   await win.webContents.executeJavaScript(`(() => {
     const capsule = document.querySelector('.selection-copy')

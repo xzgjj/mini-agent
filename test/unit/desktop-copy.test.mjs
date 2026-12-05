@@ -147,4 +147,11 @@ describe('copy 装配契约', () => {
     assert.ok(model > 0 && ui > model && app > ui, `脚本顺序异常：${String(model)}/${String(ui)}/${String(app)}`)
     assert.ok(html.includes('<link rel="stylesheet" href="copy-actions.css">'), '缺少样式表')
   })
+
+  it('选区胶囊的显示有定时器兜底（窗口被遮挡时 rAF 会停）', () => {
+    const ui = readFileSync(resolve(ROOT, 'desktop', 'renderer', 'copy-ui.cjs'), 'utf8')
+    assert.match(ui, /requestAnimationFrame\(show\)/u)
+    assert.match(ui, /setTimeout\(show,/u)
+    assert.match(ui, /cancelScheduled\(\)/u)
+  })
 })
