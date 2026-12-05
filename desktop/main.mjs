@@ -5,7 +5,7 @@
  * call the fixed IPC surface in `lib/contracts.mjs`. The Agent itself is the
  * existing `bin/dsh-min.mjs` process running under a PTY.
  */
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
-import { CHANNELS, SESSION_ID, assertApproval, assertModelValue, assertPermissionMode, assertPrompt, assertSessionId, assertTitle, assertWorkspaceId, assertWriteData } from './lib/contracts.mjs'
+import { CHANNELS, SESSION_ID, assertApproval, assertClipboardText, assertModelValue, assertPermissionMode, assertPrompt, assertSessionId, assertTitle, assertWorkspaceId, assertWriteData } from './lib/contracts.mjs'
 import { completeFiles } from './lib/file-complete.mjs'
 import { AgentClient } from './lib/agent-client.mjs'
 import { CliBridge } from './lib/cli-bridge.mjs'
@@ -22,6 +22,7 @@ import { PtyManager } from './lib/pty-manager.mjs'
 import { SessionPool } from './lib/session-pool.mjs'
 import { normalizeDoctor, normalizeSessions } from './lib/sessions.mjs'
 import { WorkspaceRegistry, samePath } from './lib/workspaces.mjs'
+import { probeCopy, readClipboard, smokeAnswerCopy, smokeSelectionCopy } from './smoke-copy.mjs'
 
 const DESKTOP_ROOT = dirname(fileURLToPath(import.meta.url))
 const SMOKE = process.argv.includes('--smoke')
@@ -147,9 +148,12 @@ async function runSmoke() {
   await smokePrompt('DESKTOP_SMOKE_PROMPT2')
   await smokeRailPreview()
   await smokeRailClick()
+  await smokeCardExpand()
   await smokeSettings()
   await smokeSwitchSessions()
   await smokeStopTurn()
+  await smokeAnswerCopy(win, { smokeValue, typePrompt })
+  await smokeSelectionCopy(win, { smokeValue, typePrompt })
   await finishSmoke()
 }
 
@@ -188,6 +192,16 @@ async function smokeRailClick() {
   if (smokeValue('DESKTOP_SMOKE_RAIL_CLICK') !== '1' || win === null) return
   await win.webContents.executeJavaScript(`document.querySelector('.turn-rail-mark')?.click()`)
   await delay(900)
+}
+
+/** Record the settled card, then open it so the probe can reach its rows. */
+async function smokeCardExpand() {
+  if (smokeValue('DESKTOP_SMOKE_CARD') !== '1' || win === null) return
+  await win.webContents.executeJavaScript(`(() => {
+    document.body.dataset.smokeCardCollapsed = String(document.querySelectorAll('.process-card.is-collapsed').length)
+    document.querySelector('.process-card .process-head')?.click()
+  })()`)
+  await delay(400)
 }
 
 /**
@@ -269,10 +283,24 @@ function delay(ms) {
 
 async function probeUi() {
   if (win === null) return {}
-  return await win.webContents.executeJavaScript(`(() => ({
+  const state = await win.webContents.executeJavaScript(`(() => ({
     users: document.querySelectorAll('.bubble.user').length,
     assistants: document.querySelectorAll('.bubble.assistant').length,
-    tools: document.querySelectorAll('.tool-card').length,
+    tools: document.querySelectorAll('.process-row[data-kind="tool"]').length,
+    process: {
+      cards: document.querySelectorAll('.process-card').length,
+      running: document.querySelectorAll('.process-card.is-running').length,
+      collapsed: document.querySelectorAll('.process-card.is-collapsed').length,
+      statuses: [...document.querySelectorAll('.process-card')].map(node => node.dataset.status ?? ''),
+      titles: [...document.querySelectorAll('.process-card .process-title')].map(node => node.textContent),
+      summary: document.querySelector('.process-card .process-group-title')?.textContent ?? '',
+      kinds: [...document.querySelectorAll('.process-card .process-row')].map(node => node.dataset.kind ?? ''),
+      labels: [...document.querySelectorAll('.process-card .process-row-label')].map(node => node.textContent),
+      bodies: document.querySelectorAll('.process-card .process-row-body:not([hidden])').length,
+      expanded: document.querySelector('.process-card .process-head')?.getAttribute('aria-expanded') ?? '',
+      height: Math.round(document.querySelector('.process-card .process-body')?.getBoundingClientRect().height ?? 0),
+      overflow: document.querySelector('.process-card .process-body')?.classList.contains('is-scrollable') ?? false
+    },
     empty: Boolean(document.querySelector('.chat-empty')),
     pending: !document.getElementById('approval').hidden,
     trace: !document.getElementById('trace-view').hidden,
@@ -284,6 +312,7 @@ async function probeUi() {
     running: document.querySelectorAll('.session-title.is-running').length,
     sessionRows: document.querySelectorAll('.session-item').length,
     backgroundReply: document.body.dataset.smokeBackgroundReply ?? '',
+    cardCollapsed: document.body.dataset.smokeCardCollapsed ?? '',
     switchBusy: document.body.dataset.smokeSwitchBusy ?? '',
     switchFound: document.body.dataset.smokeSwitchFound ?? '',
     switchSendHidden: document.body.dataset.smokeSwitchSendHidden ?? '',
@@ -323,6 +352,8 @@ async function probeUi() {
       }
     }
   }))()`)
+  state.copy = await probeCopy(win)
+  return state
 }
 
 async function finishSmoke() {
@@ -335,7 +366,8 @@ async function finishSmoke() {
     version: app.getVersion(),
     node: nodeBinary(),
     theme: themeState(),
-    ui: await probeUi()
+    ui: await probeUi(),
+    clipboard: await readClipboard(win, smokeValue)
   }
   process.stdout.write(`${JSON.stringify(payload)}\n`)
   if (process.env.DESKTOP_SMOKE_OUT) {
@@ -348,6 +380,9 @@ async function finishSmoke() {
 async function captureSmoke() {
   const target = process.env.DESKTOP_SMOKE_SHOT
   if (target === undefined || target === '' || win === null) return
+  // A window that never painted hands back a stale frame; one frame is enough.
+  win.showInactive()
+  await delay(400)
   const image = await win.webContents.capturePage()
   await mkdir(dirname(target), { recursive: true })
   await writeFile(target, image.toPNG())
@@ -417,6 +452,10 @@ function registerIpc() {
   handle(CHANNELS.appWorkspaceReveal, async payload => await workspaceReveal(payload))
   handle(CHANNELS.appTrace, async payload => await trace(payload?.session))
   handle(CHANNELS.fsComplete, async payload => await completeFiles(workspace, payload?.query))
+  handle(CHANNELS.clipboardWrite, async payload => {
+    await clipboard.writeText(assertClipboardText(payload?.text))
+    return { ok: true }
+  })
   handle(CHANNELS.windowMinimize, () => { win?.minimize(); return { ok: true } })
   handle(CHANNELS.windowToggle, () => {
     if (win === null) return { ok: false }

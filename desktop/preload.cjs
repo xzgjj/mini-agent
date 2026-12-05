@@ -25,6 +25,7 @@ const CHANNELS = Object.freeze({
   agentTrace: 'desktop:agent:trace',
   agentEvent: 'desktop:agent:event',
   fsComplete: 'desktop:fs:complete',
+  clipboardWrite: 'desktop:clipboard:write',
   cliRun: 'desktop:cli:run',
   cliLogin: 'desktop:cli:login',
   appState: 'desktop:app:state',
@@ -98,6 +99,10 @@ contextBridge.exposeInMainWorld('miniAgent', {
   },
   fs: {
     complete: query => ipcRenderer.invoke(CHANNELS.fsComplete, { query })
+  },
+  /** Transcript copy: the sandboxed frame has no clipboard permission of its own. */
+  clipboard: {
+    write: text => ipcRenderer.invoke(CHANNELS.clipboardWrite, { text })
   },
   window: {
     minimize: () => ipcRenderer.invoke(CHANNELS.windowMinimize),

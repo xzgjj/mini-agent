@@ -154,3 +154,28 @@ node --test test/integration/
 | 会话池 | `test/unit/desktop-session-pool.test.mjs` | unit | 每会话独立子进程、事件带 `sessionId`、空白会话句柄到首个 prompt 才分配 id、运行中重启被拒、后台回合不阻塞新会话 |
 | 生成中切换 | `test/e2e/desktop-smoke.test.mjs` | e2e | 慢回合生成中新建会话并跑完快回合，再切回仍在生成的会话 Stop 可见，最后回到已完成会话；默认跳过 |
 | 生成中停止 | `test/e2e/desktop-smoke.test.mjs` | e2e | 慢回合时 Send 隐藏、Stop 占主按钮位，点击后回合并发结束且发送按钮恢复；默认跳过 |
+
+## P10 回合过程卡覆盖
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 分类与目标 | `test/unit/desktop-process-card.test.mjs` | unit | 11 类工具映射、read+图片扩展名→图片、参数坏 JSON 返回 `{}`、目标 80 字截断、`exit N` 解析 |
+| 组头归纳 | `test/unit/desktop-process-card.test.mjs` | unit | 去重后的权重排序、前 3 加「等」、无工具时按 running/error/canceled/done 兜底 |
+| 思考一行 | `test/unit/desktop-process-card.test.mjs` | unit | 取最新段落首行、未换行不推进、新增 12 字才推进、final 冲刷、120 字截断 |
+| 表头与时长 | `test/unit/desktop-process-card.test.mjs` | unit | 8秒/1分7秒/2分/1小时2分、不足 1 秒不报时、运行期按 now 计时、历史无时长 |
+| 最短驻留 | `test/unit/desktop-process-card.test.mjs` | unit | 150ms 内不换字、到点换 pending、同值不重排 |
+| 滚动几何 | `test/unit/desktop-process-card.test.mjs` | unit | 锚点夹紧 `[0, maxScrollTop]`、24px 跟随边界 |
+| 一次成型 | `test/unit/desktop-process-card.test.mjs` | unit | context→reasoning→tool 行序、上下文行只认本回合、输入不被改写 |
+| 历史复用 | `test/unit/desktop-process-card.test.mjs` | unit | 从存储消息重建、无计时、错误/取消状态由回合内消息决定 |
+| 桌面过程卡 | `test/e2e/desktop-smoke.test.mjs` | e2e | 假 SSE 驱动推理+`read`，一轮合成一张卡、结束即收起、展开可达、答案在卡后；默认跳过 |
+
+## P11 复制与选区覆盖（对齐 DSH MessageIconActions）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 文本准入 | `test/unit/desktop-copy.test.mjs` | unit | 非字符串/空白拒绝、首尾 trim、内部换行保留、CRLF 归一、20 万字符边界与 IPC 契约一致 |
+| 选区锚点与摆位 | `test/unit/desktop-copy.test.mjs` | unit | 零面积矩形跳过、多行取末行、上方有位置则上翻、贴顶下翻、左右夹紧、退化视口不出负坐标 |
+| 反馈状态机 | `test/unit/desktop-copy.test.mjs` | unit | idle→copied/failed、连点与复制中被吞、settle/reset 回空闲、未知阶段标签回落「复制」 |
+| 样式与装配 | `test/unit/desktop-copy.test.mjs` | unit | 22px 幽灵按钮、copied/failed 图标切换、浮层 fixed 且 z-index 低于抽屉、hover 显形与减动效、脚本顺序在 app.js 之前 |
+| 回答复制 | `test/e2e/desktop-copy.test.mjs` | e2e | 回合结束后复制行出现、悬停 opacity=1、点击后 aria 变「已复制到剪贴板」、系统剪贴板等于回答正文；默认跳过 |
+| 选区复制 | `test/e2e/desktop-copy.test.mjs` | e2e | 选中回答文本后浮层出现且落在内容区、Esc 只收起浮层、点击后标签变「已复制」、系统剪贴板等于选中文本；默认跳过 |

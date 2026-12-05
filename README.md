@@ -67,7 +67,7 @@ sh scripts/install.sh --uninstall
 
 ## 桌面版 mini-agent
 
-`desktop/` 是 Electron + node-pty + xterm.js 的窗口壳：终端里仍运行同一个 `dsh-min`，会话栏、设置/登录、只读轨迹页都是 CLI 的视图；对话页右缘另有回合导航（一轮一刻度，悬停预览、点击跳转）。每个打开过的会话各有一个 RPC 子进程，生成中切换会话不会打断后台回合；忙碌时 Send 原位变为 Stop。产品显示名为 **mini-agent**，CLI 命令仍是 `dsh-min`。
+`desktop/` 是 Electron + node-pty + xterm.js 的窗口壳：终端里仍运行同一个 `dsh-min`，会话栏、设置/登录、只读轨迹页都是 CLI 的视图；对话页右缘另有回合导航（一轮一刻度，悬停预览、点击跳转）。每个打开过的会话各有一个 RPC 子进程，生成中切换会话不会打断后台回合；忙碌时 Send 原位变为 Stop。回答悬停即出现复制按钮，在对话里选中文字会浮出复制胶囊，两者都写入系统剪贴板并给 1 秒反馈。产品显示名为 **mini-agent**，CLI 命令仍是 `dsh-min`。
 
 ```powershell
 cd desktop

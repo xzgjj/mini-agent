@@ -66,11 +66,22 @@ lib/sessions.mjs      sessions/doctor 输出整形
 renderer/index.html   结构
 renderer/app.js       状态机；无框架、无 Node；多会话视图缓存
 renderer/chat-state.cjs   事件→视图模型
+renderer/process-card.cjs    过程卡纯模型：回合分组、行派生、归纳、思考摘要、时长、锚点
+renderer/process-card-ui.cjs 过程卡 DOM：表头/组头/行、驻留定时器、折叠、遮罩
 renderer/turn-rail.cjs    回合导航纯几何与预览预算
 renderer/turn-rail-ui.cjs 刻度 DOM、滚动跟随、悬停/聚焦预览
 renderer/theme.css    design tokens、玻璃、浅/深主题
 renderer/session-running.css 侧栏后台会话运行点
+renderer/copy-model.cjs    复制纯模型：文本准入、选区锚点、浮层摆位、反馈状态机
+renderer/copy-ui.cjs       复制 DOM：回答复制行、选区复制胶囊
+renderer/copy-actions.css  复制按钮与浮层样式
 ```
+
+## 复制
+
+- 回答结束后，气泡左下角出现复制按钮（悬停或 Tab 聚焦时显形），点击写入系统剪贴板，图标在 1 秒内变为对勾。
+- 在对话里选中任意文字，选区末端上方浮出「复制」胶囊；复制后显示「已复制」，1 秒后自动收起。
+- 两条路径都走 `desktop:clipboard:write`：渲染层没有剪贴板权限，写入由主进程的 `clipboard` 完成，文本先过 `assertClipboardText`（非空、≤ 20 万字符、无 NUL）。
 
 ## 安全边界
 

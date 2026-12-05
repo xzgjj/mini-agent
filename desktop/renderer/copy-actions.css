@@ -1,0 +1,129 @@
+/* Copy affordances: per-answer button (DSH MessageIconActions idiom) and the
+   capsule that follows a transcript selection. Tokens come from theme.css. */
+
+.bubble-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  margin-top: 2px;
+  white-space: normal;
+  user-select: none;
+}
+
+.bubble-actions[hidden] {
+  display: none;
+}
+
+.bubble-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.bubble-action svg {
+  width: 14px;
+  height: 14px;
+}
+
+.bubble-action:hover {
+  background: var(--btn-hover);
+  color: var(--btn-ink);
+}
+
+.bubble-action:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 1px;
+}
+
+.bubble-action .is-check {
+  display: none;
+}
+
+.bubble-actions[data-state="copied"] .bubble-action {
+  color: var(--success);
+}
+
+.bubble-actions[data-state="copied"] .is-copy {
+  display: none;
+}
+
+.bubble-actions[data-state="copied"] .is-check {
+  display: block;
+}
+
+.bubble-actions[data-state="failed"] .bubble-action {
+  color: var(--danger);
+}
+
+/* Icon-only rows stay quiet until the answer is hovered or the button is tabbed to. */
+@media (hover: hover) {
+  .bubble-actions {
+    opacity: 0;
+    transition: opacity 80ms ease;
+  }
+
+  .bubble:hover .bubble-actions,
+  .bubble:focus-within .bubble-actions {
+    opacity: 1;
+  }
+}
+
+.selection-copy {
+  position: fixed;
+  z-index: 12;
+  display: flex;
+  padding: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel-solid);
+  box-shadow: var(--shadow);
+  user-select: none;
+}
+
+.selection-copy[hidden] {
+  display: none;
+}
+
+.selection-copy-btn {
+  min-width: 46px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--btn-ink);
+  font-size: 12px;
+  line-height: 26px;
+  white-space: nowrap;
+}
+
+.selection-copy-btn:hover {
+  background: var(--btn-hover);
+}
+
+.selection-copy-btn:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 1px;
+}
+
+.selection-copy[data-state="copied"] .selection-copy-btn {
+  color: var(--success);
+}
+
+.selection-copy[data-state="failed"] .selection-copy-btn {
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bubble-actions {
+    transition: none;
+  }
+}

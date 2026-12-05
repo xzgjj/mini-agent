@@ -53,6 +53,45 @@ async function providerServer(slowFirst = false) {
   return { server, baseUrl: `http://127.0.0.1:${String(address.port)}` }
 }
 
+/** First request thinks and asks for `read`, second writes the answer. */
+async function cardServer() {
+  let requests = 0
+  const send = (response, chunk) => {
+    response.write(`data: ${JSON.stringify(chunk)}\n\n`)
+  }
+  const server = createServer((request, response) => {
+    request.on('data', () => {})
+    request.on('end', () => {
+      requests += 1
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      if (requests === 1) {
+        send(response, { choices: [{ delta: { reasoning_content: '先看包描述\n再读 package.json 确认入口' } }] })
+        send(response, {
+          choices: [{
+            delta: {
+              tool_calls: [{
+                index: 0,
+                id: 'call_read',
+                type: 'function',
+                function: { name: 'read', arguments: JSON.stringify({ path: 'package.json' }) }
+              }]
+            },
+            finish_reason: 'tool_calls'
+          }]
+        })
+      } else {
+        send(response, { choices: [{ delta: { content: '读完了' } }] })
+        send(response, { choices: [{ delta: {}, finish_reason: 'stop' }] })
+      }
+      response.end('data: [DONE]\n\n')
+    })
+  })
+  await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('no port')
+  return { server, baseUrl: `http://127.0.0.1:${String(address.port)}` }
+}
+
 describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设置 DESKTOP_E2E=1 才启动 GUI' }, () => {
   it('窗口可启动、原生对话骨架就绪、能退出', async () => {
     if (!existsSync(ELECTRON)) return
@@ -96,6 +135,40 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.equal(result.ui.live, 'live')
       assert.notEqual(result.ui.session, '新对话')
       assert.match(result.ui.session, /在吗|对话 /)
+      assert.equal(result.ui.error, '')
+    } finally {
+      server.close()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('一轮过程卡：思考与工具收进同一张卡，结束即收起', async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-card-'))
+    const { server, baseUrl } = await cardServer()
+    try {
+      const result = parse(await smoke({
+        DESKTOP_SMOKE_PROMPT: '读一下包描述',
+        DESKTOP_SMOKE_CARD: '1',
+        DESKTOP_SMOKE_SHOT: join(home, 'card.png'),
+        DSH_MIN_HOME: home,
+        DSH_HOME: home,
+        DSH_MIN_BASE_URL: baseUrl,
+        DSH_MIN_PROVIDER: 'deepseek',
+        DSH_MIN_MODEL: 'test-model',
+        DSH_MIN_PERMISSION: 'allow'
+      }))
+      assert.equal(result.ui.users, 1)
+      assert.equal(result.ui.assistants, 1)
+      assert.equal(result.ui.process.cards, 1)
+      assert.deepEqual(result.ui.process.statuses, ['done'])
+      assert.equal(result.ui.cardCollapsed, '1')
+      assert.equal(result.ui.process.expanded, 'true')
+      assert.equal(result.ui.tools, 1)
+      assert.deepEqual(result.ui.process.kinds, ['reasoning', 'tool'])
+      assert.match(result.ui.process.summary, /读取/u)
+      assert.ok(result.ui.process.labels.includes('思考'), result.ui.process.labels.join(','))
+      assert.ok(result.ui.process.height > 0, JSON.stringify(result.ui.process))
       assert.equal(result.ui.error, '')
     } finally {
       server.close()

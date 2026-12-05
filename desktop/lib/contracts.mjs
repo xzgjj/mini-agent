@@ -27,6 +27,7 @@ export const CHANNELS = Object.freeze({
   agentTrace: 'desktop:agent:trace',
   agentEvent: 'desktop:agent:event',
   fsComplete: 'desktop:fs:complete',
+  clipboardWrite: 'desktop:clipboard:write',
   cliRun: 'desktop:cli:run',
   cliLogin: 'desktop:cli:login',
   appState: 'desktop:app:state',
@@ -97,6 +98,15 @@ export function assertCompletionQuery(value) {
   if (typeof value !== 'string') throw new TypeError('completion query must be a string')
   if (value.length > 200) throw new TypeError('completion query must be <= 200 chars')
   if ([...value].some(char => { const code = char.codePointAt(0) ?? 0; return code < 32 || code === 127 })) throw new TypeError('completion query has control characters')
+  return value
+}
+
+/** Clipboard writes carry transcript text: non-empty, bounded, no NUL bytes. */
+export function assertClipboardText(value) {
+  if (typeof value !== 'string') throw new TypeError('clipboard text must be a string')
+  if (value.trim() === '') throw new TypeError('clipboard text must not be empty')
+  if (value.length > 200_000) throw new TypeError('clipboard text too large')
+  if (value.includes('\u0000')) throw new TypeError('clipboard text has NUL')
   return value
 }
 

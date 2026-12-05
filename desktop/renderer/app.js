@@ -11,6 +11,8 @@ const Workspaces = window.WorkspaceState
 const Completion = window.Completion
 const TurnRail = window.TurnRail
 const TurnRailUI = window.TurnRailUI
+const ProcessCard = window.ProcessCard
+const ProcessCardUI = window.ProcessCardUI
 const $ = id => document.getElementById(id)
 
 let state = Chat.emptyState()
@@ -43,8 +45,15 @@ function errorText(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** Clipboard bridge: preload answers `{ ok }`, the copy UI wants a boolean. */
+async function copyText(text) {
+  const result = await window.miniAgent.clipboard.write(text)
+  return result?.ok === true
+}
+
 function boot() {
   mountTurnRail()
+  window.CopyUI.mount({ log: $('chat-log'), write: copyText })
   bindChrome()
   bindComposer()
   bindSettings()
@@ -239,90 +248,113 @@ function modelLine() {
   return `${model} · ${window}${cap}`
 }
 
+/** Keyed entries by unit, so a frame only touches what actually changed. */
+const chatUnits = new Map()
+
 function renderChat() {
   const log = $('chat-log')
   const previousTop = log.scrollTop
-  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80
-  log.replaceChildren()
+  // Follow only while the reader is already near the bottom: a 24 px band keeps
+  // the tail in view without yanking someone who scrolled up to read.
+  const follow = ProcessCard.shouldFollow(log.scrollHeight, log.scrollTop, log.clientHeight)
   if (state.messages.length === 0) {
-    const empty = document.createElement('div')
-    empty.className = 'chat-empty'
-    empty.innerHTML = '<div class="chat-empty-title">从这里开始</div><div>问一个关于当前工作区的问题；模型会流式回复，工具调用与审批都在对话里。</div>'
-    log.append(empty)
+    resetChatUnits()
+    log.replaceChildren(emptyChat())
     return
   }
-  let turn = 0
-  for (const message of state.messages) {
-    if (message.role === 'user') turn += 1
-    log.append(renderMessage(message, turn))
+  const alive = new Set()
+  log.querySelector('.chat-empty')?.remove()
+  for (const unit of ProcessCard.buildTimeline(state.messages)) {
+    alive.add(unit.key)
+    log.append(unitNode(unit, log))
   }
-  log.scrollTop = nearBottom ? log.scrollHeight : previousTop
+  for (const [key, entry] of chatUnits) {
+    if (alive.has(key)) continue
+    entry.destroy()
+    entry.node.remove()
+    chatUnits.delete(key)
+  }
+  log.scrollTop = follow ? log.scrollHeight : previousTop
 }
 
-function renderMessage(message, turn = 0) {
-  if (message.role === 'user') return renderUser(message, turn)
-  if (message.role === 'assistant') return renderAssistant(message)
-  if (message.role === 'tool') return renderTool(message)
-  const node = document.createElement('div')
-  node.className = `system-row${message.tone === 'danger' ? ' is-danger' : ''}`
-  node.textContent = message.text ?? ''
-  return node
+function resetChatUnits() {
+  for (const entry of chatUnits.values()) entry.destroy()
+  chatUnits.clear()
 }
 
-function renderUser(message, turn) {
+function emptyChat() {
+  const empty = document.createElement('div')
+  empty.className = 'chat-empty'
+  empty.innerHTML = '<div class="chat-empty-title">从这里开始</div><div>问一个关于当前工作区的问题；模型会流式回复，工具调用与审批都在对话里。</div>'
+  return empty
+}
+
+function unitNode(unit, log) {
+  let entry = chatUnits.get(unit.key)
+  if (entry === undefined) {
+    entry = createUnit(unit, log)
+    chatUnits.set(unit.key, entry)
+  }
+  entry.update(unit)
+  return entry.node
+}
+
+function createUnit(unit, log) {
+  if (unit.kind === 'card') return cardUnit(unit, log)
+  if (unit.kind === 'user') return bubbleUnit()
+  if (unit.kind === 'answer') return answerUnit()
+  return systemUnit()
+}
+
+/** The card keeps its own collapse state; the host only forwards snapshots. */
+function cardUnit(unit, log) {
+  const view = ProcessCardUI.create({ model: ProcessCard, scroller: log, turn: unit.card.turn })
+  return { node: view.element, update: next => view.update(next.card), destroy: () => view.destroy() }
+}
+
+function bubbleUnit() {
   const node = document.createElement('div')
   node.className = 'bubble user'
-  node.textContent = message.text ?? ''
-  if (turn > 0) node.dataset.chatTurn = String(turn)
-  return node
+  return {
+    node,
+    update(unit) {
+      node.textContent = unit.message.text ?? ''
+      if (unit.turn > 0) node.dataset.chatTurn = String(unit.turn)
+    },
+    destroy: () => {}
+  }
 }
 
-function renderAssistant(message) {
+function answerUnit() {
   const node = document.createElement('div')
   node.className = 'bubble assistant'
-  if (message.reasoning !== undefined && message.reasoning !== '') {
-    const reasoning = document.createElement('details')
-    reasoning.className = 'reasoning'
-    const summary = document.createElement('summary')
-    summary.textContent = '推理摘要'
-    const body = document.createElement('pre')
-    body.textContent = message.reasoning
-    reasoning.append(summary, body)
-    node.append(reasoning)
-  }
   const text = document.createElement('div')
   text.className = 'bubble-text'
-  text.textContent = message.text ?? ''
-  if (message.streaming === true) {
-    const caret = document.createElement('span')
-    caret.className = 'caret'
-    caret.textContent = '▍'
-    text.append(caret)
-  }
+  const caret = document.createElement('span')
+  caret.className = 'caret'
+  caret.textContent = '▍'
   node.append(text)
-  return node
+  return {
+    node,
+    update(unit) {
+      text.textContent = unit.message.text ?? ''
+      if (unit.message.streaming === true) text.append(caret)
+      else caret.remove()
+    },
+    destroy: () => {}
+  }
 }
 
-function renderTool(message) {
-  const card = document.createElement('details')
-  card.className = `tool-card is-${message.status === 'error' ? 'error' : message.status === 'running' ? 'running' : 'done'}`
-  const summary = document.createElement('summary')
-  const name = document.createElement('span')
-  name.className = 'tool-name'
-  name.textContent = message.name ?? 'tool'
-  const args = document.createElement('span')
-  args.className = 'tool-args'
-  args.textContent = Chat.summarizeArguments(message.arguments)
-  const badge = document.createElement('span')
-  badge.className = 'tool-badge'
-  badge.textContent = message.status === 'running' ? '执行中' : message.status === 'error' ? '失败' : '完成'
-  summary.append(name, args, badge)
-  const output = document.createElement('pre')
-  output.className = 'tool-output'
-  output.textContent = message.output === '' ? (message.status === 'running' ? '等待结果…' : '没有输出') : message.output
-  card.append(summary, output)
-  if (message.status === 'error' && message.output !== '') card.open = true
-  return card
+function systemUnit() {
+  const node = document.createElement('div')
+  return {
+    node,
+    update(unit) {
+      node.className = `system-row${unit.message.tone === 'danger' ? ' is-danger' : ''}`
+      node.textContent = unit.message.text ?? ''
+    },
+    destroy: () => {}
+  }
 }
 
 function renderApproval() {

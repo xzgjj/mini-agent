@@ -52,14 +52,32 @@
         state.busy = true
         state.lastError = null
         state.streamingId = event.turnId
-        push(state, { id: event.turnId, role: 'assistant', text: '', streaming: true })
+        push(state, {
+          id: event.turnId,
+          role: 'assistant',
+          text: '',
+          streaming: true,
+          turnId: event.turnId,
+          status: 'running',
+          startedAt: Date.now(),
+          endedAt: null,
+          steps: 0
+        })
         break
       }
       case 'text-delta': {
         const target = state.messages.find(message => message.id === state.streamingId)
         if (target === undefined) {
           state.streamingId = nextId(state)
-          push(state, { id: state.streamingId, role: 'assistant', text: String(event.text ?? ''), streaming: true })
+          push(state, {
+            id: state.streamingId,
+            role: 'assistant',
+            text: String(event.text ?? ''),
+            streaming: true,
+            status: 'running',
+            startedAt: Date.now(),
+            endedAt: null
+          })
         } else {
           target.text = (target.text ?? '') + String(event.text ?? '')
         }
@@ -81,7 +99,10 @@
           name: String(call.name ?? 'tool'),
           arguments: String(call.arguments ?? ''),
           output: '',
-          status: 'running'
+          status: 'running',
+          turnId: state.streamingId,
+          startedAt: Date.now(),
+          endedAt: null
         })
         break
       }
@@ -91,6 +112,7 @@
         if (target !== undefined) {
           target.output = String(event.content ?? '')
           target.status = event.isError === true ? 'error' : 'done'
+          target.endedAt = Date.now()
         }
         break
       }
@@ -141,7 +163,13 @@
         state.pending = null
         state.lastError = null
         const target = state.messages.find(message => message.id === state.streamingId)
-        if (target !== undefined) target.streaming = false
+        if (target !== undefined) {
+          target.streaming = false
+          target.status = 'done'
+          target.endedAt = Date.now()
+          target.steps = Number(event.steps ?? target.steps ?? 0)
+          target.toolCalls = Number(event.toolCalls ?? target.toolCalls ?? 0)
+        }
         const text = String(event.text ?? '')
         if (target !== undefined && (target.text ?? '').trim() === '' && text.trim() !== '') target.text = text
         state.streamingId = null
@@ -151,7 +179,11 @@
         state.busy = false
         state.pending = null
         const target = state.messages.find(message => message.id === state.streamingId)
-        if (target !== undefined) target.streaming = false
+        if (target !== undefined) {
+          target.streaming = false
+          target.status = String(event.code ?? '') === 'CANCELED' ? 'canceled' : 'error'
+          target.endedAt = Date.now()
+        }
         state.streamingId = null
         const code = String(event.code ?? 'INTERNAL')
         state.lastError = { code, message: String(event.message ?? '') }
@@ -162,11 +194,18 @@
         })
         break
       }
-      case 'agent-exit':
+      case 'agent-exit': {
         state.busy = false
+        const target = state.messages.find(message => message.id === state.streamingId)
+        if (target !== undefined) {
+          target.streaming = false
+          target.status = 'error'
+          target.endedAt = Date.now()
+        }
         state.streamingId = null
         push(state, { role: 'system', text: `Agent 已退出（code ${String(event.code ?? '?')}）`, tone: 'danger' })
         break
+      }
       default:
         break
     }
@@ -184,8 +223,17 @@
         continue
       }
       if (message.role === 'assistant') {
-        if (typeof message.content === 'string' && message.content.trim() !== '') {
-          rows.push({ id: `a${String(rows.length)}`, role: 'assistant', text: message.content })
+        const text = typeof message.content === 'string' ? message.content : ''
+        const reasoning = typeof message.reasoningContent === 'string' ? message.reasoningContent : ''
+        if (text.trim() !== '' || reasoning !== '') {
+          rows.push({
+            id: `a${String(rows.length)}`,
+            role: 'assistant',
+            text,
+            status: 'done',
+            reasoning,
+            streaming: false
+          })
         }
         for (const call of message.toolCalls ?? []) {
           const row = {
@@ -194,7 +242,7 @@
             name: String(call.name),
             arguments: String(call.arguments ?? ''),
             output: '',
-            status: 'running'
+            status: 'done'
           }
           tools.set(row.id, row)
           rows.push(row)
