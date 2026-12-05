@@ -643,19 +643,30 @@ async function appState() {
 }
 
 async function settingsState() {
-  const [doctor, model, web] = await Promise.all([
+  const [doctor, model, web, account] = await Promise.all([
     cli.run('doctor', ['--json']),
     cli.run('model', ['list', '--json']),
-    cli.run('web', ['status', '--json'])
+    cli.run('web', ['status', '--json']),
+    cli.loginStatus('account')
   ])
   return {
     doctor: doctor.code === 0 ? normalizeDoctor(parseJson(doctor.stdout)) : {},
     model: model.code === 0 ? parseJson(model.stdout) : null,
     web: web.code === 0 ? parseJson(web.stdout) : null,
+    // 账号是账号：只报自己的状态，与模型凭据无关。
+    account: account.code === 0 ? parseAccountStatus(account.stdout) : { configured: false, source: 'missing' },
     sessions: await listSessions(),
     workspace,
     theme: themeState()
   }
+}
+
+/** `MINI_AGENT_ACCOUNT: configured（来源 file，只读）` → redacted state. */
+function parseAccountStatus(text) {
+  const line = String(text ?? '')
+  const configured = /:\s*configured/u.test(line)
+  const source = /来源\s*([a-z-]+)/u.exec(line)?.[1] ?? (configured ? 'file' : 'missing')
+  return { configured, source }
 }
 
 async function listSessions() {

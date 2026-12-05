@@ -1014,31 +1014,31 @@ async function refreshSettings() {
 
 function renderSettings(data) {
   const doctor = data.doctor ?? {}
-  applyDoctorView(doctor)
+  const account = data.account ?? { configured: false, source: 'missing' }
+  applyDoctorView(doctor, account)
   renderModelSettings(data.model)
-  renderAccount(data.model)
+  renderAccount(account)
   renderWebSettings(data.web)
   if (state.permission === 'ask' && typeof doctor.permission === 'string') state.permission = doctor.permission
   markPermission()
 }
 
-function applyDoctorView(doctor) {
-  const configured = doctor.apiKey === 'configured'
-  $('key-dot').classList.toggle('is-missing', !configured)
-  $('key-label').textContent = configured ? '设置 / 登录' : '设置 / 登录（未登录）'
-  $('rail-key').textContent = configured ? `账号 · ${doctor.credentialSource || 'file'}` : '账号 · 未登录'
+function applyDoctorView(doctor, account) {
+  const signedIn = account?.configured === true
+  $('key-dot').classList.toggle('is-missing', !signedIn)
+  $('key-label').textContent = signedIn ? '设置 / 登录' : '设置 / 登录（未登录）'
+  $('rail-key').textContent = signedIn ? `账号 · ${account.source || 'file'}` : '账号 · 未登录'
   $('model-current').textContent = `${doctor.provider || '—'}/${doctor.model || '—'}`
   $('drawer-version').textContent = `mini-agent ${doctor.version || ''}`.trim()
 }
 
-/** 登录页只有一个账号；其他厂商的 key 归「模型」页。 */
-function renderAccount(model) {
-  const deepseek = (Array.isArray(model?.providers) ? model.providers : []).find(provider => provider.id === 'deepseek')
-  const signedIn = deepseek?.configured === true
-  $('account-state').textContent = signedIn ? `已登录（凭据来源：${deepseek.source}）` : '未登录'
+/** 登录页只有一个账号，且与模型/厂商完全解耦；不登录也能用。 */
+function renderAccount(account) {
+  const signedIn = account?.configured === true
+  $('account-state').textContent = signedIn ? `已登录（凭据来源：${account.source}）` : '未登录（不影响使用）'
   $('account-state').className = signedIn ? 'muted' : 'muted danger'
   $('account-logout').hidden = !signedIn
-  $('account-key').placeholder = signedIn ? '已登录，粘贴新的 API key 可替换' : '粘贴 API key，只经 stdin 写入'
+  $('account-key').placeholder = signedIn ? '已登录，粘贴新的账号凭据可替换' : '粘贴账号凭据，只经 stdin 写入'
 }
 
 function renderModelSettings(model) {
@@ -1054,9 +1054,9 @@ function renderModelSettings(model) {
 
   // 行会被整批换掉，旧的「确认删除？」状态不能跟着新按钮走。
   pendingDelete = { id: '', at: 0 }
-  // 只列已经能用的：配了凭据的、自己加的、正在用的。其余 22 家在「添加模型提供商」里选，
-  // 不把未配置的厂商铺成一面墙（未配置的 key 也不该看起来像默认可用）。
-  const visible = providers.filter(provider => provider.configured === true || provider.custom === true || provider.current === true)
+  // 只列已经能用的：配了凭据的、自己加的、正在用的；被移出的不再显示。
+  // 其余厂商仍在「添加模型提供商」里，可随时加回。
+  const visible = providers.filter(provider => provider.disabled !== true && (provider.configured === true || provider.custom === true || provider.current === true))
   $('provider-list').replaceChildren(...visible.map(providerRow))
   fillModelSelect(providers, current)
   const catalog = $('catalog-provider')
@@ -1127,7 +1127,7 @@ function providerRow(provider) {
     remove.addEventListener('click', () => void confirmRemoveProvider(provider, remove))
   } else {
     remove.disabled = true
-    remove.title = '内置提供商不可删除'
+    remove.title = provider.id === 'deepseek' ? '置顶的默认提供商不可删除' : '已移除，可在「添加模型提供商」里加回'
   }
   actions.append(remove)
   row.append(actions)
@@ -1247,8 +1247,12 @@ async function saveCustomProvider() {
 }
 
 async function saveCatalogKey() {
+  const id = $('catalog-provider').value
   const key = $('provider-key').value.trim()
-  if (key !== '') await writeKey($('catalog-provider').value, key)
+  // 之前被移出的内置厂商，加回时先恢复行；本身在列表里的反而是一次无害的 no-op。
+  const enabled = await api.cli.run('model', ['provider', 'enable', '--id', id])
+  if (enabled.code !== 0) throw new Error(enabled.stderr || '恢复提供商失败')
+  if (key !== '') await writeKey(id, key)
 }
 
 async function removeProvider(id) {
@@ -1281,13 +1285,13 @@ async function loginAccount() {
   if (!guardIdle('登录')) return
   const key = $('account-key').value.trim()
   if (key === '') {
-    toast('请输入 API key', true)
+    toast('请输入账号凭据', true)
     return
   }
   const button = $('account-login')
   button.disabled = true
   try {
-    await writeKey('deepseek', key)
+    await writeKey('account', key)
     $('account-key').value = ''
     toast('已登录')
     await refreshSettings()
@@ -1302,7 +1306,7 @@ async function loginAccount() {
 async function logoutAccount() {
   if (!guardIdle('退出登录')) return
   try {
-    const result = await api.cli.run('logout', ['--provider', 'deepseek'])
+    const result = await api.cli.run('logout', ['--provider', 'account'])
     if (result.code !== 0) throw new Error(result.stderr || '退出失败')
     toast('已退出登录')
     await refreshSettings()

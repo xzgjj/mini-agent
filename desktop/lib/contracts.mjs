@@ -192,12 +192,12 @@ function assertModelCommand(command, args) {
 }
 
 function assertModelProviderCommand(command, [action, ...rest]) {
-  if (action === 'rm') {
-    const flags = parseFlags(rest, ALLOWED_PROVIDER_FLAGS, 'model provider rm')
-    requireMatch(flags, '--id', PROVIDER, 'model provider rm needs --id <provider>')
+  if (action === 'rm' || action === 'enable') {
+    const flags = parseFlags(rest, ALLOWED_PROVIDER_FLAGS, `model provider ${action}`)
+    requireMatch(flags, '--id', PROVIDER, `model provider ${action} needs --id <provider>`)
     return true
   }
-  if (action !== 'set') throw new TypeError(`${command} provider ${String(action)} not allowed (set|rm)`)
+  if (action !== 'set') throw new TypeError(`${command} provider ${String(action)} not allowed (set|rm|enable)`)
   return assertProviderSet(rest)
 }
 
@@ -207,10 +207,11 @@ function assertProviderSet(rest) {
   requireMatch(flags, '--id', PROVIDER, 'model provider set needs --id <provider>')
   requireMatch(flags, '--base-url', HTTP_URL, 'model provider set needs --base-url <http(s) url>')
   requireMatch(flags, '--model', MODEL_LIST, 'model provider set needs --model <id>[,<id>]')
+  assertOptional(flags, '--api', /^(?:openai-completions|anthropic-messages)$/u, 'invalid --api protocol')
   return true
 }
 
-const ALLOWED_PROVIDER_FLAGS = new Set(['--id', '--base-url', '--model', '--label', '--api-key-env'])
+const ALLOWED_PROVIDER_FLAGS = new Set(['--id', '--base-url', '--model', '--label', '--api-key-env', '--api'])
 
 /** `web status --json` (read) and `web set` with a fixed flag set; no secrets. */
 function assertWebCommand(command, args) {

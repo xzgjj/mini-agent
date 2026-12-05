@@ -1104,6 +1104,18 @@ button { cursor: pointer; }
 
 .account-text strong { font-size: 14px; }
 
+/* 设置页里的按钮默认 100% 宽，会把账号卡的文字挤成一字一行。 */
+.account-card .secondary-btn {
+  width: auto;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0 14px;
+  height: 30px;
+}
+
+.account-text strong,
+.account-text span { overflow-wrap: anywhere; }
+
 .account-text .danger { color: var(--danger, #c0392b); }
 
 .provider-list {

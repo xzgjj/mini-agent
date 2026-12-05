@@ -13,7 +13,7 @@ import type { ModelPreset, ProviderApi, ProviderPreset } from './providers.ts'
 export { BUILTIN_PROVIDERS }
 export type { ModelPreset, ProviderApi, ProviderPreset }
 
-/** One `config.json` provider entry (custom route). */
+/** One `config.json` provider entry (custom route, or a disabled built-in). */
 export interface CustomProviderConfig {
   label?: string
   baseURL?: string
@@ -21,6 +21,8 @@ export interface CustomProviderConfig {
   api?: string
   defaultModel?: string
   models?: { id: string; label?: string; contextWindow?: number; maxTokens?: number }[]
+  /** Built-in rows can be removed from the model page without touching the code catalogue. */
+  disabled?: boolean
 }
 
 /** Unknown/custom models keep the configured cap until a preset says otherwise. */
@@ -32,9 +34,25 @@ const APIS: readonly ProviderApi[] = ['openai-completions', 'anthropic-messages'
 /** Merge built-ins with `providers.<id>` entries; bad shapes fail loudly. */
 export function mergeProviders(custom: Record<string, CustomProviderConfig> | undefined): Record<string, ProviderPreset> {
   const merged: Record<string, ProviderPreset> = { ...BUILTIN_PROVIDERS }
-  for (const [id, entry] of Object.entries(custom ?? {})) merged[id] = customProvider(id, entry)
+  for (const [id, entry] of Object.entries(custom ?? {})) {
+    // 内置厂商只允许一个开关：从模型页移除（deepseek 是置顶行，不能移除）。
+    if (isBuiltin(id)) {
+      if (entry.disabled !== true) {
+        const extra = Object.keys(entry).filter(key => key !== 'disabled')
+        if (extra.length > 0) throw new RuntimeError('CONFIG', `providers.${id} is built in; only "disabled" is allowed (got ${extra.join(', ')})`)
+        continue
+      }
+      if (id === PINNED_PROVIDER) throw new RuntimeError('CONFIG', `provider "${id}" is pinned and cannot be removed`)
+      merged[id] = { ...BUILTIN_PROVIDERS[id]!, disabled: true }
+      continue
+    }
+    merged[id] = customProvider(id, entry)
+  }
   return merged
 }
+
+/** 置顶的默认厂商：唯一不可删除的一条。 */
+export const PINNED_PROVIDER = 'deepseek'
 
 /** Validate and normalize one `providers.<id>` entry; also the write-path guard. */
 export function customProvider(id: string, entry: CustomProviderConfig): ProviderPreset {

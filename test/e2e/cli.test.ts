@@ -241,7 +241,7 @@ it('model list --json 暴露检测状态；自定义 provider 可增删', async 
     assert.deepEqual(after.providers.find(provider => provider.id === 'moonshot'), {
       id: 'moonshot', label: 'moonshot', apiKeyEnv: 'MOONSHOT_API_KEY', api: 'openai-completions',
       baseURL: 'https://api.moonshot.cn/v1',
-      configured: false, source: 'missing', writable: true, custom: true, current: false,
+      configured: false, source: 'missing', writable: true, custom: true, current: false, disabled: false,
       models: [{ id: 'kimi-k2', label: 'kimi-k2', contextWindow: 1_000_000, maxTokens: 256_000, current: false }],
     })
 
@@ -254,6 +254,16 @@ it('model list --json 暴露检测状态；自定义 provider 可增删', async 
 
     const builtinRm = dsh(['model', 'provider', 'rm', '--id', 'deepseek'], { DSH_MIN_HOME: home })
     assert.equal(builtinRm.status, 2)
+
+    // 非置顶的内置厂商可删：写 disabled、离开 model list，但仍在目录里能加回。
+    const openaiRm = dsh(['model', 'provider', 'rm', '--id', 'openai'], { DSH_MIN_HOME: home })
+    assert.equal(openaiRm.status, 0)
+    const hidden = JSON.parse(dsh(['model', 'list', '--json'], { DSH_MIN_HOME: home }).stdout) as { providers: { id: string; disabled?: boolean }[] }
+    assert.equal(hidden.providers.find(provider => provider.id === 'openai')?.disabled, true)
+    const openaiEnable = dsh(['model', 'provider', 'enable', '--id', 'openai'], { DSH_MIN_HOME: home })
+    assert.equal(openaiEnable.status, 0)
+    const back = JSON.parse(dsh(['model', 'list', '--json'], { DSH_MIN_HOME: home }).stdout) as { providers: { id: string; disabled?: boolean }[] }
+    assert.notEqual(back.providers.find(provider => provider.id === 'openai')?.disabled, true)
   } finally {
     await rm(home, { recursive: true, force: true })
   }

@@ -14,7 +14,7 @@ import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
 import type { PermissionMode } from '../runtime/types.ts'
 import { credentialRef, describeCredential, resolveCredential } from './credentials.ts'
 import type { CredentialStatus } from './credentials.ts'
-import { BUILTIN_PROVIDERS, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, customProvider, isBuiltin, mergeProviders } from './catalog.ts'
+import { BUILTIN_PROVIDERS, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, PINNED_PROVIDER, customProvider, isBuiltin, mergeProviders } from './catalog.ts'
 import type { CustomProviderConfig, ModelPreset, ProviderApi, ProviderPreset } from './catalog.ts'
 import { resolveWebConfig } from './web.ts'
 import type { ResolvedWebConfig, WebFileConfig } from './web.ts'
@@ -145,6 +145,7 @@ export interface ModelChoice {
 export function modelChoices(providers: Providers = BUILTIN_PROVIDERS): ModelChoice[] {
   const rows: ModelChoice[] = []
   for (const [provider, preset] of Object.entries(providers)) {
+    if (preset.disabled === true) continue
     const models = preset.models.length > 0 ? preset.models : [{ id: preset.defaultModel, label: preset.defaultModel, contextWindow: DEFAULT_CONTEXT_WINDOW, maxTokens: DEFAULT_MAX_TOKENS }]
     for (const model of models) {
       rows.push({
@@ -199,7 +200,9 @@ export async function loadConfig(overrides: {
 } = {}): Promise<ResolvedConfig> {
   const file = await readFileConfig()
   const providers = mergeProviders(file.providers)
-  const provider = overrides.provider ?? file.model?.provider ?? process.env['DSH_MIN_PROVIDER'] ?? 'deepseek'
+  const requested = overrides.provider ?? file.model?.provider ?? process.env['DSH_MIN_PROVIDER'] ?? PINNED_PROVIDER
+  // 被移除的提供商会留在目录里（可再添加），但当前选择必须回落到置顶的默认厂商。
+  const provider = providers[requested]?.disabled === true ? PINNED_PROVIDER : requested
   const preset = providers[provider]
   const model = overrides.model ?? file.model?.model ?? process.env['DSH_MIN_MODEL'] ?? preset?.defaultModel
   const baseUrl = overrides.baseUrl ?? file.model?.baseUrl ?? process.env['DSH_MIN_BASE_URL'] ?? preset?.baseURL
@@ -362,16 +365,35 @@ export async function saveProvider(entry: CustomProviderConfig & { id: string },
   await writeConfig(home, { ...current, providers })
 }
 
-/** Remove one custom provider; its selection falls back to deepseek. */
+/**
+ * Remove a provider from the model page.
+ *
+ * `deepseek` is the pinned fallback and never removable. Other built-ins stay in
+ * the code catalogue, so removal writes `{ disabled: true }`; custom rows are
+ * deleted outright. Both remain one click away in the add-provider catalogue.
+ */
 export async function removeProvider(id: string, home = homeDir()): Promise<void> {
-  if (isBuiltin(id)) throw new RuntimeError('CONFIG', `provider "${id}" is built in and cannot be removed`)
+  if (id === PINNED_PROVIDER) throw new RuntimeError('CONFIG', `provider "${id}" is pinned and cannot be removed`)
   const current = await readFileConfig(home)
-  if (current.providers?.[id] === undefined) throw new RuntimeError('CONFIG', `provider "${id}" is not configured`)
+  const providers = { ...current.providers }
+  if (isBuiltin(id)) providers[id] = { disabled: true }
+  else {
+    if (providers[id] === undefined) throw new RuntimeError('CONFIG', `provider "${id}" is not configured`)
+    delete providers[id]
+  }
+  const next = { ...current, providers }
+  if (current.model?.provider === id) next.model = { ...current.model, provider: PINNED_PROVIDER, model: undefined, baseUrl: undefined }
+  await writeConfig(home, next)
+}
+
+/** Re-add a built-in that was removed from the model page. */
+export async function enableProvider(id: string, home = homeDir()): Promise<void> {
+  if (!isBuiltin(id)) throw new RuntimeError('CONFIG', `provider "${id}" is not built in; use "provider set"`)
+  const current = await readFileConfig(home)
+  if (current.providers?.[id] === undefined) return
   const providers = { ...current.providers }
   delete providers[id]
-  const next = { ...current, providers }
-  if (current.model?.provider === id) next.model = { ...current.model, provider: 'deepseek', model: undefined, baseUrl: undefined }
-  await writeConfig(home, next)
+  await writeConfig(home, { ...current, providers })
 }
 
 /** Parse and validate MCP entries; malformed config fails loudly, never half-works. */

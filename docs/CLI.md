@@ -57,11 +57,15 @@
 | `contract` | `contract [--json]` | 错误码/事件闭集合 |
 | `help` / `version` | — | 帮助与版本 |
 
-`model provider set` 参数：`--id <provider>`（`^[a-z][a-z0-9-]{1,30}$`，内置 id 拒绝重定义）、`--base-url <绝对 URL>`、`--model <id>[,<id>…]`，可选 `--label`、`--api-key-env`、`--api <openai-completions|anthropic-messages>`（默认 OpenAI 兼容）。写进 `config.json` 的 `providers.<id>`；`model provider rm --id <provider>` 只删自定义项，删当前选中时回落到 `deepseek`。密钥不走 argv，仍用 `login`；provider 条目里出现 `apiKey`/`token`/`secret` 之类字段会被拒绝写入。
+`model provider set` 参数：`--id <provider>`（`^[a-z][a-z0-9-]{1,30}$`，内置 id 拒绝重定义）、`--base-url <绝对 URL>`、`--model <id>[,<id>…]`，可选 `--label`、`--api-key-env`、`--api <openai-completions|anthropic-messages>`（默认 OpenAI 兼容）。写进 `config.json` 的 `providers.<id>`。
 
-`model list --json` 输出检测状态（桌面设置页同源）：`current`（provider/model/modelLabel/baseUrl/contextWindow/contextWindowLimit/maxTokens/reasoning）+ `providers[]`（id/label/apiKeyEnv/api/baseURL/configured/source/writable/custom/current/models[]），凭据只报状态与来源，不出现明文。
+`model provider rm --id <provider>`：置顶的 `deepseek` 拒绝删除；其它内置厂商写 `providers.<id> = { disabled: true }`，从模型页与 `modelChoices` 消失，但仍长期留在「添加模型提供商」目录里；自定义厂商直接删条目；删的是当前选中时回落到 `deepseek`。`model provider enable --id <provider>` 恢复被移除的内置厂商（删除那条 `disabled` 记录），加回后再配 key 即可用。密钥不走 argv，仍用 `login`；provider 条目里出现 `apiKey`/`token`/`secret` 之类字段会被拒绝写入。
+
+`model list --json` 输出检测状态（桌面设置页同源）：`current`（provider/model/modelLabel/baseUrl/contextWindow/contextWindowLimit/maxTokens/reasoning）+ `providers[]`（id/label/apiKeyEnv/api/baseURL/configured/source/writable/custom/current/disabled/models[]），凭据只报状态与来源，不出现明文。
 
 `web set` 参数：`--search-provider <id>`、`--fetch-provider <id>`、`--search-max-results <n>`、`--count <n>`（API 结果数 1–50）、`--base-url <URL>`。写入 `config.json` 的 `web.*`，与 DSH 同名同义。
+
+回合账本：每回合结束会向会话 JSONL 追加一行 `{"type":"turn-stats","stats":{...}}`（轮次、步、工具、四桶 usage、计时）。`sessions show` 保持纯文本；需要账本的程序走 RPC：`initialize` / `session.load` / `session.trace` 都返回 `turns`，流式期间还会收到 `turn-stats` 事件（步结束为部分快照 `final:false`，回合结束为终稿）。没有 usage 的回合如实留空，不估算。
 
 ## 3 配置加载
 
@@ -149,7 +153,11 @@ dsh-min context reset
 dsh-min model provider set --id moonshot --base-url https://api.moonshot.cn/v1 --model kimi-k2,kimi-k2-turbo
 echo "sk-..." | dsh-min login --provider moonshot
 dsh-min model set moonshot/kimi-k2
-dsh-min model provider rm --id moonshot
+dsh-min model provider rm --id moonshot      # 非置顶厂商可移除，仍在添加目录里
+dsh-min model provider enable --id moonshot  # 恢复移除的内置厂商
+
+# 账号：只是一个账号，不绑定模型，不登录也能用
+echo "任意账号凭据" | dsh-min login --provider account
 
 # 联网（默认服务端搜索 + 本地抓取）
 dsh-min web status

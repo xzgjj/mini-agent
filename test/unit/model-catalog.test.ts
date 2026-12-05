@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BUILTIN_PROVIDERS, mergeProviders } from '../../src/settings/catalog.ts'
-import { loadConfig } from '../../src/settings/config.ts'
+import { enableProvider, loadConfig, modelChoices, removeProvider } from '../../src/settings/config.ts'
 import { describeModelState } from '../../src/settings/model-state.ts'
 import { chatEndpoint } from '../../src/runtime/provider.ts'
 
@@ -111,3 +111,48 @@ test('检测状态：按凭据层报告 configured，并在当前 provider/模�
   }
 })
 
+
+test('移除：非置顶内置写 disabled 并从模型页消失，加回即恢复', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-remove-'))
+  const original = process.env['DSH_MIN_HOME']
+  process.env['DSH_MIN_HOME'] = home
+  try {
+    await writeFile(join(home, 'config.json'), JSON.stringify({ model: { provider: 'openai', model: 'gpt-5.2-chat-latest' } }), 'utf8')
+    await removeProvider('openai')
+    const removed = await loadConfig()
+    assert.equal(removed.providers['openai']?.disabled, true)
+    assert.equal(removed.model.provider, 'deepseek', '删掉当前厂商要回落到置顶 deepseek')
+    assert.ok(modelChoices(removed.providers).every(choice => choice.provider !== 'openai'))
+    const state = await describeModelState(removed)
+    assert.equal(state.providers.find(provider => provider.id === 'openai')?.disabled, true)
+
+    await enableProvider('openai')
+    const restored = await loadConfig()
+    assert.notEqual(restored.providers['openai']?.disabled, true)
+    assert.ok(modelChoices(restored.providers).some(choice => choice.provider === 'openai'))
+  } finally {
+    if (original === undefined) delete process.env['DSH_MIN_HOME']
+    else process.env['DSH_MIN_HOME'] = original
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('移除：置顶 deepseek 拒绝删除，自定义厂商直接删条目', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-pinned-'))
+  const original = process.env['DSH_MIN_HOME']
+  process.env['DSH_MIN_HOME'] = home
+  try {
+    await writeFile(join(home, 'config.json'), JSON.stringify({
+      providers: { proxy: { baseURL: 'https://proxy.test', models: [{ id: 'a' }] } },
+    }), 'utf8')
+    await assert.rejects(removeProvider('deepseek'), /pinned/u)
+    await removeProvider('proxy')
+    const config = await loadConfig()
+    assert.equal(config.providers['proxy'], undefined)
+    await assert.rejects(removeProvider('proxy'), /not configured/u)
+  } finally {
+    if (original === undefined) delete process.env['DSH_MIN_HOME']
+    else process.env['DSH_MIN_HOME'] = original
+    await rm(home, { recursive: true, force: true })
+  }
+})

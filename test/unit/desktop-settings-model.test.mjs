@@ -52,12 +52,19 @@ describe('切换下拉', () => {
     assert.deepEqual(Model.switchableModels(null, null).models, [])
     assert.deepEqual(Model.switchableModels([null, { id: 'x', configured: true }], null).models, [])
   })
+  it('被移除的提供商即使是自定义也不出现在切换清单', () => {
+    const disabled = [...providers, { id: 'zai', label: 'Z.AI', configured: true, custom: false, disabled: true, models: [{ id: 'glm-4.6', label: 'GLM' }] }]
+    const result = Model.switchableModels(disabled, { provider: 'deepseek', model: 'v4' })
+    assert.ok(result.models.every(item => !item.value.startsWith('zai/')))
+  })
 })
 
 describe('删除', () => {
-  it('只有自定义提供商可删', () => {
+  it('只有置顶 deepseek 与已移除的行不可删，其它内置和自定义都可删', () => {
     assert.equal(Model.removable(providers[0]), false)
+    assert.equal(Model.removable(providers[1]), true)
     assert.equal(Model.removable(providers[2]), true)
+    assert.equal(Model.removable({ id: 'zai', custom: false, disabled: true }), false)
     assert.equal(Model.removable(null), false)
   })
 

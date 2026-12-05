@@ -13,6 +13,7 @@ import {
   clearContextWindow,
   configPath,
   describeApiKey,
+  enableProvider,
   homeDir,
   loadConfig,
   modelChoices,
@@ -185,10 +186,17 @@ async function modelProviderCommand(parsed: ParsedArgs): Promise<number> {
     const id = textFlag(parsed, 'id')
     if (id === null) throw new RuntimeError('CONFIG', 'model provider rm needs --id')
     await removeProvider(id)
-    process.stdout.write(`已删除提供方 ${id}\n`)
+    process.stdout.write(`已从模型页移除 ${id}（仍可在「添加模型提供商」里重新加回）\n`)
     return 0
   }
-  throw new RuntimeError('CONFIG', `unknown model provider action: ${action} (set|rm)`)
+  if (action === 'enable') {
+    const id = textFlag(parsed, 'id')
+    if (id === null) throw new RuntimeError('CONFIG', 'model provider enable needs --id')
+    await enableProvider(id)
+    process.stdout.write(`已恢复 ${id}\n`)
+    return 0
+  }
+  throw new RuntimeError('CONFIG', `unknown model provider action: ${action} (set|rm|enable)`)
 }
 
 /** `context [show|set <tokens>|reset]` — one manual context ceiling. */

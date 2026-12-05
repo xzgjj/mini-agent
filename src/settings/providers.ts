@@ -34,6 +34,8 @@ export interface ProviderPreset {
   models: ModelPreset[]
   /** Custom providers can be removed; built-ins cannot. */
   custom: boolean
+  /** Removed from the model page, still offered by the add-provider catalogue. */
+  disabled?: boolean
 }
 
 export const BUILTIN_PROVIDERS: Readonly<Record<string, ProviderPreset>> = {

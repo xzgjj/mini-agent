@@ -29,6 +29,7 @@ interface ProviderState {
   source: string
   writable: boolean
   custom: boolean
+  disabled: boolean
   current: boolean
   models: ProviderModelState[]
 }
@@ -62,6 +63,7 @@ export async function describeModelState(config: ResolvedConfig): Promise<ModelS
       source: credential.source,
       writable: credential.writable,
       custom: preset.custom,
+      disabled: preset.disabled === true,
       current: preset.id === config.model.provider,
       models: modelRows(preset, config),
     })
