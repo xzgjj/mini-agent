@@ -8,6 +8,7 @@
  * (the 0.4 bug that hid the input line).
  */
 import { displayWidth, truncate, wrap } from './width.ts'
+import { formatMarkdown } from './markdown.ts'
 
 export type EntryRole = 'user' | 'assistant' | 'tool' | 'system'
 
@@ -56,12 +57,15 @@ const CYAN = '\u001B[36m'
 
 /** Render one committed message for scrollback. */
 export function formatEntry(entry: TuiEntry, width: number): string[] {
-  const body = wrap(entry.text, Math.max(1, width - 2))
+  const inner = Math.max(1, width - 2)
+  if (entry.role === 'assistant') {
+    // 回答走 Markdown：标题加粗、列表换符、代码块加语言条，正文仍是等宽行。
+    return formatMarkdown(entry.text, inner).map((line, index) => `${index === 0 ? `${BOLD}⏺${RESET} ` : '  '}${line}`)
+  }
+  const body = wrap(entry.text, inner)
   switch (entry.role) {
     case 'user':
       return body.map((line, index) => `${CYAN}${index === 0 ? '› ' : '  '}${line}${RESET}`)
-    case 'assistant':
-      return body.map((line, index) => `${index === 0 ? `${BOLD}⏺${RESET} ` : '  '}${line}`)
     case 'tool':
       return [`${DIM}  ⎿ ${truncate(entry.text, Math.max(1, width - 4))}${RESET}`]
     case 'system':

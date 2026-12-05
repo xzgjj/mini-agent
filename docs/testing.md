@@ -181,6 +181,7 @@ node --test test/integration/
 | 选区复制 | `test/e2e/desktop-copy.test.mjs` | e2e | 选中回答文本后浮层出现且落在内容区、Esc 只收起浮层、点击后标签变「已复制」、系统剪贴板等于选中文本；默认跳过 |
 | 打包白名单 | `test/unit/desktop-package-files.test.mjs` | unit | 主进程/preload 的相对导入都在 `build.files` 内且有实体、`index.html` 引用的 renderer 资源可被覆盖、`lib/**` 与根目录脚本的 glob 语义 |
 | 打包版复制 | `test/e2e/desktop-packaged.test.mjs` | e2e | 直接跑 `release/win-unpacked/mini-agent.exe`：回答按钮与选区胶囊在**打包产物里**生效、写入系统剪贴板；需先 `npm run dist` 且 `DESKTOP_E2E_PACKAGED=1` |
+| 打包版渲染 | 同上文件第 3 条 | e2e | 同一个 exe 里答一段带标题/列表/表格/代码的 Markdown：定稿后 h2、`li`、表头、单元格、`python` 语言条、语法 token 全部就位，气泡不残留 `**`，代码卡复制写入剪贴板 |
 
 ## P12 回答 Markdown 渲染（对齐 DSH MarkdownText）
 
@@ -190,3 +191,4 @@ node --test test/integration/
 | 行内语法 | `test/unit/desktop-markdown.test.mjs` | unit | 中文紧邻加粗闭合、行内码保护 `**`、裸 HTML 转义、链接/图片协议白名单、斜体删除线、行尾硬换行 |
 | 代码着色 | `test/unit/desktop-markdown.test.mjs` | unit | python 五类 token、未知语言原样转义、`__proto__`/`constructor` 语言名不命中原型、空代码块 |
 | 桌面渲染 | `test/e2e/desktop-markdown.test.mjs` | e2e | 假 SSE 回一段带标题/加粗/列表/表格/代码的回答：DOM 落地、定稿后有 token、气泡保留原文、渲染结果无 `**` 残留、代码卡复制写入系统剪贴板；默认跳过 |
+| 终端渲染 | `test/unit/tui-markdown.test.ts` | unit | 纯文本走 `wrap` 原路、标题去井号加粗、`- `→`•`、`[x]`→`☑`、代码块语言条与竖线正文且不解析行内、行内粗体/行内码上色不留标记、表格拼竖线丢分隔行、CJK 折行不超宽、引用与分隔线形态 |
