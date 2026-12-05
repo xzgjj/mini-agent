@@ -114,8 +114,6 @@
       button.dataset.turn = String(item.turn)
       button.style.top = `${String(rail.markTop(index))}px`
       button.setAttribute('aria-label', labels.jump(item.turn))
-      button.setAttribute('aria-setsize', String(items.length))
-      button.setAttribute('aria-posinset', String(index + 1))
       button.addEventListener('pointermove', () => showPreview(item.turn))
       button.addEventListener('focus', () => showPreview(item.turn))
       button.addEventListener('blur', () => hidePreview())
