@@ -155,6 +155,14 @@ async function runSmoke() {
     })()`)
     await delay(5000)
   }
+  if (process.env.DESKTOP_SMOKE_SETTINGS === '1' && win !== null) {
+    await win.webContents.executeJavaScript(`document.getElementById('open-settings').click()`)
+    await delay(900)
+    if (process.env.DESKTOP_SMOKE_ADD_PROVIDER === '1') {
+      await win.webContents.executeJavaScript(`document.getElementById('open-provider').click()`)
+      await delay(400)
+    }
+  }
   await finishSmoke()
 }
 
@@ -178,6 +186,25 @@ async function probeUi() {
       visible: !document.getElementById('composer-menu').hidden,
       title: document.getElementById('composer-menu-title').textContent,
       items: [...document.querySelectorAll('.composer-menu-item')].map(node => node.textContent)
+    },
+    settings: {
+      open: !document.getElementById('settings').hidden,
+      current: document.getElementById('model-current').textContent,
+      context: document.getElementById('context-state').textContent,
+      providers: [...document.querySelectorAll('.provider-row')].map(node => ({
+        name: node.querySelector('strong')?.textContent ?? '',
+        meta: node.querySelector('.muted')?.textContent ?? '',
+        missing: Boolean(node.querySelector('.status-dot.is-missing')),
+        removable: node.querySelectorAll('.mini-btn').length > 1
+      })),
+      webHint: document.getElementById('web-hint').textContent,
+      webSearch: document.getElementById('web-search-provider').value,
+      webFetch: document.getElementById('web-fetch-provider').value,
+      dialog: {
+        visible: !document.getElementById('provider-dialog').hidden,
+        title: document.getElementById('provider-title').textContent,
+        tab: document.querySelector('#provider-dialog [data-tab].is-active')?.dataset.tab ?? ''
+      }
     }
   }))()`)
 }
@@ -321,11 +348,15 @@ async function appState() {
 }
 
 async function settingsState() {
-  const doctor = await cli.run('doctor', ['--json'])
-  const models = await cli.run('model', ['list'])
+  const [doctor, model, web] = await Promise.all([
+    cli.run('doctor', ['--json']),
+    cli.run('model', ['list', '--json']),
+    cli.run('web', ['status', '--json'])
+  ])
   return {
     doctor: doctor.code === 0 ? normalizeDoctor(parseJson(doctor.stdout)) : {},
-    models: models.stdout,
+    model: model.code === 0 ? parseJson(model.stdout) : null,
+    web: web.code === 0 ? parseJson(web.stdout) : null,
     sessions: await listSessions(),
     workspace,
     theme: themeState()

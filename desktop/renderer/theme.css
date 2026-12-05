@@ -839,6 +839,86 @@ button { cursor: pointer; }
 
 .ghost-btn:hover { background: var(--btn-hover); border-color: var(--accent-ink); color: var(--ink-strong); }
 
+.provider-list { display: grid; gap: 6px; }
+
+.provider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-solid);
+}
+
+.provider-row .status-dot { flex: 0 0 auto; }
+
+.provider-text { display: grid; gap: 2px; min-width: 0; flex: 1; font-size: 11px; }
+
+.provider-text strong { font-weight: 600; color: var(--ink); }
+.provider-text .muted { font-size: 10px; color: var(--muted-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.mini-btn {
+  flex: 0 0 auto;
+  border: 1px solid var(--btn-border);
+  background: var(--btn-bg);
+  color: var(--btn-ink);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 10.5px;
+}
+
+.mini-btn:hover { background: var(--btn-hover); border-color: var(--accent-ink); }
+.mini-btn.danger { color: var(--danger); border-color: rgba(194, 91, 91, 0.32); }
+.mini-btn.danger:hover { background: rgba(194, 91, 91, 0.08); border-color: var(--danger); }
+
+.modal {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(20, 32, 48, 0.28);
+  backdrop-filter: blur(3px);
+  z-index: 30;
+}
+
+.modal[hidden] { display: none; }
+
+.modal-card {
+  width: min(420px, calc(100vw - 40px));
+  max-height: calc(100vh - 80px);
+  overflow: auto;
+  display: grid;
+  gap: 10px;
+  padding: 18px;
+  border-radius: 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-solid);
+  box-shadow: var(--shadow);
+}
+
+.modal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.modal-head h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
+
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; }
+
+.tab {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 7px;
+  padding: 6px 4px;
+  font-size: 11px;
+}
+
+.tab.is-active { border-color: var(--accent-ink); color: var(--ink-strong); font-weight: 600; background: var(--btn-bg); }
+
+.tab-panel { display: grid; gap: 2px; }
+.tab-panel[hidden] { display: none; }
+
+.modal-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+.modal-foot .primary-btn, .modal-foot .secondary-btn { width: auto; margin: 0; padding: 0 16px; height: 32px; }
+
 .drawer-foot {
   display: flex;
   justify-content: space-between;

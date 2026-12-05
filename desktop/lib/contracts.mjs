@@ -106,7 +106,9 @@ const READ_COMMANDS = Object.freeze([
   ['doctor', '--json'],
   ['contract', '--json'],
   ['tools'],
-  ['update', '--check']
+  ['update', '--check'],
+  ['model', 'list', '--json'],
+  ['web', 'status', '--json']
 ])
 
 const PROVIDER = /^[a-z][a-z0-9-]{1,30}$/
@@ -120,6 +122,7 @@ export function assertCliRun(command, args) {
   if (isReadCommand(command, args)) return
   if (assertSessionCommand(command, args)) return
   if (assertModelCommand(command, args)) return
+  if (assertWebCommand(command, args)) return
   if (command === 'logout' && args.length === 0) return
   throw new TypeError(`cli command not allowed: ${command} ${args.join(' ')}`.trim())
 }
@@ -140,12 +143,81 @@ function assertSessionCommand(command, args) {
   return false
 }
 
+const MODEL_REF = /^[a-z][a-z0-9-]+\/[a-z0-9._-]{1,60}$/i
+const MODEL_LIST = /^[a-z0-9._-]{1,60}(,[a-z0-9._-]{1,60})*$/i
+
 function assertModelCommand(command, args) {
   if (command !== 'model') return false
-  if (args[0] === 'list' && args.length === 1) return true
-  if (args[0] === 'show' && args.length === 1) return true
-  return args[0] === 'set' && args.length === 2 && /^[a-z][a-z0-9-]+\/[a-z0-9._-]{1,60}$/i.test(args[1])
+  if ((args[0] === 'list' || args[0] === 'show') && args.length === 1) return true
+  if (args[0] === 'provider') return assertModelProviderCommand(command, args.slice(1))
+  return args[0] === 'set' && args.length === 2 && MODEL_REF.test(args[1])
 }
+
+function assertModelProviderCommand(command, [action, ...rest]) {
+  if (action === 'rm') {
+    const flags = parseFlags(rest, ALLOWED_PROVIDER_FLAGS, 'model provider rm')
+    requireMatch(flags, '--id', PROVIDER, 'model provider rm needs --id <provider>')
+    return true
+  }
+  if (action !== 'set') throw new TypeError(`${command} provider ${String(action)} not allowed (set|rm)`)
+  return assertProviderSet(rest)
+}
+
+/** `model provider set --id <p> --base-url <url> --model <a,b>`; no key here. */
+function assertProviderSet(rest) {
+  const flags = parseFlags(rest, ALLOWED_PROVIDER_FLAGS, 'model provider set')
+  requireMatch(flags, '--id', PROVIDER, 'model provider set needs --id <provider>')
+  requireMatch(flags, '--base-url', HTTP_URL, 'model provider set needs --base-url <http(s) url>')
+  requireMatch(flags, '--model', MODEL_LIST, 'model provider set needs --model <id>[,<id>]')
+  return true
+}
+
+const ALLOWED_PROVIDER_FLAGS = new Set(['--id', '--base-url', '--model', '--label', '--api-key-env'])
+
+/** `web status --json` (read) and `web set` with a fixed flag set; no secrets. */
+function assertWebCommand(command, args) {
+  if (command !== 'web') return false
+  if (args[0] === 'status' && args.length === 2 && args[1] === '--json') return true
+  if (args[0] !== 'set') return false
+  const flags = parseFlags(args.slice(1), ALLOWED_WEB_FLAGS, 'web set')
+  assertOptional(flags, '--search-provider', PROVIDER, 'invalid provider')
+  assertOptional(flags, '--fetch-provider', PROVIDER, 'invalid provider')
+  assertOptional(flags, '--search-max-results', INTEGER, '--search-max-results must be a positive integer')
+  assertOptional(flags, '--count', INTEGER, '--count must be a positive integer')
+  assertOptional(flags, '--base-url', HTTP_URL, '--base-url must be an http(s) URL')
+  return true
+}
+
+const ALLOWED_WEB_FLAGS = new Set(['--search-provider', '--fetch-provider', '--search-max-results', '--count', '--base-url'])
+const INTEGER = /^\d{1,4}$/
+
+/** Flag/value pairs -> Map; rejects unknown flags and odd tails. */
+function parseFlags(rest, allowed, label) {
+  if (rest.length === 0 || rest.length % 2 !== 0) throw new TypeError(`${label} needs flag/value pairs`)
+  const flags = new Map()
+  for (let index = 0; index < rest.length; index += 2) {
+    const name = rest[index]
+    const value = rest[index + 1]
+    if (typeof name !== 'string' || typeof value !== 'string' || !allowed.has(name)) {
+      throw new TypeError(`${label} flag not allowed: ${String(name)}`)
+    }
+    flags.set(name, value)
+  }
+  return flags
+}
+
+function requireMatch(flags, name, pattern, message) {
+  const value = flags.get(name)
+  if (typeof value !== 'string' || !pattern.test(value)) throw new TypeError(message)
+  return value
+}
+
+function assertOptional(flags, name, pattern, message) {
+  const value = flags.get(name)
+  if (value !== undefined && !pattern.test(value)) throw new TypeError(`${message}: ${value}`)
+}
+
+const HTTP_URL = /^https?:\/\/[^\s]+$/i
 
 /** Login status is read-only; the key itself goes through stdin, never argv. */
 export function assertLoginStatus(provider) {

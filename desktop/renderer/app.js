@@ -15,6 +15,7 @@ let state = Chat.emptyState()
 let sessions = []
 let workspaces = []
 let settings = null
+let dialogProvider = null
 let workspace = ''
 let frame = null
 let traceVisible = false
@@ -844,8 +845,8 @@ async function refreshSettings() {
 function renderSettings(data) {
   const doctor = data.doctor ?? {}
   applyDoctorView(doctor)
-  fillModels(data.models)
-  selectProvider(doctor.provider)
+  renderModelSettings(data.model)
+  renderWebSettings(data.web)
   if (state.permission === 'ask' && typeof doctor.permission === 'string') state.permission = doctor.permission
   markPermission()
 }
@@ -862,23 +863,206 @@ function applyDoctorView(doctor) {
   $('drawer-version').textContent = `mini-agent ${doctor.version || ''}`.trim()
 }
 
-function fillModels(raw) {
-  const select = $('model-select')
-  const rows = String(raw ?? '').split(/\r?\n/).map(line => line.trim().split(/\s+/)).filter(parts => parts.length >= 3)
-  select.replaceChildren()
-  for (const [provider, model] of rows) {
-    const option = document.createElement('option')
-    option.value = `${provider}/${model}`
-    option.textContent = `${provider}/${model}`
-    select.append(option)
-  }
-  if (settings?.doctor?.model !== undefined) select.value = `${settings.doctor.provider}/${settings.doctor.model}`
+function renderModelSettings(model) {
+  const state_ = model !== null && typeof model === 'object' ? model : null
+  const providers = Array.isArray(state_?.providers) ? state_.providers : []
+  const current = state_?.current ?? {}
+  $('model-current').textContent = current.model === undefined
+    ? '未配置'
+    : `${current.provider}/${current.modelLabel ?? current.model}`
+  $('context-state').textContent = Number(current.contextWindow) > 0
+    ? `${formatWindow(current.contextWindow)} · 输出 ${formatWindow(current.maxTokens)}`
+    : '—'
+
+  $('provider-list').replaceChildren(...providers.map(providerRow))
+  fillLoginSelect(providers, current.provider)
+  fillModelSelect(providers, current)
+  const catalog = $('catalog-provider')
+  catalog.replaceChildren(...providers.filter(provider => !provider.custom).map(provider => option(
+    provider.id,
+    `${provider.label}（${provider.apiKeyEnv}）`
+  )))
 }
 
-function selectProvider(provider) {
-  if (typeof provider !== 'string' || provider === '') return
+function option(value, label) {
+  const element = document.createElement('option')
+  element.value = value
+  element.textContent = label
+  return element
+}
+
+function fillLoginSelect(providers, currentProvider) {
   const select = $('provider')
-  if ([...select.options].some(option => option.value === provider)) select.value = provider
+  select.replaceChildren(...providers.map(provider => option(
+    provider.id,
+    `${provider.label}${provider.configured ? ' · 已配置' : ' · 缺 key'}`
+  )))
+  if (typeof currentProvider === 'string') select.value = currentProvider
+}
+
+function fillModelSelect(providers, current) {
+  const select = $('model-select')
+  const rows = providers.flatMap(provider => (provider.models ?? []).map(item => option(
+    `${provider.id}/${item.id}`,
+    `${provider.label} / ${item.label}${item.current ? '（当前）' : ''}`
+  )))
+  select.replaceChildren(...rows)
+  if (typeof current.model === 'string') select.value = `${current.provider}/${current.model}`
+}
+
+function formatWindow(tokens) {
+  const value = Number(tokens)
+  if (!Number.isFinite(value) || value <= 0) return '—'
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
+  if (value >= 1_000) return `${Math.round(value / 1_000)}K`
+  return String(value)
+}
+
+function providerRow(provider) {
+  const row = document.createElement('div')
+  row.className = 'provider-row'
+  const dot = document.createElement('span')
+  dot.className = `status-dot${provider.configured ? '' : ' is-missing'}`
+  dot.title = provider.configured ? `凭据来源：${provider.source}` : '未检测到凭据'
+  const text = document.createElement('div')
+  text.className = 'provider-text'
+  const name = document.createElement('strong')
+  name.textContent = provider.label
+  const meta = document.createElement('span')
+  meta.className = 'muted'
+  const status = provider.configured ? `已配置（${provider.source}）` : '未检测到环境变量'
+  meta.textContent = `${provider.id} · ${provider.apiKeyEnv} · ${status}${provider.current ? ' · 当前' : ''}`
+  text.append(name, meta)
+  row.append(dot, text)
+  const edit = document.createElement('button')
+  edit.type = 'button'
+  edit.className = 'mini-btn'
+  edit.textContent = '编辑'
+  edit.addEventListener('click', () => openProviderDialog(provider))
+  row.append(edit)
+  if (provider.custom === true) {
+    const remove = document.createElement('button')
+    remove.type = 'button'
+    remove.className = 'mini-btn danger'
+    remove.textContent = '删除'
+    remove.addEventListener('click', () => void removeProvider(provider.id))
+    row.append(remove)
+  }
+  return row
+}
+
+function renderWebSettings(web) {
+  const payload = web !== null && typeof web === 'object' ? web : {}
+  const selection = payload.selection ?? {}
+  if (typeof selection.searchProvider === 'string') $('web-search-provider').value = selection.searchProvider
+  if (typeof selection.fetchProvider === 'string') $('web-fetch-provider').value = selection.fetchProvider
+  const sources = payload.limits?.searchMaxResults
+  if (Number.isInteger(sources)) $('web-count').value = String(sources)
+  $('web-hint').textContent = [
+    describeWebProvider(payload.providers?.search, selection.searchProvider, '搜索'),
+    describeWebProvider(payload.providers?.fetch, selection.fetchProvider, '抓取'),
+    payload.deepseekApi?.baseURL === undefined ? '' : `API：${payload.deepseekApi.baseURL}`
+  ].filter(Boolean).join(' · ')
+}
+
+function describeWebProvider(providers, id, label) {
+  const provider = (Array.isArray(providers) ? providers : []).find(item => item.id === id)
+  if (provider === undefined) return `${label}：未知`
+  return provider.available ? `${label}：ready` : `${label}：不可用（${provider.detail ?? '未配置'}）`
+}
+
+function openProviderDialog(provider) {
+  dialogProvider = provider ?? null
+  $('provider-title').textContent = provider === undefined ? '添加模型提供商' : `编辑模型提供商 · ${provider.label}`
+  $('provider-key').value = ''
+  const custom = provider?.custom === true
+  setProviderTab(custom ? 'custom' : 'catalog')
+  fillCustomFields(provider, custom)
+  if (!custom && typeof provider?.id === 'string') $('catalog-provider').value = provider.id
+  $('provider-env').textContent = providerEnvHint(provider)
+  $('provider-dialog').hidden = false
+  $('provider-key').focus()
+}
+
+function fillCustomFields(provider, custom) {
+  $('custom-id').value = custom ? provider.id : ''
+  $('custom-id').readOnly = custom
+  $('custom-base-url').value = custom ? String(provider.baseURL ?? '') : ''
+  $('custom-models').value = custom ? (provider.models ?? []).map(model => model.id).join(',') : ''
+}
+
+function providerEnvHint(provider) {
+  if (provider === undefined) return '内置提供商的 key 走环境变量；自定义 provider 默认用 <ID 大写>_API_KEY。'
+  const status = provider.configured ? `已配置（${provider.source}）` : '未检测到'
+  return `${provider.apiKeyEnv}：${status}`
+}
+
+function closeProviderDialog() {
+  dialogProvider = null
+  $('provider-dialog').hidden = true
+  $('provider-key').value = ''
+}
+
+function setProviderTab(name) {
+  for (const tab of $('provider-dialog').querySelectorAll('[data-tab]')) {
+    tab.classList.toggle('is-active', tab.dataset.tab === name)
+  }
+  for (const panel of $('provider-dialog').querySelectorAll('[data-panel]')) {
+    panel.hidden = panel.dataset.panel !== name
+  }
+}
+
+function currentProviderTab() {
+  return $('provider-dialog').querySelector('[data-tab].is-active')?.dataset.tab ?? 'catalog'
+}
+
+async function submitProvider(event) {
+  event.preventDefault()
+  if (!guardIdle('模型提供商')) return
+  try {
+    if (currentProviderTab() === 'custom') await saveCustomProvider()
+    else await saveCatalogKey()
+    closeProviderDialog()
+    toast('模型提供商已更新')
+    await refreshSettings()
+    await startAgent({ session: state.session, newSession: false })
+  } catch (error) {
+    toast(`模型提供商：${errorText(error)}`, true)
+  }
+}
+
+async function saveCustomProvider() {
+  const key = $('provider-key').value.trim()
+  const id = dialogProvider?.custom === true ? dialogProvider.id : $('custom-id').value.trim()
+  const baseUrl = $('custom-base-url').value.trim()
+  const models = $('custom-models').value.split(',').map(item => item.trim()).filter(Boolean)
+  if (id === '' || baseUrl === '' || models.length === 0) throw new Error('ID、Base URL、模型都不能为空')
+  const result = await api.cli.run('model', ['provider', 'set', '--id', id, '--base-url', baseUrl, '--model', models.join(',')])
+  if (result.code !== 0) throw new Error(result.stderr || '保存失败')
+  if (key !== '') await writeKey(id, key)
+}
+
+async function saveCatalogKey() {
+  const key = $('provider-key').value.trim()
+  if (key !== '') await writeKey($('catalog-provider').value, key)
+}
+
+async function removeProvider(id) {
+  if (!guardIdle('删除模型提供商')) return
+  try {
+    const result = await api.cli.run('model', ['provider', 'rm', '--id', id])
+    if (result.code !== 0) throw new Error(result.stderr || '删除失败')
+    toast(`已删除 ${id}`)
+    await refreshSettings()
+    await startAgent({ session: state.session, newSession: false })
+  } catch (error) {
+    toast(`删除失败：${errorText(error)}`, true)
+  }
+}
+
+async function writeKey(provider, key) {
+  const result = await api.cli.login(provider, key)
+  if (result.code !== 0) throw new Error(result.stderr || '登录失败')
 }
 
 function markPermission() {
@@ -899,14 +1083,40 @@ async function saveKey() {
   const button = $('save-key')
   button.disabled = true
   try {
-    const result = await api.cli.login(provider, key)
-    if (result.code !== 0) throw new Error(result.stderr || '登录失败')
+    await writeKey(provider, key)
     $('api-key').value = ''
     toast('已写入共享凭据')
     await refreshSettings()
     await startAgent({ session: state.session, newSession: false })
   } catch (error) {
     toast(`登录失败：${errorText(error)}`, true)
+  } finally {
+    button.disabled = false
+  }
+}
+
+async function saveWeb() {
+  if (!guardIdle('联网设置')) return
+  const count = Number($('web-count').value)
+  if (!Number.isInteger(count) || count < 1 || count > 50) {
+    toast('每次结果数需为 1–50 的整数', true)
+    return
+  }
+  const button = $('save-web')
+  button.disabled = true
+  try {
+    const result = await api.cli.run('web', [
+      'set',
+      '--search-provider', $('web-search-provider').value,
+      '--fetch-provider', $('web-fetch-provider').value,
+      '--search-max-results', String(count)
+    ])
+    if (result.code !== 0) throw new Error(result.stderr || '保存失败')
+    toast('联网设置已保存')
+    await refreshSettings()
+    await startAgent({ session: state.session, newSession: false })
+  } catch (error) {
+    toast(`联网设置：${errorText(error)}`, true)
   } finally {
     button.disabled = false
   }
@@ -1028,6 +1238,14 @@ function bindSettings() {
   $('drawer-backdrop').addEventListener('click', closeSettings)
   $('save-key').addEventListener('click', () => void saveKey())
   $('save-model').addEventListener('click', () => void saveModel())
+  $('save-web').addEventListener('click', () => void saveWeb())
+  $('open-provider').addEventListener('click', () => openProviderDialog())
+  $('provider-form').addEventListener('submit', event => void submitProvider(event))
+  $('provider-cancel').addEventListener('click', closeProviderDialog)
+  $('provider-dismiss').addEventListener('click', closeProviderDialog)
+  for (const tab of $('provider-dialog').querySelectorAll('[data-tab]')) {
+    tab.addEventListener('click', () => setProviderTab(tab.dataset.tab ?? 'catalog'))
+  }
   for (const button of $('permission-group').querySelectorAll('button')) {
     button.addEventListener('click', () => void applyPermission(button.dataset.mode))
   }

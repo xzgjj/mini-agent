@@ -94,4 +94,33 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       await rm(home, { recursive: true, force: true })
     }
   })
+
+  it('设置页展示 provider 目录与联网状态', async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-settings-'))
+    try {
+      const result = parse(await smoke({
+        DESKTOP_SMOKE_SETTINGS: '1',
+        DESKTOP_SMOKE_ADD_PROVIDER: '1',
+        DSH_MIN_HOME: home,
+        DSH_HOME: home
+      }))
+      const settings = result.ui.settings
+      assert.equal(settings.open, true)
+      assert.equal(settings.providers.length, 2)
+      assert.deepEqual(settings.providers.map(provider => provider.name), ['DeepSeek', 'OpenAI'])
+      assert.equal(settings.providers.every(provider => provider.missing), true)
+      assert.equal(settings.providers.every(provider => provider.removable), false)
+      assert.match(settings.current, /deepseek\//u)
+      assert.match(settings.context, /\d+(\.\d)?M · 输出 \d+K/u)
+      assert.equal(settings.webSearch, 'deepseek-official')
+      assert.equal(settings.webFetch, 'http')
+      assert.match(settings.webHint, /搜索/u)
+      assert.equal(settings.dialog.visible, true)
+      assert.equal(settings.dialog.tab, 'catalog')
+      assert.match(settings.dialog.title, /添加模型提供商/u)
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
 })

@@ -28,12 +28,35 @@ describe('桌面 IPC 契约', () => {
     assertCliRun('sessions', ['list', '--json'])
     assertCliRun('sessions', ['show', 'a1b2c3d4'])
     assertCliRun('model', ['list'])
+    assertCliRun('model', ['list', '--json'])
     assertCliRun('doctor', ['--json'])
     assertCliRun('tools', [])
     assertCliRun('update', ['--check'])
     assert.throws(() => assertCliRun('bash', ['-c', 'whoami']), /not allowed/)
     assert.throws(() => assertCliRun('sessions', ['rm', '../../etc']), /not allowed/)
     assert.throws(() => assertCliRun('model', ['set', 'x/y; rm']), /not allowed/)
+  })
+
+  it('模型提供商命令只接受白名单参数且校验 URL/模型', () => {
+    assertCliRun('model', ['provider', 'set', '--id', 'moonshot', '--base-url', 'https://api.moonshot.cn/v1', '--model', 'kimi-k2'])
+    assertCliRun('model', ['provider', 'set', '--id', 'moonshot', '--base-url', 'http://127.0.0.1:8080/v1', '--model', 'kimi-k2,kimi-k2-turbo'])
+    assertCliRun('model', ['provider', 'rm', '--id', 'moonshot'])
+    assert.throws(() => assertCliRun('model', ['provider', 'set', '--id', 'x', '--base-url', 'https://a.test', '--model', 'm']), /provider/)
+    assert.throws(() => assertCliRun('model', ['provider', 'set', '--id', 'moonshot', '--base-url', 'ftp://a.test', '--model', 'm']), /http/)
+    assert.throws(() => assertCliRun('model', ['provider', 'set', '--id', 'moonshot', '--base-url', 'https://a.test', '--model', 'a b']), /model/)
+    assert.throws(() => assertCliRun('model', ['provider', 'set', '--id', 'moonshot', '--base-url', 'https://a.test', '--model', 'm', '--key', 'sk-x']), /secrets/)
+    assert.throws(() => assertCliRun('model', ['provider', 'add']), /not allowed/)
+  })
+
+  it('联网命令只允许状态读取与受限写入', () => {
+    assertCliRun('web', ['status', '--json'])
+    assertCliRun('web', ['set', '--search-provider', 'deepseek-search-api', '--fetch-provider', 'http', '--search-max-results', '8'])
+    assertCliRun('web', ['set', '--count', '10', '--base-url', 'https://api.deepseek.com/v1/tools'])
+    assert.throws(() => assertCliRun('web', ['search', '--query', 'x']), /not allowed/)
+    assert.throws(() => assertCliRun('web', ['set', '--search-provider', 'A;B']), /provider/)
+    assert.throws(() => assertCliRun('web', ['set', '--base-url', 'javascript:alert(1)']), /http/)
+    assert.throws(() => assertCliRun('web', ['set', '--search-max-results', '99999']), /integer/)
+    assert.throws(() => assertCliRun('web', ['set', '--key', 'sk-x']), /secrets/)
   })
 
   it('密钥不能走 argv', () => {

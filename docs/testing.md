@@ -115,4 +115,16 @@ node --test test/integration/
 | `web` CLI | `test/e2e/cli.test.ts` | e2e | `status --json` 结构、`set` 落盘回读、坏值/缺参退出码 2 |
 | 原子写回回归 | `test/e2e/cli.test.ts` | e2e | 全新 `DSH_MIN_HOME` 下 `web set` 必须先建目录（曾 ENOENT） |
 
+## P7 模型设置与检测覆盖（对齐 DSH）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| Provider 目录 | `test/unit/model-catalog.test.ts` | unit | 内置 deepseek/openai 字段、context/maxTokens、默认模型 |
+| 自定义 provider 合并 | `test/unit/model-catalog.test.ts` | unit | 合并、默认 apiKeyEnv、拒绝重定义内置、坏 id/相对 URL/缺模型 |
+| 配置解析路由 | `test/unit/model-catalog.test.ts` | unit | `providers.<id>` 决定 baseUrl/contextWindow，`loadConfig` 读入 merged 目录 |
+| 检测状态 | `test/unit/model-catalog.test.ts` | unit | 凭据 configured/source、current 打标唯一、模型行 current |
+| `model provider` CLI | `test/e2e/cli.test.ts` | e2e | `list --json` 结构与 `current`、自定义 provider 增删回读、内置拒绝删除（退出码 2） |
+| 桌面 IPC 契约 | `test/unit/desktop-contracts.test.mjs` | unit | `model provider set/rm`、`web status/set` 白名单、URL/provider/整数校验、argv 禁密钥 |
+| 桌面设置页 | `test/e2e/desktop-smoke.test.mjs` | e2e | provider 行与缺 key 标记、当前模型/上下文行、联网选择与提示、添加提供商弹窗默认 tab；默认跳过，`DESKTOP_E2E=1` 启动 GUI |
+
 新增测试必须先落进上表 Scope；本表只登记 Scope，不逐文件复制。

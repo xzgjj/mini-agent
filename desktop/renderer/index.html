@@ -127,6 +127,25 @@
     </header>
 
     <section class="setting-group">
+      <h3>模型</h3>
+      <div class="kv">
+        <span>当前</span>
+        <strong id="model-current">—</strong>
+      </div>
+      <div class="provider-list" id="provider-list" aria-label="模型提供商"></div>
+      <button class="secondary-btn" id="open-provider" type="button">＋ 添加模型提供商</button>
+      <label class="field">
+        <span>切换</span>
+        <select id="model-select"></select>
+      </label>
+      <button class="secondary-btn" id="save-model" type="button">应用模型</button>
+      <div class="kv">
+        <span>上下文窗口</span>
+        <strong id="context-state">—</strong>
+      </div>
+    </section>
+
+    <section class="setting-group">
       <h3>登录</h3>
       <div class="kv">
         <span>API key</span>
@@ -148,23 +167,31 @@
         <input id="api-key" type="password" autocomplete="off" placeholder="只经 stdin 写入，不进 argv">
       </label>
       <button class="primary-btn" id="save-key" type="button">写入共享凭据</button>
+      <p class="hint">凭据写进 DSH 的 <code>.credentials.yaml</code>，与 CLI、TUI 共用一份。</p>
     </section>
 
     <section class="setting-group">
-      <h3>模型</h3>
+      <h3>联网</h3>
       <div class="kv">
-        <span>当前</span>
-        <strong id="model-current">—</strong>
+        <span>搜索</span>
+        <select id="web-search-provider">
+          <option value="deepseek-official">服务端搜索（默认）</option>
+          <option value="deepseek-search-api">Search API（新版）</option>
+        </select>
+      </div>
+      <div class="kv">
+        <span>抓取</span>
+        <select id="web-fetch-provider">
+          <option value="http">本地抓取（默认）</option>
+          <option value="deepseek-fetch-api">Fetch API（服务端）</option>
+        </select>
       </div>
       <label class="field">
-        <span>切换</span>
-        <select id="model-select"></select>
+        <span>每次结果</span>
+        <input id="web-count" type="number" min="1" max="50" step="1" value="10">
       </label>
-      <button class="secondary-btn" id="save-model" type="button">应用模型</button>
-      <div class="kv">
-        <span>上下文窗口</span>
-        <strong id="context-state">—</strong>
-      </div>
+      <button class="secondary-btn" id="save-web" type="button">保存联网设置</button>
+      <p class="hint" id="web-hint">—</p>
     </section>
 
     <section class="setting-group">
@@ -184,6 +211,48 @@
     </footer>
   </aside>
 
+  <div class="modal" id="provider-dialog" hidden>
+    <form class="modal-card" id="provider-form">
+      <header class="modal-head">
+        <h3 id="provider-title">添加模型提供商</h3>
+        <button class="icon-btn" id="provider-cancel" type="button" aria-label="关闭">×</button>
+      </header>
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab is-active" data-tab="catalog">第三方模型提供商</button>
+        <button type="button" class="tab" data-tab="custom">自定义模型 API</button>
+      </div>
+      <div class="tab-panel" data-panel="catalog">
+        <label class="field">
+          <span>提供商</span>
+          <select id="catalog-provider"></select>
+        </label>
+      </div>
+      <div class="tab-panel" data-panel="custom" hidden>
+        <label class="field">
+          <span>ID</span>
+          <input id="custom-id" autocomplete="off" placeholder="moonshot">
+        </label>
+        <label class="field">
+          <span>Base URL</span>
+          <input id="custom-base-url" autocomplete="off" placeholder="https://api.moonshot.cn/v1">
+        </label>
+        <label class="field">
+          <span>模型</span>
+          <input id="custom-models" autocomplete="off" placeholder="kimi-k2,kimi-k2-turbo">
+        </label>
+      </div>
+      <label class="field">
+        <span>API key</span>
+        <input id="provider-key" type="password" autocomplete="off" placeholder="留空则稍后在「登录」里写">
+      </label>
+      <p class="hint" id="provider-env">—</p>
+      <footer class="modal-foot">
+        <button class="secondary-btn" id="provider-dismiss" type="button">取消</button>
+        <button class="primary-btn" type="submit">保存</button>
+      </footer>
+    </form>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="workspace-state.cjs"></script>
@@ -192,3 +261,4 @@
   <script src="app.js"></script>
 </body>
 </html>
+
