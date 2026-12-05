@@ -197,3 +197,16 @@ node --test test/integration/
 | 设置分页 | `test/unit/desktop-settings-nav.test.mjs` | unit | 五页固定顺序、未知页回退通用、上下键两端循环 |
 | 输入区装配 | `test/e2e/desktop-smoke.test.mjs` | e2e | 卡片高度 ≥140、输入区 ≥96、工具行在卡片内、停止与发送同在主按钮位 |
 | 设置弹窗 | 同上 | e2e | `modal` 容器、五页面板、一次只显一页、导航五项顺序、默认落通用 |
+
+## P13 设置收敛与附件拖放（对齐 DSH）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 可切换模型过滤 | `test/unit/desktop-settings-model.test.mjs` | unit | 只列 `configured` 提供商的模型、当前模型不在集合里退回第一个、全未配置给空清单、脏数据不抛 |
+| 删除二次确认 | 同上 | unit | 内置不可删、首点只进入确认、同目标再点才删、换目标不误删、超 3 秒要重新点两次 |
+| 附件类型与上限 | `test/unit/desktop-attachment-model.test.mjs` | unit | 四种图片类型、常见文本类型、无扩展名不误判、`.env` 仍算文本、5 MB 边界、256 KB 边界、图片总量 100 MB、总数 20、坏类型只拒自己 |
+| 附件拼装 | 同上 | unit | 无附件原样返回、只有附件也成消息、属性与正文转义、读取失败写明只给路径、内联总量封顶后退化成路径 |
+| 主进程文件校验 | `test/unit/desktop-attachments.test.mjs` | unit | 真实临时文件：文本/图片通过、exe 与目录被拒、超限文本、路径不存在、批量里好坏分流、超 20 个尾部拒、读文本/拒读图片 |
+| 拖放 E2E | `test/e2e/desktop-smoke.test.mjs` | e2e | 合成 `dragenter` 出遮罩、`dragleave` 收起、附件条空态隐藏、preload 暴露 `attachments.accept`、真文件走 IPC 收下文本/拒掉 exe 并读回内容 |
+| 通用页精简 | 同上 | e2e | 通用页 `kbd` 数量为 0、凭据文案含 `$DSH_HOME/.credentials.yaml` 与环境变量 |
+| 模型页删除按钮 | 同上 | e2e | 两个内置提供商的删除按钮都渲染且 `disabled`、切换下拉在没有可用模型时不列任何选项 |
