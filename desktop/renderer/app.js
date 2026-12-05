@@ -13,6 +13,7 @@ const TurnRail = window.TurnRail
 const TurnRailUI = window.TurnRailUI
 const ProcessCard = window.ProcessCard
 const ProcessCardUI = window.ProcessCardUI
+const MiniMarkdown = window.MiniMarkdown
 const $ = id => document.getElementById(id)
 
 let state = Chat.emptyState()
@@ -329,19 +330,23 @@ function answerUnit() {
   const node = document.createElement('div')
   node.className = 'bubble assistant'
   const text = document.createElement('div')
-  text.className = 'bubble-text'
+  text.className = 'bubble-text md'
   const caret = document.createElement('span')
   caret.className = 'caret'
   caret.textContent = '▍'
+  const view = MiniMarkdown.create(text, { write: copyText })
   node.append(text)
   return {
     node,
     update(unit) {
-      text.textContent = unit.message.text ?? ''
-      if (unit.message.streaming === true) text.append(caret)
+      const source = unit.message.text ?? ''
+      // 复制要拿到原始 Markdown（含围栏与星号），渲染结果只给人看。
+      text.mdSource = source
+      view.update(source, { streaming: unit.message.streaming === true })
+      if (unit.message.streaming === true) (text.lastElementChild ?? text).append(caret)
       else caret.remove()
     },
-    destroy: () => {}
+    destroy: () => view.destroy()
   }
 }
 

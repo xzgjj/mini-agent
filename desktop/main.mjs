@@ -23,6 +23,7 @@ import { SessionPool } from './lib/session-pool.mjs'
 import { normalizeDoctor, normalizeSessions } from './lib/sessions.mjs'
 import { WorkspaceRegistry, samePath } from './lib/workspaces.mjs'
 import { probeCopy, readClipboard, smokeAnswerCopy, smokeSelectionCopy } from './lib/smoke-copy.mjs'
+import { probeMarkdown, smokeMarkdown } from './lib/smoke-markdown.mjs'
 
 const DESKTOP_ROOT = dirname(fileURLToPath(import.meta.url))
 const SMOKE = process.argv.includes('--smoke')
@@ -154,6 +155,7 @@ async function runSmoke() {
   await smokeStopTurn()
   await smokeAnswerCopy(win, { smokeValue, typePrompt })
   await smokeSelectionCopy(win, { smokeValue, typePrompt })
+  await smokeMarkdown(win, { smokeValue, typePrompt })
   await finishSmoke()
 }
 
@@ -353,6 +355,7 @@ async function probeUi() {
     }
   }))()`)
   state.copy = await probeCopy(win)
+  state.markdown = await probeMarkdown(win)
   return state
 }
 

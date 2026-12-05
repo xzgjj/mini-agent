@@ -133,7 +133,8 @@ export async function probeCopy(win) {
  */
 export async function readClipboard(win, smokeValue) {
   if (win === null) return ''
-  const ran = smokeValue('DESKTOP_SMOKE_COPY') === '1' || smokeValue('DESKTOP_SMOKE_SELECT') === '1'
+  const ran = smokeValue('DESKTOP_SMOKE_COPY') === '1' || smokeValue('DESKTOP_SMOKE_SELECT') === '1' ||
+    smokeValue('DESKTOP_SMOKE_MARKDOWN') === '1'
   if (!ran) return ''
   return await clipboard.readText()
 }

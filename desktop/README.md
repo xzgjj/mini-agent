@@ -75,7 +75,16 @@ renderer/session-running.css 侧栏后台会话运行点
 renderer/copy-model.cjs    复制纯模型：文本准入、选区锚点、浮层摆位、反馈状态机
 renderer/copy-ui.cjs       复制 DOM：回答复制行、选区复制胶囊
 renderer/copy-actions.css  复制按钮与浮层样式
+renderer/markdown.cjs      回答渲染：块/行内解析、五类 token 着色、增量复用
+renderer/markdown.css      Markdown 排版：标题/列表/表格/代码卡数值
 ```
+
+## 回答渲染
+
+- 模型输出按 Markdown 解析成 DOM：标题、段落、列表（含任务框、嵌套、有序起始值）、引用、表格（横向滚动容器）、代码块（语言条 + 复制 + 五类 token 着色）、行内码、粗斜体、链接、图片。
+- 流式只重建尾部 2 块、其余按块 key 复用；定稿时整树重建一次，把代码高亮、表格这些"会重排"的部分一次落地。超过 12 万字符降级为纯文本，避免长回答卡滚动。
+- 只放行 `http/https/mailto` 链接与绝对 `http(s)` 图片；正文一律先转义，裸 HTML 当文本，不走 `innerHTML` 拼接模型原文。
+- 代码卡的复制走 `desktop:clipboard:write`，取 `pre.textContent`（高亮后的 DOM 也能原样复制）；整条回答的复制取渲染层保留的原文（`mdSource`），贴到别处仍是 Markdown。
 
 ## 复制
 

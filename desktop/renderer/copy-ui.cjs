@@ -95,7 +95,10 @@
 
     button.addEventListener('click', async () => {
       if (pending || row.dataset.state !== Model.IDLE) return
-      const text = Model.acceptText(bubble.querySelector('.bubble-text')?.textContent ?? '')
+      const body = bubble.querySelector('.bubble-text')
+      // `.mdSource` 是渲染层保留的原文：复制出去要能再贴回 Markdown 语境。
+      const source = typeof body?.mdSource === 'string' ? body.mdSource : body?.textContent ?? ''
+      const text = Model.acceptText(source)
       if (!text.ok) return
       pending = true
       const ok = await attempt(write, text.text)

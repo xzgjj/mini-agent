@@ -1,0 +1,289 @@
+/**
+ * 回答里的 Markdown 排版（对齐 DSH MarkdownText.module.css 的数值，按桌面壳
+ * 更密的 13px 基准等比下调）。只作用于 .bubble-text.md，不改其它模块的样式。
+ */
+
+/* 回答按列宽铺开：表格与代码块需要稳定行宽，短回答也不会挤成一条窄条。 */
+.bubble.assistant {
+  width: 100%;
+}
+
+.bubble-text.md {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.bubble-text.md > :first-child {
+  margin-top: 0;
+}
+
+.bubble-text.md > :last-child {
+  margin-bottom: 0;
+}
+
+.bubble-text.md p {
+  margin: 10px 0;
+  line-height: 1.75;
+}
+
+.bubble-text.md h1,
+.bubble-text.md h2,
+.bubble-text.md h3,
+.bubble-text.md h4,
+.bubble-text.md h5,
+.bubble-text.md h6 {
+  margin: 18px 0 8px;
+  color: var(--ink-strong);
+  line-height: 1.35;
+  font-weight: 700;
+}
+
+.bubble-text.md h1 {
+  font-size: 21px;
+}
+
+.bubble-text.md h2 {
+  font-size: 19px;
+}
+
+.bubble-text.md h3 {
+  font-size: 17px;
+}
+
+.bubble-text.md h4,
+.bubble-text.md h5,
+.bubble-text.md h6 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.bubble-text.md strong {
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.bubble-text.md em {
+  font-style: italic;
+}
+
+.bubble-text.md del {
+  opacity: 0.62;
+}
+
+.bubble-text.md a {
+  color: var(--accent-ink);
+  text-decoration: none;
+}
+
+.bubble-text.md a:hover {
+  text-decoration: underline;
+}
+
+.bubble-text.md img {
+  max-width: 100%;
+  border-radius: 8px;
+  margin: 6px 0;
+}
+
+.bubble-text.md code {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  background: color-mix(in srgb, var(--accent-ink) 8%, transparent);
+  border-radius: 5px;
+  padding: 1px 4px;
+}
+
+.bubble-text.md ul,
+.bubble-text.md ol {
+  margin: 8px 0;
+  padding-left: 20px;
+}
+
+.bubble-text.md li {
+  margin: 4px 0;
+  line-height: 1.7;
+}
+
+.bubble-text.md li > ul,
+.bubble-text.md li > ol {
+  margin: 4px 0;
+}
+
+.bubble-text.md li::marker {
+  color: var(--muted);
+}
+
+.bubble-text.md ul.md-task {
+  list-style: none;
+  padding-left: 2px;
+}
+
+.bubble-text.md ul.md-task li input {
+  margin-right: 6px;
+  accent-color: var(--accent-ink);
+  vertical-align: -1px;
+}
+
+.bubble-text.md blockquote {
+  margin: 8px 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--line-strong);
+  color: var(--muted);
+}
+
+.bubble-text.md blockquote > :first-child {
+  margin-top: 0;
+}
+
+.bubble-text.md blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.bubble-text.md hr {
+  height: 1px;
+  margin: 18px 0;
+  border: 0;
+  background: var(--line);
+}
+
+.bubble-text.md .md-table {
+  margin: 10px 0;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.bubble-text.md table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12.5px;
+}
+
+.bubble-text.md th,
+.bubble-text.md td {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.bubble-text.md th {
+  font-weight: 600;
+  color: var(--ink-strong);
+  background: color-mix(in srgb, var(--accent-ink) 6%, transparent);
+}
+
+.bubble-text.md tr:last-child td {
+  border-bottom: 0;
+}
+
+.bubble-text.md .md-code {
+  margin: 10px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--terminal-bg);
+}
+
+.bubble-text.md .md-code-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 4px 12px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--accent-ink) 5%, transparent);
+  position: sticky;
+  top: 0;
+  z-index: 6;
+}
+
+.bubble-text.md .md-code-lang {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  text-transform: lowercase;
+}
+
+.bubble-text.md .md-code-copy {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.bubble-text.md .md-code-copy:hover {
+  border-color: var(--btn-border);
+  background: var(--btn-hover);
+  color: var(--btn-ink);
+}
+
+.bubble-text.md .md-code-copy[data-state="copied"] {
+  color: var(--success);
+}
+
+.bubble-text.md .md-code-copy[data-state="failed"] {
+  color: var(--danger);
+}
+
+.bubble-text.md .md-code pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.bubble-text.md .md-code code {
+  background: none;
+  padding: 0;
+  font-size: inherit;
+  white-space: pre;
+}
+
+/* 语法着色：只换变量，主题切换不用改规则。 */
+.bubble-text.md {
+  --md-token-kw: #d6336c;
+  --md-token-str: #2f9e44;
+  --md-token-com: #868e96;
+  --md-token-num: #1c7ed6;
+  --md-token-fn: #6741d9;
+}
+
+.bubble-text.md .t-kw {
+  color: var(--md-token-kw);
+}
+
+.bubble-text.md .t-str {
+  color: var(--md-token-str);
+}
+
+.bubble-text.md .t-com {
+  color: var(--md-token-com);
+  font-style: italic;
+}
+
+.bubble-text.md .t-num {
+  color: var(--md-token-num);
+}
+
+.bubble-text.md .t-fn {
+  color: var(--md-token-fn);
+}
+
+@media (prefers-color-scheme: dark) {
+  .bubble-text.md {
+    --md-token-kw: #f783ac;
+    --md-token-str: #8ce99a;
+    --md-token-com: #8d9bab;
+    --md-token-num: #74c0fc;
+    --md-token-fn: #b197fc;
+  }
+}
