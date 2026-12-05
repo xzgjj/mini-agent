@@ -229,7 +229,8 @@ it('model list --json 暴露检测状态；自定义 provider 可增删', async 
       current: { provider: string; model: string }
       providers: { id: string; custom: boolean; apiKeyEnv: string; models: { id: string }[] }[]
     }
-    assert.deepEqual(payload.providers.map(provider => provider.id), ['deepseek', 'openai'])
+    assert.ok(payload.providers.length >= 20, `内置目录应含 DSH 的主要厂商：${String(payload.providers.length)}`)
+    assert.deepEqual(payload.providers.slice(0, 2).map(provider => provider.id), ['deepseek', 'openai'])
     assert.equal(payload.providers[0]?.apiKeyEnv, 'DEEPSEEK_API_KEY')
     assert.equal(payload.current.provider, 'deepseek')
 
@@ -238,7 +239,8 @@ it('model list --json 暴露检测状态；自定义 provider 可增删', async 
     const second = dsh(['model', 'list', '--json'], { DSH_MIN_HOME: home })
     const after = JSON.parse(second.stdout) as { providers: { id: string; custom: boolean }[] }
     assert.deepEqual(after.providers.find(provider => provider.id === 'moonshot'), {
-      id: 'moonshot', label: 'moonshot', apiKeyEnv: 'MOONSHOT_API_KEY', baseURL: 'https://api.moonshot.cn/v1',
+      id: 'moonshot', label: 'moonshot', apiKeyEnv: 'MOONSHOT_API_KEY', api: 'openai-completions',
+      baseURL: 'https://api.moonshot.cn/v1',
       configured: false, source: 'missing', writable: true, custom: true, current: false,
       models: [{ id: 'kimi-k2', label: 'kimi-k2', contextWindow: 1_000_000, maxTokens: 256_000, current: false }],
     })
@@ -246,7 +248,9 @@ it('model list --json 暴露检测状态；自定义 provider 可增删', async 
     const removed = dsh(['model', 'provider', 'rm', '--id', 'moonshot'], { DSH_MIN_HOME: home })
     assert.equal(removed.status, 0)
     const third = dsh(['model', 'list', '--json'], { DSH_MIN_HOME: home })
-    assert.deepEqual((JSON.parse(third.stdout) as { providers: { id: string }[] }).providers.map(provider => provider.id), ['deepseek', 'openai'])
+    const thirdIds = (JSON.parse(third.stdout) as { providers: { id: string }[] }).providers.map(provider => provider.id)
+    assert.ok(!thirdIds.includes('moonshot'), '自定义 provider 删除后不该再出现')
+    assert.deepEqual(thirdIds.slice(0, 2), ['deepseek', 'openai'])
 
     const builtinRm = dsh(['model', 'provider', 'rm', '--id', 'deepseek'], { DSH_MIN_HOME: home })
     assert.equal(builtinRm.status, 2)
