@@ -225,3 +225,16 @@ node --test test/integration/
 | 模型页只列可用厂商 | `test/e2e/desktop-smoke.test.mjs` | e2e | 默认只渲染当前那一家；添加弹窗目录仍 ≥20 家；内置不可删 |
 | 登录=一个账号 | 同上 | e2e | 登录页没有厂商选择器，有账号卡 / 凭据输入 / 登录按钮 |
 | 输入卡白底 | 同上 | e2e | `.composer-card` 计算样式为纯白 + ≤1.5px 发丝边 |
+## P15 统计药丸与轨迹账本（对齐 DSH）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| usage 四桶 | `test/unit/runtime-usage.test.ts` | unit | 未缓存输入/缓存读/缓存写/输出互斥相加、缓存率只算输入侧、缺字段不硬造 |
+| SSE usage 字段 | `test/unit/runtime-sse.test.ts` | unit | DeepSeek `prompt_cache_hit_tokens`、OpenAI `cached_tokens`、Anthropic 缓存读写回填 prompt、推理 token |
+| 回合采集 | `test/unit/runtime-turn-stats.test.ts` | unit | 步开始/结束、首 token、工具挂在请求它的步、部分快照不提前收口、终稿汇总、脏 usage 截断 |
+| 统计折叠 | `test/unit/desktop-stats.test.mjs` | unit | 轮/步/工具、解码速度只算首 token 之后、短窗口不报速度、四桶与缓存率、上下文取最后实报、K/M/B 与百分比向下取整 |
+| 轨迹行模型 | `test/unit/desktop-trajectory.test.mjs` | unit | 轮组、行身份稳定、工具输出配对、搜索命中强制展开、system 不渲染、摘要单行化 |
+| 会话状态 | `test/unit/desktop-chat-state.test.mjs` | unit | `turns` 初始化、`turn-stats` 按 turnId 覆盖并按 turnIndex 排序 |
+| 落盘与恢复 | `test/integration/rpc-chat.test.ts` | integration | 回合结束写 `turn-stats` 行、重载 `initialize`/`session.trace` 返回 `turns`、续聊编号从 3 继续而不复用 turn-1、压缩后统计仍在 |
+| 快照透传 | `test/unit/desktop-session-pool.test.mjs` | unit | 会话池返回整份 initialize 快照（窗口/模型/turns），重开 live 会话仍保留 |
+| 药丸与轨迹 | `test/e2e/desktop-smoke.test.mjs` | e2e | 两轮后三枚药丸出数（轮/步、tok·缓存命中、% 环），轨迹页按轮分组、点行开详情抽屉；默认跳过 |
