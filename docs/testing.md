@@ -128,3 +128,15 @@ node --test test/integration/
 | 桌面设置页 | `test/e2e/desktop-smoke.test.mjs` | e2e | provider 行与缺 key 标记、当前模型/上下文行、联网选择与提示、添加提供商弹窗默认 tab；默认跳过，`DESKTOP_E2E=1` 启动 GUI |
 
 新增测试必须先落进上表 Scope；本表只登记 Scope，不逐文件复制。
+
+## P8 回合中断与空值容错覆盖（真实故障回归）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 转录不变量 | `test/unit/transcript.test.ts` | unit | 未回填 tool_call 补 ERROR、顺序与 id 一致、部分回填只补缺、幂等、`toolCalls: null` 清理 |
+| 回合中断不悬空 | `test/unit/runtime-loop.test.ts` | unit | 事件回调抛错后补齐全部 tool 消息；`toolCalls: null` 按纯文本收尾；重复调用第 5 次仍先回填再中止 |
+| Provider 空值 | `test/integration/provider-http.test.ts` | integration | 历史 `toolCalls: null` 不发 `tool_calls`、不抛 null.length |
+| 失败回合落盘 | `test/integration/rpc-chat.test.ts` | integration | 中途 500 后会话含 `turn-error`、下一轮历史无悬空 tool_call 且能继续；`permission.set` 写入 `config.json` |
+| 失败回合存储 | `test/unit/runtime-store.test.ts` | unit | `appendError` 追加后重放仍只返回 message |
+| 服务端 null 字段 | `test/unit/web-seam.test.ts` | unit | `title`/`page_age`/`cited_text` 为 null 时按缺失处理；`capSources(null)` → WEB_PROVIDER_ERROR |
+| Shell 方言 | `test/unit/runtime-tools.test.ts` | unit | win32 选 PowerShell（优先 pwsh 7）、posix `/bin/sh`、`DSH_MIN_SHELL` 覆盖、Windows 上 `Get-Location` 可执行 |
