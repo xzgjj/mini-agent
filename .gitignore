@@ -22,7 +22,6 @@ pnpm-debug.log*
 # ===== 依赖 =====
 node_modules/
 desktop/renderer/vendor/
-desktop/package-lock.json
 
 # ===== 编译/构建临时产物 =====
 dist/
