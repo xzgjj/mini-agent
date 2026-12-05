@@ -33,53 +33,76 @@
 
 ## 安装
 
+### 下载安装包（Windows）
 
+发布页：<https://github.com/xzgjj/mini-agent/releases>
 
-### 源码安装（Windows，推荐）
+| 文件 | 说明 |
+| --- | --- |
+| `mini-agent-<版本>-x64-setup.exe` | 桌面版 NSIS 安装器 |
+| `mini-agent-<版本>-x64-portable.exe` | 桌面版便携版，免安装 |
+| `dsh-min-<版本>-win32-x64.zip` | CLI 便携包，解压后跑 `dsh-min.exe`（仍需 Node 22.19+） |
+
+安装包未签名，首次运行会被 SmartScreen 拦一次。发布页还没有对应版本时，先用下面的源码安装，或用 `desktop/` 的 `npm run dist` 自行打包。
+
+### 源码安装（Windows）
+
+需要 Node.js >= 22.19 与 git：
 
 ```powershell
-cd D:\ai_my_project\mini-agent
+git clone https://github.com/xzgjj/mini-agent.git
+cd mini-agent
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-装到 `%LOCALAPPDATA%\dsh-min`，生成 `dsh-min.cmd` 与 `dsh-min.exe`，并把该目录加入**用户** PATH（不碰机器 PATH，不需管理员）。
+脚本把 `bin/`、`src/` 与 `package.json` 复制到 `%LOCALAPPDATA%\dsh-min`，生成 `dsh-min.cmd` 与 `dsh-min.exe`，并把该目录加入**用户** PATH（不碰机器 PATH，不需管理员）。装完 clone 目录可以删；升级时重新 clone 再跑一遍。
 
 ### 源码安装（Linux / macOS）
 
+需要 Node.js >= 22.19 与 git：
+
 ```sh
+git clone https://github.com/xzgjj/mini-agent.git
 cd mini-agent
 sh scripts/install.sh
 ```
 
 装到 `~/.local/share/dsh-min`，wrapper 在 `~/.local/bin/dsh-min`；PATH 未包含时脚本会打印一行 `export PATH=...`。
 
-### 便携构建（不安装，直接跑 exe）
+### 便携构建（不安装 CLI）
 
 ```powershell
+git clone https://github.com/xzgjj/mini-agent.git
+cd mini-agent
 node scripts/build.mjs
 .\dist\dsh-min.exe version
 ```
 
-`scripts/build.mjs` 产出 `dist/`（payload + `dsh-min.exe`）和 `release/dsh-min-<版本>-<平台>-<架构>.zip`。启动器用系统自带 `csc.exe` 编译，不依赖 .NET SDK。
+产出 `dist/`（payload + `dsh-min.exe`）和 `release/dsh-min-<版本>-<平台>-<架构>.zip`（Windows 上是 `dsh-min-0.4.0-win32-x64.zip`）。启动器用系统自带 `csc.exe` 编译，不依赖 .NET SDK；没有 `csc.exe` 时跳过启动器，改用 `node dist\bin\dsh-min.mjs`。
 
+### npm 安装（只有本地目录可行）
 
-
-###  npm 本地全局安装
+公共 registry 上没有这个包（`private: true`，`npm i -g mini-agent` 返回 404）；从 git 或 tarball 安装会落在 `node_modules` 下，而 Node 拒绝在 `node_modules` 里做类型剥离（`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`），命令起不来。可用的只有本地目录安装——npm 走符号链接，路径不在 `node_modules` 里：
 
 ```powershell
+git clone https://github.com/xzgjj/mini-agent.git
+cd mini-agent
 npm i -g .
 dsh-min --version
 ```
 
-包当前为 `private: true`，不发布公共 registry；如需分发 tarball：`npm pack` 后 `npm i -g ./mini-agent-0.4.0.tgz`。
-
-
-
 ### 卸载
 
 ```powershell
+# 源码安装（在 clone 目录里执行）
 pwsh -File scripts\install.ps1 -Uninstall
 
+# npm 全局安装
+npm uninstall -g mini-agent
+```
+
+```sh
+# Linux / macOS（在 clone 目录里执行）
 sh scripts/install.sh --uninstall
 ```
 

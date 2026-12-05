@@ -23,47 +23,76 @@ It follows the feature design of several agents and covers chat and project work
 
 ## Install
 
-### From source (Windows, recommended)
+### Download a build (Windows)
+
+Releases: <https://github.com/xzgjj/mini-agent/releases>
+
+| File | What it is |
+| --- | --- |
+| `mini-agent-<version>-x64-setup.exe` | desktop NSIS installer |
+| `mini-agent-<version>-x64-portable.exe` | desktop portable build, no install needed |
+| `dsh-min-<version>-win32-x64.zip` | portable CLI; unzip and run `dsh-min.exe` (still needs Node 22.19+) |
+
+The installers are unsigned, so SmartScreen warns once on first run. If the release page has no assets for your version yet, use the source install below or build it yourself with `npm run dist` under `desktop/`.
+
+### From source (Windows)
+
+Requires Node.js >= 22.19 and git:
 
 ```powershell
-cd D:\ai_my_project\mini-agent
+git clone https://github.com/xzgjj/mini-agent.git
+cd mini-agent
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-Installs to `%LOCALAPPDATA%\dsh-min`, generates `dsh-min.cmd` and `dsh-min.exe`, and adds that directory to the **user** PATH (the machine PATH is untouched and no admin rights are needed).
+The script copies `bin/`, `src/` and `package.json` to `%LOCALAPPDATA%\dsh-min`, generates `dsh-min.cmd` and `dsh-min.exe`, and adds that directory to the **user** PATH (the machine PATH is untouched, no admin rights needed). The clone can be deleted afterwards; to upgrade, clone again and re-run the script.
 
 ### From source (Linux / macOS)
 
+Requires Node.js >= 22.19 and git:
+
 ```sh
+git clone https://github.com/xzgjj/mini-agent.git
 cd mini-agent
 sh scripts/install.sh
 ```
 
 Installs to `~/.local/share/dsh-min`, with the wrapper at `~/.local/bin/dsh-min`; if PATH does not include it, the script prints an `export PATH=...` line.
 
-### Portable build (no install, run the exe directly)
+### Portable build (CLI, no install)
 
 ```powershell
+git clone https://github.com/xzgjj/mini-agent.git
+cd mini-agent
 node scripts/build.mjs
 .\dist\dsh-min.exe version
 ```
 
-`scripts/build.mjs` produces `dist/` (payload + `dsh-min.exe`) and `release/dsh-min-<version>-<platform>-<arch>.zip`. The launcher is compiled with the system `csc.exe`, so no .NET SDK is required.
+`scripts/build.mjs` produces `dist/` (payload + `dsh-min.exe`) and `release/dsh-min-<version>-<platform>-<arch>.zip` (`dsh-min-0.4.0-win32-x64.zip` on Windows). The launcher is compiled with the system `csc.exe`, so no .NET SDK is required; without `csc.exe` the launcher is skipped and you can run `node dist\bin\dsh-min.mjs` instead.
 
-### npm local global install
+### npm (local directory only)
+
+The package is not on the public registry (`private: true`, so `npm i -g mini-agent` is a 404); installing from git or a tarball lands the files under `node_modules`, where Node refuses to strip types (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`) and the command fails. Only a local directory install works — npm links it, so the real path is not under `node_modules`:
 
 ```powershell
+git clone https://github.com/xzgjj/mini-agent.git
+cd mini-agent
 npm i -g .
 dsh-min --version
 ```
 
-The package is `private: true` and is not published to a public registry; to distribute a tarball, run `npm pack` and then `npm i -g ./mini-agent-0.4.0.tgz`.
-
 ### Uninstall
 
 ```powershell
+# source install (run inside the clone)
 pwsh -File scripts\install.ps1 -Uninstall
 
+# npm global install
+npm uninstall -g mini-agent
+```
+
+```sh
+# Linux / macOS (run inside the clone)
 sh scripts/install.sh --uninstall
 ```
 
