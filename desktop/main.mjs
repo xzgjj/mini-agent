@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
-import { CHANNELS, SESSION_ID, assertApproval, assertAttachmentPath, assertAttachmentPaths, assertClipboardText, assertModelValue, assertPermissionMode, assertPrompt, assertSessionId, assertTitle, assertViewerOpenExternal, assertViewerPath, assertWorkspaceId, assertWriteData } from './lib/contracts.mjs'
+import { CHANNELS, SESSION_ID, assertApproval, assertAttachmentPath, assertAttachmentPaths, assertClipboardText, assertModelValue, assertOptionalAttachmentPaths, assertPermissionMode, assertPrompt, assertSessionId, assertTitle, assertViewerOpenExternal, assertViewerPath, assertWorkspaceId, assertWriteData } from './lib/contracts.mjs'
 import { acceptFiles, readAttachmentText } from './lib/attachments.mjs'
 import { completeFiles } from './lib/file-complete.mjs'
 import { AgentClient } from './lib/agent-client.mjs'
@@ -566,7 +566,7 @@ function registerIpc() {
   handle(CHANNELS.agentStart, async payload => await startAgent(payload))
   handle(CHANNELS.agentPrompt, async payload => await pool.request(requireSession(payload), 'prompt', {
     message: assertPrompt(payload?.message),
-    images: assertAttachmentPaths(payload?.images ?? [])
+    images: assertOptionalAttachmentPaths(payload?.images)
   }))
   handle(CHANNELS.agentCancel, async payload => await pool.request(requireSession(payload), 'cancel'))
   handle(CHANNELS.agentRespond, async payload => {

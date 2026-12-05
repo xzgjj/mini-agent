@@ -132,6 +132,15 @@ export function assertAttachmentPaths(value) {
   return value
 }
 
+/** 提示附件可空：普通文本回合没有图片，空数组是合法输入。 */
+export function assertOptionalAttachmentPaths(value) {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw new TypeError('attachment paths must be an array')
+  if (value.length === 0) return []
+  assertAttachmentPaths(value)
+  return value
+}
+
 /** Reading one text attachment: same shape as a single path. */
 export function assertAttachmentPath(value) {
   assertAttachmentPaths([value])
@@ -169,7 +178,8 @@ const READ_COMMANDS = Object.freeze([
   ['update', '--check'],
   ['model', 'list', '--json'],
   ['web', 'status', '--json'],
-  ['balance', '--json']
+  ['balance', '--json'],
+  ['settings', 'show', '--json']
 ])
 
 const PROVIDER = /^[a-z][a-z0-9-]{1,30}$/
@@ -183,9 +193,25 @@ export function assertCliRun(command, args) {
   if (isReadCommand(command, args)) return
   if (assertSessionCommand(command, args)) return
   if (assertModelCommand(command, args)) return
+  if (isSettingsSetCommand(command, args)) return
   if (assertWebCommand(command, args)) return
   if (isLogoutCommand(command, args)) return
   throw new TypeError(`cli command not allowed: ${command} ${args.join(' ')}`.trim())
+}
+
+const SETTINGS_KEYS = new Set(['fontSize', 'locale', 'density', 'enabled', 'permission', 'maxDepth', 'maxConcurrent'])
+
+/** `settings set <key> <value>`: only the seven documented keys, no flags. */
+function isSettingsSetCommand(command, args) {
+  if (command !== 'settings' || args[0] !== 'set' || args.length !== 3) return false
+  const key = args[1]
+  const value = args[2]
+  return SETTINGS_KEYS.has(key)
+    && typeof value === 'string'
+    && value.trim() !== ''
+    && value.length <= 32
+    && !value.includes('\u0000')
+    && !value.startsWith('--')
 }
 
 /** `logout` 可整体退出（当前厂商），也可显式指定厂商，但没有第三个参数。 */

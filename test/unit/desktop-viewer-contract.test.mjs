@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { describe, it } from 'node:test'
 
-import { CHANNELS, assertViewerOpenExternal, assertViewerPath } from '../../desktop/lib/contracts.mjs'
+import { CHANNELS, assertCliRun, assertOptionalAttachmentPaths, assertAttachmentPaths, assertViewerOpenExternal, assertViewerPath } from '../../desktop/lib/contracts.mjs'
 
 const require = createRequire(import.meta.url)
 const View = require('../../desktop/renderer/resource-view.cjs')
@@ -23,6 +23,21 @@ describe('viewer 契约', () => {
     assert.equal(CHANNELS.viewerRead, 'desktop:viewer:read')
     assert.equal(CHANNELS.viewerMediaUrl, 'desktop:viewer:media-url')
     assert.equal(CHANNELS.viewerOpenExternal, 'desktop:viewer:open-external')
+  })
+
+  it('提示图片可空；空数组不再拦下普通文本回合', () => {
+    assert.deepEqual(assertOptionalAttachmentPaths(undefined), [])
+    assert.deepEqual(assertOptionalAttachmentPaths([]), [])
+    assert.deepEqual(assertOptionalAttachmentPaths(['C:\\a.png']), ['C:\\a.png'])
+    assert.throws(() => assertAttachmentPaths([]), /must not be empty/)
+    assert.throws(() => assertOptionalAttachmentPaths(['']), /non-empty/)
+  })
+
+  it('CLI allowlist 放行设置读写，拒绝越权键与参数', () => {
+    assert.doesNotThrow(() => assertCliRun('settings', ['show', '--json']))
+    assert.doesNotThrow(() => assertCliRun('settings', ['set', 'fontSize', '16']))
+    assert.throws(() => assertCliRun('settings', ['set', 'token', 'x']), /not allowed/)
+    assert.throws(() => assertCliRun('settings', ['set', 'fontSize', '--json']), /not allowed/)
   })
 })
 
