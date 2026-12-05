@@ -64,6 +64,9 @@ lib/paths.mjs         workspace realpath 授权
 lib/sessions.mjs      sessions/doctor 输出整形
 renderer/index.html   结构
 renderer/app.js       状态机；无框架、无 Node
+renderer/chat-state.cjs   事件→视图模型
+renderer/turn-rail.cjs    回合导航纯几何与预览预算
+renderer/turn-rail-ui.cjs 刻度 DOM、滚动跟随、悬停/聚焦预览
 renderer/theme.css    design tokens、玻璃、浅/深主题
 ```
 

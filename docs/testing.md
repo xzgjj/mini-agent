@@ -101,7 +101,7 @@ node --test test/integration/
 | 桌面工作区注册表 | `test/unit/desktop-workspaces.test.mjs` | unit | ensure 幂等、同名标题去重、改名/逻辑删除、损坏文件回退、cwd 分组与未分组桶 |
 | 桌面 Agent 客户端 | `test/unit/desktop-agent-client.test.mjs` | unit | 重启后旧进程迟到 exit 不误报、close 拒绝未完成请求 |
 | RPC 对话协议 | `test/integration/rpc-chat.test.ts` | integration | 流式、会话落盘、工具审批、压缩检查点、计划批准后切 acceptEdits、回合中 BUSY 守卫、自动压缩摘要不重复入转录 |
-| Electron 壳真实冒烟 | `test/e2e/desktop-smoke.test.mjs` | e2e | 窗口尺寸、原生对话骨架、`@` 补全面板可见、UI 驱动一次 prompt 出气泡；默认跳过，`DESKTOP_E2E=1` 才启动 GUI |
+| Electron 壳真实冒烟 | `test/e2e/desktop-smoke.test.mjs` | e2e | 窗口尺寸、原生对话骨架、`@` 补全面板可见、UI 驱动一次 prompt 出气泡、两轮后可预览并跳回首轮；默认跳过，`DESKTOP_E2E=1` 才启动 GUI |
 
 ## P6 联网覆盖（对齐 DSH）
 
@@ -140,3 +140,14 @@ node --test test/integration/
 | 失败回合存储 | `test/unit/runtime-store.test.ts` | unit | `appendError` 追加后重放仍只返回 message |
 | 服务端 null 字段 | `test/unit/web-seam.test.ts` | unit | `title`/`page_age`/`cited_text` 为 null 时按缺失处理；`capSources(null)` → WEB_PROVIDER_ERROR |
 | Shell 方言 | `test/unit/runtime-tools.test.ts` | unit | win32 选 PowerShell（优先 pwsh 7）、posix `/bin/sh`、`DSH_MIN_SHELL` 覆盖、Windows 上 `Get-Location` 可执行 |
+
+## P9 回合导航覆盖
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 预览预算 | `test/unit/desktop-turn-rail.test.mjs` | unit | 空白折叠、49/50 边界、截断 trimEnd、提示词 50 / 回复 120 |
+| 回合派生 | `test/unit/desktop-turn-rail.test.mjs` | unit | 用户消息开轮、助手分段取末段、空段落不覆盖、无用户时稳定空数组 |
+| 身份稳定 | `test/unit/desktop-turn-rail.test.mjs` | unit | 同内容同数组判定、任一预览/锚点变化即失效 |
+| 阅读线与几何 | `test/unit/desktop-turn-rail.test.mjs` | unit | 阅读线二分、首轮之前/末尾兜底、10px 窗口 overscan、中线目标夹紧、两端遮罩 |
+| 样式契约 | `test/unit/desktop-turn-rail.test.mjs` | unit | 28px 宽、10px 定距、420px 上限、≤900px 隐藏、减动效 |
+| 刻度交互 | `test/e2e/desktop-smoke.test.mjs` | e2e | 两轮后刻度出现、预览文案、点击首轮高亮；默认跳过 |
