@@ -6,6 +6,7 @@ import { RuntimeError } from '../../src/runtime/errors.ts'
 import { runLoop } from '../../src/runtime/loop.ts'
 import { runTurn, createTurn, compactTranscript } from '../../src/runtime/turn.ts'
 import type { TurnSession } from '../../src/runtime/turn.ts'
+import { createTurnContext } from '../../src/runtime/turn-context.ts'
 import type { OpenAIProvider } from '../../src/runtime/provider.ts'
 import type { TurnStats } from '../../src/runtime/turn-stats.ts'
 import type { ChatMessage, ProviderResult } from '../../src/runtime/types.ts'
@@ -63,7 +64,13 @@ const base = { cwd: process.cwd(), permission: 'allow' as const }
 
 function options(overrides: Partial<Parameters<typeof runTurn>[0]> = {}) {
   return {
-    turn: createTurn({ turnIndex: 1, message: 'hi' }),
+    context: createTurnContext({
+      turn: createTurn({ turnIndex: 1, message: 'hi' }),
+      session: null,
+      cwd: process.cwd(),
+      model: 'test-model',
+      permission: 'ask',
+    }),
     input: 'hi',
     provider: fakeProvider([result({ content: 'hello' })]),
     messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'earlier' }, { role: 'assistant', content: 'ok' }] as ChatMessage[],

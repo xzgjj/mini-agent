@@ -283,3 +283,13 @@ node --test test/integration/
 | 可换实现 | `test/unit/session-repository.test.ts` | unit | 内存实现与 `SessionStore` 都满足 `SessionRepository`；`TurnPersistence` 是其子集，回合只认这一面 |
 | 落盘不变 | 同上 | unit | 换实现不改变调用方语义：create/append/load/list/remove 全走接口 |
 | 错误出口统一 | 同上 | unit | 空摘要、未知 id、路径形 id、无头文件一律 `RuntimeError('CONFIG')`，不泄漏 `ENOENT` 等底层异常 |
+## P20 回合状态显式化（P2）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 上下文快照 | `test/unit/turn-context.test.ts` | unit | `createTurnContext` 字段逐项对齐、`turn` 与 `createTurn` 的身份一致 |
+| 回合独占 | 同上 | unit | 第二个 `enter()` 得到 `BUSY`；别人的 `leave` 不释放；释放后可再次进入 |
+| 取消语义 | 同上 | unit | `abort` 只在有在飞回合时返回 true，`reason` 原样传给 `signal` |
+| 空闲断言 | 同上 | unit | `assertIdle` 沿用调用方措辞；`waitIdle` 超时返回 false、释放后立即 true |
+| 单测穿针 | `test/unit/runtime-turn.test.ts` | unit | `runTurn` 只认 `context`，`onStart` 收到完整快照 |
+| 行为不回归 | `test/integration/rpc-chat.test.ts` | integration | RPC 的 BUSY 拒绝、取消、shutdown 等待与以前一致 |

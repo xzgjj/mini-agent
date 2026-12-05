@@ -12,6 +12,7 @@ import { createContext, startMessages } from './context.ts'
 import type { LoopEvent } from '../runtime/loop.ts'
 import type { TurnSession } from '../runtime/turn.ts'
 import { createTurn, runTurn } from '../runtime/turn.ts'
+import { createTurnContext } from '../runtime/turn-context.ts'
 
 const TOOL_LABEL: Readonly<Record<string, string>> = {
   read: '读取',
@@ -60,14 +61,19 @@ export async function runPrint(parsed: ParsedArgs, prompt: string, json: boolean
           appendError: async (target, input) => { await context.store.appendError(target, input) },
         }
     const outcome = await runTurn({
-      turn: createTurn({ turnIndex: 1, message: prompt }),
+      context: createTurnContext({
+        turn: createTurn({ turnIndex: 1, message: prompt }),
+        session: sessionId,
+        cwd: context.cwd,
+        model: context.config.model.model,
+        permission: mode,
+      }),
       input: prompt,
       provider: context.provider,
       messages,
       tools: () => context.toolRuntime.schemas(mode),
       toolRuntime: context.toolRuntime,
       toolContext: { cwd: context.cwd, permission: mode },
-      model: context.config.model.model,
       session,
       compaction: {
         contextWindow: context.config.contextWindow,

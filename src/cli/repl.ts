@@ -9,6 +9,7 @@ import { describeError } from '../runtime/errors.ts'
 import type { LoopEvent } from '../runtime/loop.ts'
 import type { ChatMessage } from '../runtime/types.ts'
 import { createTurn, runTurn } from '../runtime/turn.ts'
+import { createTurnContext } from '../runtime/turn-context.ts'
 import type { ParsedArgs } from './args.ts'
 import { createContext } from './context.ts'
 
@@ -60,7 +61,13 @@ export async function runRepl(parsed: ParsedArgs): Promise<number> {
       }
       turnIndex += 1
       const outcome = await runTurn({
-        turn: createTurn({ turnIndex, message: line }),
+        context: createTurnContext({
+          turn: createTurn({ turnIndex, message: line }),
+          session: meta.id,
+          cwd: context.cwd,
+          model: context.config.model.model,
+          permission: mode,
+        }),
         input: line,
         provider: context.provider,
         messages,
@@ -75,7 +82,6 @@ export async function runRepl(parsed: ParsedArgs): Promise<number> {
           },
         },
         signal: active.signal,
-        model: context.config.model.model,
         session: {
           id: meta.id,
           append: async (session, slice) => { await context.store.append(session, slice) },

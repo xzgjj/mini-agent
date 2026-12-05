@@ -16,6 +16,7 @@ import { resumeFromCheckpoint } from '../runtime/checkpoint.ts'
 import { estimateMessagesTokens } from '../runtime/compact.ts'
 import { RuntimeError, describeError, isRuntimeError } from '../runtime/errors.ts'
 import { redactSecrets } from '../runtime/event-pipe.ts'
+import { TurnGate, createTurnContext } from '../runtime/turn-context.ts'
 import type { LoopEvent } from '../runtime/loop.ts'
 import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
 import { createProvider } from '../runtime/factory.ts'
@@ -66,7 +67,7 @@ type ChatEvent =
   | { type: 'permission-changed'; permission: PermissionMode }
   | { type: 'session'; session: string | null }
   | { type: 'compacting'; reason: string }
-  | { type: 'turn-start'; turnId: string }
+  | { type: 'turn-start'; turnId: string; session: string | null; model: string }
   | { type: 'turn-stats'; stats: TurnStats }
   | { type: 'turn-end'; turnId: string; text: string; steps: number; toolCalls: number }
   | { type: 'turn-error'; turnId: string; code: string; message: string }
@@ -89,8 +90,8 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   let loadedTurns: TurnStats[] = []
   let sessionId: string | null = null
   let permission: PermissionMode = 'ask'
-  let active: AbortController | null = null
-  let busy = false
+  /** One owner for "a turn is in flight" and its cancellation token. */
+  const gate = new TurnGate()
   let turnSeq = 0
   /** Approval request ids only need uniqueness; they must not move turn identity. */
   let requestSeq = 0
@@ -125,7 +126,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
 
   /** Session rewrites and compaction must not race an active turn. */
   const requireIdle = (what: string): void => {
-    if (busy) throw new RuntimeError('BUSY', `${what} is not allowed while a prompt is running`)
+    gate.assertIdle(what)
   }
 
   const askTool = (request: PermissionRequest): Promise<boolean> => {
@@ -285,22 +286,29 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
 
   const startPrompt = (id: string | number | undefined, message: string): void => {
     const ctx = needContext()
-    if (busy) {
-      send({ id, error: { code: 'BUSY', message: 'a prompt is already running' } })
-      return
-    }
     if (message.trim() === '') {
       send({ id, error: { code: 'CONFIG', message: 'prompt.params.message is required' } })
       return
     }
-    busy = true
-    active = new AbortController()
-    const controller = active
+    let controller: AbortController
+    try {
+      controller = gate.enter()
+    } catch (error) {
+      send({ id, error: { code: isRuntimeError(error) ? error.code : 'BUSY', message: describeError(error) } })
+      return
+    }
     const turn = createTurn({ turnIndex: ++turnSeq, message })
+    const context = createTurnContext({
+      turn,
+      session: sessionId,
+      cwd: ctx.cwd,
+      model: ctx.config.model.model,
+      permission,
+    })
 
     void (async () => {
       const outcome = await runTurn({
-        turn,
+        context,
         input: message,
         provider: ctx.provider,
         messages,
@@ -308,7 +316,6 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         toolRuntime: ctx.toolRuntime,
         toolContext: { cwd: ctx.cwd, permission, confirm: askTool, approvePlan: askPlan },
         signal: controller.signal,
-        model: ctx.config.model.model,
         session: turnSession,
         compaction: {
           contextWindow: ctx.config.contextWindow,
@@ -320,7 +327,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
           // The desktop renders frames verbatim; mask anything key-shaped the
           // model echoed before a frame leaves this process.
           stages: [redactSecrets()],
-          onStart: () => { event({ type: 'turn-start', turnId: turn.id }) },
+          onStart: started => { event({ type: 'turn-start', turnId: started.turn.id, session: started.session, model: started.model }) },
           onEvent: frame => { event(frame) },
           // The pills move while the turn runs; only the closed turn is written
           // to the session log, which `runTurn` already did.
@@ -330,8 +337,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
       })
       // Go idle before announcing the boundary: a client that immediately sends
       // the next prompt must not race the outcome handling below.
-      busy = false
-      active = null
+      gate.leave(controller)
       if (outcome.ok) {
         loadedTurns = [...loadedTurns.filter(item => item.turnId !== outcome.stats.turnId), outcome.stats]
         event({ type: 'turn-stats', stats: outcome.stats })
@@ -348,18 +354,12 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
 
   /** `shutdown` is graceful: let the active turn finish, then force-abort at 30 s. */
   const waitIdle = async (): Promise<void> => {
-    const deadline = Date.now() + 30_000
-    while (busy) {
-      if (Date.now() >= deadline) {
-        for (const entry of pending.values()) {
-          entry.resolve(entry.kind === 'plan' ? { approved: false, feedback: 'shutdown' } : false)
-        }
-        pending.clear()
-        active?.abort(new RuntimeError('CANCELED', 'shutdown timed out'))
-        break
-      }
-      await new Promise<void>(resolve => setTimeout(resolve, 25))
+    if (await gate.waitIdle(30_000)) return
+    for (const entry of pending.values()) {
+      entry.resolve(entry.kind === 'plan' ? { approved: false, feedback: 'shutdown' } : false)
     }
+    pending.clear()
+    gate.abort(new RuntimeError('CANCELED', 'shutdown timed out'))
   }
 
   const handle = async (request: RpcRequest): Promise<void> => {
@@ -406,12 +406,11 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
           send({ id, result: { pong: true } })
           break
         case 'cancel': {
-          const running = active !== null
+          const running = gate.abort(new RuntimeError('CANCELED', 'canceled by rpc'))
           for (const entry of pending.values()) {
             entry.resolve(entry.kind === 'plan' ? { approved: false, feedback: 'canceled' } : false)
           }
           pending.clear()
-          active?.abort(new RuntimeError('CANCELED', 'canceled by rpc'))
           send({ id, result: { canceled: running } })
           break
         }
@@ -544,7 +543,6 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     })
   })
   await new Promise<void>(resolve => { input.once('close', () => { resolve() }) })
-  const closing = active as AbortController | null
-  closing?.abort(new RuntimeError('CANCELED', 'rpc closed'))
+  gate.abort(new RuntimeError('CANCELED', 'rpc closed'))
   return 0
 }

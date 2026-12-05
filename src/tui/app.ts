@@ -22,6 +22,7 @@ import { executeTool } from '../runtime/tools.ts'
 import type { SessionRepository } from '../runtime/repository.ts'
 import type { ToolRuntime } from '../runtime/tool-runtime.ts'
 import { compactTranscript, createTurn, runTurn } from '../runtime/turn.ts'
+import { createTurnContext } from '../runtime/turn-context.ts'
 import type { ChatMessage, PermissionMode, PlanApproval, ToolContext } from '../runtime/types.ts'
 import {
   apiKeyFor,
@@ -421,7 +422,13 @@ class TuiApp {
         approvePlan: plan => this.approvePlan(plan),
       }
       const outcome = await runTurn({
-        turn: createTurn({ turnIndex: this.turnIndex + 1, message: prompt }),
+        context: createTurnContext({
+          turn: createTurn({ turnIndex: this.turnIndex + 1, message: prompt }),
+          session: this.sessionId,
+          cwd: this.context.cwd,
+          model: this.model.model,
+          permission: self.permission,
+        }),
         input: prompt,
         provider: this.provider,
         messages: this.messages,
@@ -429,7 +436,6 @@ class TuiApp {
         toolRuntime: this.context.toolRuntime,
         toolContext,
         signal: this.abort.signal,
-        model: this.model.model,
         session: {
           id: this.sessionId,
           append: async (session, slice) => { await this.context.store.append(session, slice) },

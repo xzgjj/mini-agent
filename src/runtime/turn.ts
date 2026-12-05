@@ -31,24 +31,10 @@ import { createTurnRecorder, type TurnRecorder, type TurnStats } from './turn-st
 import type { ToolRuntime } from './tool-runtime.ts'
 import type { ChatMessage, ToolContext, ToolSchema, Usage } from './types.ts'
 
-/** Identity of one turn; `id` is what the UI pairs stats and frames with. */
-export interface Turn {
-  readonly id: string
-  /** 1-based ordinal inside the session (survives compaction and reload). */
-  readonly index: number
-  readonly startedAt: number
-  readonly input: string
-}
-
-/** Allocate the identity of a turn. `now` is injectable for deterministic tests. */
-export function createTurn(input: { turnIndex: number; message: string; now?: () => number }): Turn {
-  return {
-    id: `turn-${String(input.turnIndex)}`,
-    index: input.turnIndex,
-    startedAt: (input.now ?? Date.now)(),
-    input: input.message,
-  }
-}
+/** Turn identity lives with the rest of the turn state; re-exported for callers. */
+export { createTurn } from './turn-context.ts'
+export type { Turn } from './turn-context.ts'
+import type { Turn, TurnContext } from './turn-context.ts'
 
 /**
  * The session a turn writes to. `id` is read through a getter so a lazily
@@ -69,7 +55,7 @@ interface TurnCompaction {
 
 interface TurnHooks {
   /** Fired after compaction, right before the user message enters the transcript. */
-  onStart?(turn: Turn): void
+  onStart?(context: TurnContext): void
   /**
    * Interception stages applied to every frame before `onEvent`, left to right
    * (masking, filtering). A stage returning `null` drops the frame.
@@ -84,7 +70,8 @@ interface TurnHooks {
 }
 
 interface TurnOptions {
-  turn: Turn
+  /** Identity and ambient facts of this turn, built once by the orchestrator. */
+  context: TurnContext
   /** User text for this turn, appended as a `user` message. */
   input: string
   provider: ChatProvider
@@ -95,7 +82,6 @@ interface TurnOptions {
   /** Signal of the enclosing turn; the runner adds it to tool calls, not to itself. */
   signal?: AbortSignal
   toolContext: ToolContext
-  model?: string
   session?: TurnSession | null
   compaction?: TurnCompaction
   hooks?: TurnHooks
@@ -226,10 +212,11 @@ async function persistFailure(
 /** Run one user turn to completion and return its outcome. */
 export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
   const { messages } = options
+  const turn = options.context.turn
   const recorder = createTurnRecorder({
-    turnId: options.turn.id,
-    turnIndex: options.turn.index,
-    model: options.model ?? '',
+    turnId: turn.id,
+    turnIndex: turn.index,
+    model: options.context.model,
     ...(options.now === undefined ? {} : { now: options.now }),
   })
   let before = messages.length
@@ -241,7 +228,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     // the checkpoint line and must not be appended a second time.
     before = messages.length
     started = true
-    options.hooks?.onStart?.(options.turn)
+    options.hooks?.onStart?.(options.context)
     messages.push({ role: 'user', content: options.input })
     const result = await runLoop({
       provider: options.provider,
@@ -257,7 +244,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     const stats = recorder.finish()
     options.hooks?.onStats?.(stats)
     const persisted = await persistSuccess(options.session, messages.slice(before), stats)
-    return { ok: true, turn: options.turn, text: result.text, steps: result.steps, toolCalls: result.toolCalls, usage: result.usage, stats, persisted, repaired }
+    return { ok: true, turn, text: result.text, steps: result.steps, toolCalls: result.toolCalls, usage: result.usage, stats, persisted, repaired }
   } catch (error) {
     const runtimeError = toRuntimeError(error)
     // Any abort between "assistant pushed" and "tool results pushed" leaves an
@@ -268,6 +255,6 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     const persisted = started
       ? await persistFailure(options.session, messages.slice(before), stats, runtimeError)
       : false
-    return { ok: false, turn: options.turn, error: runtimeError, stats, started, persisted, repaired }
+    return { ok: false, turn, error: runtimeError, stats, started, persisted, repaired }
   }
 }
