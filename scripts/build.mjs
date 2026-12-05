@@ -46,6 +46,20 @@ if (process.platform === 'win32') {
   }
 }
 
+/**
+ * Smoke the shipped tree before it is archived: it must start from `dist` alone
+ * and agree with the version that names the archive. A broken relative import
+ * only surfaces at runtime, so building without this check ships a dead zip.
+ */
+const smoke = (args) => {
+  const run = spawnSync(process.execPath, [join(DIST, 'bin', 'dsh-min.mjs'), ...args], { cwd: DIST, encoding: 'utf8' })
+  if (run.status !== 0) throw new Error(`build: dist smoke (${args.join(' ')}) failed\n${run.stderr ?? ''}`)
+  return String(run.stdout ?? '')
+}
+
+if (!smoke(['version']).includes(version)) throw new Error(`build: dist reports a version other than ${version}`)
+smoke(['help'])
+
 const archive = join(RELEASE, `dsh-min-${version}-${process.platform}-${process.arch}.zip`)
 if (process.platform === 'win32') {
   const result = spawnSync('pwsh', ['-NoProfile', '-Command', `Compress-Archive -Path '${DIST}\\*' -DestinationPath '${archive}' -Force`], { stdio: 'inherit' })

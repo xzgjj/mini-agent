@@ -1,2 +1,2 @@
 /** One version string for CLI, RPC handshake and `version` command. */
-export const VERSION = '0.4.0'
+export const VERSION = '0.5.0'
