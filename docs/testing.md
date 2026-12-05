@@ -192,3 +192,8 @@ node --test test/integration/
 | 代码着色 | `test/unit/desktop-markdown.test.mjs` | unit | python 五类 token、未知语言原样转义、`__proto__`/`constructor` 语言名不命中原型、空代码块 |
 | 桌面渲染 | `test/e2e/desktop-markdown.test.mjs` | e2e | 假 SSE 回一段带标题/加粗/列表/表格/代码的回答：DOM 落地、定稿后有 token、气泡保留原文、渲染结果无 `**` 残留、代码卡复制写入系统剪贴板；默认跳过 |
 | 终端渲染 | `test/unit/tui-markdown.test.ts` | unit | 纯文本走 `wrap` 原路、标题去井号加粗、`- `→`•`、`[x]`→`☑`、代码块语言条与竖线正文且不解析行内、行内粗体/行内码上色不留标记、表格拼竖线丢分隔行、CJK 折行不超宽、引用与分隔线形态 |
+| 输入区高度 | `test/unit/desktop-composer.test.mjs` | unit | 空内容落最小高度、多行长高、到顶夹住、小数取整 |
+| 输入区主按钮 | 同上 | unit | 空闲只有发送、生成中换成停止且占同一位置、非布尔按空闲 |
+| 设置分页 | `test/unit/desktop-settings-nav.test.mjs` | unit | 五页固定顺序、未知页回退通用、上下键两端循环 |
+| 输入区装配 | `test/e2e/desktop-smoke.test.mjs` | e2e | 卡片高度 ≥140、输入区 ≥96、工具行在卡片内、停止与发送同在主按钮位 |
+| 设置弹窗 | 同上 | e2e | `modal` 容器、五页面板、一次只显一页、导航五项顺序、默认落通用 |

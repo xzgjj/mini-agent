@@ -286,6 +286,33 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.equal(settings.dialog.visible, true)
       assert.equal(settings.dialog.tab, 'catalog')
       assert.match(settings.dialog.title, /添加模型提供商/u)
+
+      // 设置是居中弹窗，不是侧边抽屉；一次只显示一页，导航五页固定。
+      assert.equal(settings.modal, true)
+      assert.deepEqual(settings.pages, ['general', 'models', 'account', 'web', 'permission'])
+      assert.deepEqual(settings.visiblePages, ['general'])
+      assert.equal(settings.activeSection, 'general')
+      assert.deepEqual(settings.navLabels, ['通用', '模型', '登录', '联网', '权限'])
+      assert.equal(settings.navClick, 'models', '点到模型页时只显示模型页')
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('输入区是一张大卡片，停止与发送占同一个主按钮位', async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-composer-'))
+    try {
+      const result = parse(await smoke({ DSH_MIN_HOME: home, DSH_HOME: home }))
+      const composer = result.ui.composer
+      assert.ok(composer.card >= 140, `卡片要占住底部留白：${composer.card}`)
+      assert.ok(composer.text >= 96, `输入区至少三行高：${composer.text}`)
+      assert.ok(composer.toolbar >= 28, `工具行要在卡片内部：${composer.toolbar}`)
+      assert.equal(composer.stopInside, true)
+      assert.equal(composer.sendInside, true)
+      assert.equal(composer.permission, 'ask')
+      assert.equal(result.ui.sendVisible, true)
+      assert.equal(result.ui.stopVisible, false)
     } finally {
       await rm(home, { recursive: true, force: true })
     }

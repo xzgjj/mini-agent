@@ -251,6 +251,17 @@ async function smokeSettings() {
   if (smokeValue('DESKTOP_SMOKE_SETTINGS') !== '1' || win === null) return
   await win.webContents.executeJavaScript(`document.getElementById('open-settings').click()`)
   await delay(900)
+  // 分页切换走真实点击路径：点「模型」→ 只显示模型页，再回到通用。
+  await win.webContents.executeJavaScript(`(() => {
+    const nav = document.getElementById('settings-nav')
+    nav.querySelector('[data-section="models"]').click()
+  })()`)
+  await delay(200)
+  await win.webContents.executeJavaScript(`(() => {
+    const pages = [...document.querySelectorAll('.settings-page')].filter(node => !node.hidden).map(node => node.dataset.page)
+    document.body.dataset.smokeSettingsNav = pages.join(',')
+    document.getElementById('settings-nav').querySelector('[data-section="general"]').click()
+  })()`)
   if (smokeValue('DESKTOP_SMOKE_ADD_PROVIDER') === '1') {
     await win.webContents.executeJavaScript(`document.getElementById('open-provider').click()`)
     await delay(400)
@@ -334,8 +345,23 @@ async function probeUi() {
       title: document.getElementById('composer-menu-title').textContent,
       items: [...document.querySelectorAll('.composer-menu-item')].map(node => node.textContent)
     },
+    composer: {
+      card: Math.round(document.querySelector('.composer-card')?.getBoundingClientRect().height ?? 0),
+      text: Math.round(document.getElementById('prompt').getBoundingClientRect().height ?? 0),
+      toolbar: Math.round(document.querySelector('.composer-toolbar')?.getBoundingClientRect().height ?? 0),
+      stopInside: document.getElementById('stop').closest('.composer-card') !== null,
+      sendInside: document.getElementById('send').closest('.composer-card') !== null,
+      permission: document.getElementById('composer-permission').textContent,
+      model: document.getElementById('composer-model').textContent
+    },
     settings: {
       open: !document.getElementById('settings').hidden,
+      modal: document.getElementById('settings').classList.contains('modal'),
+      pages: [...document.querySelectorAll('.settings-page')].map(node => node.dataset.page),
+      visiblePages: [...document.querySelectorAll('.settings-page')].filter(node => !node.hidden).map(node => node.dataset.page),
+      activeSection: document.querySelector('#settings-nav .is-active')?.dataset.section ?? '',
+      navLabels: [...document.querySelectorAll('#settings-nav button')].map(node => node.textContent),
+      navClick: document.body.dataset.smokeSettingsNav ?? '',
       current: document.getElementById('model-current').textContent,
       context: document.getElementById('context-state').textContent,
       providers: [...document.querySelectorAll('.provider-row')].map(node => ({

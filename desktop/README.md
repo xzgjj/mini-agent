@@ -76,6 +76,8 @@ renderer/copy-model.cjs    复制纯模型：文本准入、选区锚点、浮�
 renderer/copy-ui.cjs       复制 DOM：回答复制行、选区复制胶囊
 renderer/copy-actions.css  复制按钮与浮层样式
 renderer/markdown.cjs      回答渲染：块/行内解析、五类 token 着色、增量复用
+renderer/composer-model.cjs 输入区纯模型：高度夹取、发送↔停止主按钮、空草稿判定
+renderer/settings-nav.cjs   设置弹窗分页模型：五页顺序、未知页回退、键盘循环
 renderer/markdown.css      Markdown 排版：标题/列表/表格/代码卡数值
 ```
 
