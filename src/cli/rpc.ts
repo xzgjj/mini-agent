@@ -22,7 +22,7 @@ import {
 import { RuntimeError, describeError, isRuntimeError } from '../runtime/errors.ts'
 import { runLoop, type LoopEvent } from '../runtime/loop.ts'
 import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
-import { OpenAIProvider } from '../runtime/provider.ts'
+import { createProvider } from '../runtime/factory.ts'
 import { closeOpenToolCalls, repairTranscript, sanitizeMessages } from '../runtime/transcript.ts'
 import type { ChatMessage, PermissionMode, PermissionRequest, PlanApproval } from '../runtime/types.ts'
 import {
@@ -165,19 +165,21 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     const ctx = needContext()
     const choice = modelChoices(ctx.config.providers).find(row => row.label === value || `${row.provider}/${row.model}` === value)
     if (choice === undefined) throw new RuntimeError('CONFIG', `unknown model "${value}"`)
-    const apiKey = await apiKeyFor(choice.provider, context?.cwd)
+    const apiKey = await apiKeyFor(choice.provider, ctx.config.providers, context?.cwd)
     if (apiKey === '') throw new RuntimeError('AUTH', `no API key for ${choice.provider}`)
     await saveModel({ provider: choice.provider, model: choice.model, baseUrl: choice.baseUrl })
     ctx.config = {
       ...ctx.config,
       model: { provider: choice.provider, model: choice.model, baseUrl: choice.baseUrl },
+      api: choice.api,
       modelLabel: choice.modelLabel,
       apiKey,
       contextWindow: effectiveContextWindow(ctx.config.contextWindowLimit, choice.contextWindow),
       maxTokens: Math.min(ctx.config.maxTokensLimit, choice.maxTokens ?? ctx.config.maxTokensLimit),
     } satisfies ResolvedConfig
-    ctx.provider = new OpenAIProvider({
+    ctx.provider = createProvider({
       ...ctx.config.model,
+      api: choice.api,
       apiKey,
       maxTokens: ctx.config.maxTokens,
       reasoningEffort: choice.provider === 'deepseek' ? ctx.config.reasoningEffort : 'off',

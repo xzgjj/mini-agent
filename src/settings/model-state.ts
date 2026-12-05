@@ -22,6 +22,7 @@ interface ProviderState {
   id: string
   label: string
   apiKeyEnv: string
+  api: string
   baseURL: string
   /** Credential resolved from env / DSH credentials / .env layers. */
   configured: boolean
@@ -55,6 +56,7 @@ export async function describeModelState(config: ResolvedConfig): Promise<ModelS
       id: preset.id,
       label: preset.label,
       apiKeyEnv: preset.apiKeyEnv,
+      api: preset.api,
       baseURL: preset.baseURL,
       configured: credential.configured,
       source: credential.source,

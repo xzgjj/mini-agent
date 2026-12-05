@@ -10,17 +10,18 @@ import { RuntimeError } from '../runtime/errors.ts'
 import {
   credentialRef,
   credentialsPath,
-  describeCredential,
   setCredential,
   unsetCredential,
 } from '../settings/credentials.ts'
-import { loadConfig } from '../settings/config.ts'
+import { loadConfig, describeApiKey } from '../settings/config.ts'
 import { textFlag, type ParsedArgs } from './args.ts'
 
 /** `login` / `logout` */
 export async function authCommand(parsed: ParsedArgs): Promise<number> {
-  const provider = textFlag(parsed, 'provider') ?? (await loadConfig()).model.provider
-  const ref = credentialRef(provider)
+  const config = await loadConfig()
+  const provider = textFlag(parsed, 'provider') ?? config.model.provider
+  // 用厂商自己的 env 名（HF_TOKEN、XAI_API_KEY…），与 DSH 的 credentials 条目对齐。
+  const ref = config.providers[provider]?.apiKeyEnv ?? credentialRef(provider)
 
   if (parsed.command === 'logout') {
     const removed = await unsetCredential(ref)
@@ -29,10 +30,11 @@ export async function authCommand(parsed: ParsedArgs): Promise<number> {
   }
 
   if (parsed.flags.has('status')) {
-    const status = await describeCredential(ref)
+    // 与 doctor 同源：报告真正生效的那条凭据，而不是永远指向厂商 env 名。
+    const status = await describeApiKey(provider, config.providers)
     process.stdout.write(status.configured
-      ? `${ref}: configured（来源 ${status.source}${status.writable ? '' : '，只读'}）\n`
-      : `${ref}: missing\n`)
+      ? `${status.ref}: configured（来源 ${status.source}${status.writable ? '' : '，只读'}）\n`
+      : `${status.ref}: missing\n`)
     return 0
   }
 

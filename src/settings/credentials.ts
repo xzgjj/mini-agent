@@ -16,7 +16,7 @@ const LOCK_TIMEOUT_MS = 2000
 
 type CredentialSource = 'env' | 'file' | 'project-env' | 'user-env' | 'missing'
 
-interface CredentialStatus {
+export interface CredentialStatus {
   ref: string
   configured: boolean
   source: CredentialSource

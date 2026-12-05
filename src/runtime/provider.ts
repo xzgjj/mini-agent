@@ -13,6 +13,18 @@ const STREAM_IDLE_TIMEOUT_MS = 300_000
 /** Error bodies are read only for the message; cap keeps stderr readable. */
 const ERROR_BODY_LIMIT = 4096
 
+/**
+ * Base URL → `chat/completions` endpoint.
+ *
+ * Provider presets carry their own version segment (`/v1`, `.../v4`, `/openai`),
+ * so only a bare host gets `/v1` appended — otherwise Gemini's
+ * `.../v1beta/openai` or Z.AI's `.../paas/v4` would end up with a second `/v1`.
+ */
+export function chatEndpoint(baseUrl: string): string {
+  const base = baseUrl.replace(/\/+$/, '')
+  return /\/(?:v\d+|openai)$/u.test(base) ? `${base}/chat/completions` : `${base}/v1/chat/completions`
+}
+
 interface WireMessage {
   role: string
   content: string | null
@@ -110,10 +122,9 @@ export class OpenAIProvider {
     }
   }
 
-  /** `/v1/chat/completions`, accepting base URLs with or without `/v1`. */
+  /** `/chat/completions` under whatever base the provider preset already carries. */
   private endpoint(): string {
-    const base = this.config.baseUrl.replace(/\/+$/, '')
-    return base.endsWith('/v1') ? `${base}/chat/completions` : `${base}/v1/chat/completions`
+    return chatEndpoint(this.config.baseUrl)
   }
 
   /** Request body; only fields this runtime actually understands. */

@@ -12,6 +12,7 @@ import { createWebRuntime, createWebToolSource } from '../web/runtime.ts'
 import {
   clearContextWindow,
   configPath,
+  describeApiKey,
   homeDir,
   loadConfig,
   modelChoices,
@@ -30,7 +31,6 @@ import type { WebFileConfig } from '../settings/web.ts'
 import type { ParsedArgs } from './args.ts'
 import { textFlag } from './args.ts'
 import { VERSION } from '../version.ts'
-import { credentialRef, describeCredential } from '../settings/credentials.ts'
 
 /** `sessions [list|show|rm|new]` */
 export async function sessionsCommand(parsed: ParsedArgs): Promise<number> {
@@ -165,6 +165,7 @@ async function modelProviderCommand(parsed: ParsedArgs): Promise<number> {
       .filter(item => item !== '')
     const label = textFlag(parsed, 'label')
     const apiKeyEnv = textFlag(parsed, 'api-key-env')
+    const api = textFlag(parsed, 'api')
     if (models.length === 0) throw new RuntimeError('CONFIG', 'model provider set needs --model <id>[,<id>]')
     const entry = {
       id,
@@ -173,6 +174,7 @@ async function modelProviderCommand(parsed: ParsedArgs): Promise<number> {
       models: models.map(model => ({ id: model })),
       ...(label === null ? {} : { label }),
       ...(apiKeyEnv === null ? {} : { apiKeyEnv }),
+      ...(api === null ? {} : { api }),
     }
     mergeProviders({ [id]: entry })
     await saveProvider(entry)
@@ -312,7 +314,7 @@ export async function doctorCommand(parsed: ParsedArgs): Promise<number> {
   const sessions = await store.list()
   const git = spawnSync('git', ['--version'], { encoding: 'utf8' })
   const configExists = await access(configPath()).then(() => true, () => false)
-  const credential = await describeCredential(credentialRef(config.model.provider))
+  const credential = await describeApiKey(config.model.provider, config.providers)
   const rows: [string, string][] = [
     ['version', VERSION],
     ['node', process.version],

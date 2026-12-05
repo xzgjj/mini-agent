@@ -1,72 +1,33 @@
 /**
  * Provider catalogue, shaped like DSH's `llm` adapters + settings namespaces.
  *
- * A provider owns its native auth env var, its base URL and its models; a model
- * owns context window and output ceiling. Built-ins are code constants, custom
- * providers come from `config.json` (`providers.<id>`), and both merge into one
- * resolved map that the CLI, the TUI and the desktop settings page read.
+ * Vendor rows live in `providers.ts` (one file, pure data); this module owns the
+ * merge/validation rules: built-ins are code constants, custom providers come
+ * from `config.json` (`providers.<id>`), and both merge into one resolved map
+ * that the CLI, the TUI and the desktop settings page read.
  */
 import { RuntimeError } from '../runtime/errors.ts'
+import { BUILTIN_PROVIDERS } from './providers.ts'
+import type { ModelPreset, ProviderApi, ProviderPreset } from './providers.ts'
 
-export interface ModelPreset {
-  id: string
-  label: string
-  contextWindow: number
-  maxTokens: number
-}
-
-export interface ProviderPreset {
-  id: string
-  label: string
-  /** Native auth ref, identical to DSH's env name for that vendor. */
-  apiKeyEnv: string
-  baseURL: string
-  defaultModel: string
-  models: ModelPreset[]
-  /** Custom providers can be removed; built-ins cannot. */
-  custom: boolean
-}
+export { BUILTIN_PROVIDERS }
+export type { ModelPreset, ProviderApi, ProviderPreset }
 
 /** One `config.json` provider entry (custom route). */
 export interface CustomProviderConfig {
   label?: string
   baseURL?: string
   apiKeyEnv?: string
+  api?: string
   defaultModel?: string
   models?: { id: string; label?: string; contextWindow?: number; maxTokens?: number }[]
-}
-
-/** Built-ins; values are DSH's DeepSeek/OpenAI adapter ceilings. */
-export const BUILTIN_PROVIDERS: Readonly<Record<string, ProviderPreset>> = {
-  deepseek: {
-    id: 'deepseek',
-    label: 'DeepSeek',
-    apiKeyEnv: 'DEEPSEEK_API_KEY',
-    baseURL: 'https://api.deepseek.com',
-    defaultModel: 'deepseek-flash',
-    custom: false,
-    models: [
-      { id: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash', contextWindow: 1_000_000, maxTokens: 256_000 },
-      { id: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro', contextWindow: 1_000_000, maxTokens: 256_000 },
-    ],
-  },
-  openai: {
-    id: 'openai',
-    label: 'OpenAI',
-    apiKeyEnv: 'OPENAI_API_KEY',
-    baseURL: 'https://api.openai.com',
-    defaultModel: 'gpt-4o-mini',
-    custom: false,
-    models: [
-      { id: 'gpt-4o-mini', label: 'GPT-4o mini', contextWindow: 128_000, maxTokens: 16_384 },
-      { id: 'gpt-4o', label: 'GPT-4o', contextWindow: 128_000, maxTokens: 16_384 },
-    ],
-  },
 }
 
 /** Unknown/custom models keep the configured cap until a preset says otherwise. */
 export const DEFAULT_CONTEXT_WINDOW = 1_000_000
 export const DEFAULT_MAX_TOKENS = 256_000
+
+const APIS: readonly ProviderApi[] = ['openai-completions', 'anthropic-messages']
 
 /** Merge built-ins with `providers.<id>` entries; bad shapes fail loudly. */
 export function mergeProviders(custom: Record<string, CustomProviderConfig> | undefined): Record<string, ProviderPreset> {
@@ -95,12 +56,21 @@ export function customProvider(id: string, entry: CustomProviderConfig): Provide
   return {
     id,
     label: entry.label ?? id,
+    api: apiOf(entry.api, `providers.${id}.api`),
     apiKeyEnv: entry.apiKeyEnv ?? `${id.replaceAll(/[^A-Za-z0-9]+/gu, '_').toUpperCase()}_API_KEY`,
     baseURL,
     defaultModel,
     models,
     custom: true,
   }
+}
+
+/** One normalization point for the wire protocol, shared by config and CLI. */
+function apiOf(value: string | undefined, label = 'api'): ProviderApi {
+  if (value === undefined || value === '') return 'openai-completions'
+  const api = APIS.find(item => item === value)
+  if (api === undefined) throw new RuntimeError('CONFIG', `${label} must be one of ${APIS.join(' | ')}`)
+  return api
 }
 
 export function isBuiltin(id: string): boolean {

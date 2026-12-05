@@ -19,7 +19,7 @@ import { resumeFromCheckpoint } from '../runtime/checkpoint.ts'
 import { RuntimeError, describeError, isRuntimeError } from '../runtime/errors.ts'
 import { runLoop, type LoopEvent } from '../runtime/loop.ts'
 import { isReadOnly, aliasPermission, nextPermission, permissionLabel } from '../runtime/permissions.ts'
-import { OpenAIProvider } from '../runtime/provider.ts'
+import { createProvider, type ChatProvider } from '../runtime/factory.ts'
 import { executeTool } from '../runtime/tools.ts'
 import type { ChatMessage, PermissionMode, PlanApproval, ToolContext } from '../runtime/types.ts'
 import {
@@ -59,7 +59,7 @@ class TuiApp {
   private readonly context: Awaited<ReturnType<typeof createContext>>
   private readonly parsed: ParsedArgs
   private model: ModelConfig
-  private provider: OpenAIProvider
+  private provider: ChatProvider
   private messages: ChatMessage[] = []
   private streaming = ''
   private text = ''
@@ -794,6 +794,7 @@ class TuiApp {
         model,
         modelLabel: preset?.modelLabel ?? model,
         baseUrl: preset?.baseUrl ?? this.model.baseUrl,
+        api: preset?.api ?? this.context.config.api,
         contextWindow: preset?.contextWindow ?? modelWindow(provider ?? '', model, this.context.config.providers),
         maxTokens: preset?.maxTokens ?? modelMaxTokens(provider ?? '', model, this.context.config.providers),
         label: value,
@@ -802,6 +803,7 @@ class TuiApp {
       await this.applyModel({
         ...this.model,
         modelLabel: value,
+        api: this.context.config.api,
         contextWindow: modelWindow(this.model.provider, value, this.context.config.providers),
         maxTokens: modelMaxTokens(this.model.provider, value, this.context.config.providers),
         label: value,
@@ -811,15 +813,16 @@ class TuiApp {
 
   /** Hot-swap the provider and persist the choice, Claude Code style. */
   private async applyModel(choice: ModelChoice): Promise<void> {
-    const apiKey = await apiKeyFor(choice.provider, this.context.cwd)
+    const apiKey = await apiKeyFor(choice.provider, this.context.config.providers, this.context.cwd)
     if (apiKey === '') {
       this.commit({ role: 'system', text: `缺少 ${choice.provider} 的 API key：先运行 dsh-min login --provider ${choice.provider}` })
       return
     }
     this.model = { provider: choice.provider, model: choice.model, baseUrl: choice.baseUrl }
     this.maxTokens = effectiveMaxTokens(this.maxTokensLimit, choice.maxTokens)
-    this.provider = new OpenAIProvider({
+    this.provider = createProvider({
       ...this.model,
+      api: choice.api,
       apiKey,
       maxTokens: this.maxTokens,
       reasoningEffort: choice.provider === 'deepseek' ? this.reasoning : 'off',

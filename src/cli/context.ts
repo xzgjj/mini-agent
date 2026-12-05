@@ -9,7 +9,7 @@ import { resolve } from 'node:path'
 import { RuntimeError } from '../runtime/errors.ts'
 import { resumeFromCheckpoint } from '../runtime/checkpoint.ts'
 import { aliasPermission, isReadOnly, permissionHelp } from '../runtime/permissions.ts'
-import { OpenAIProvider } from '../runtime/provider.ts'
+import { createProvider, type ChatProvider } from '../runtime/factory.ts'
 import { shellDialect } from '../runtime/shell.ts'
 import { READ_MAX_BYTES } from '../runtime/tools.ts'
 import { createToolRuntime, type ToolRuntime } from '../runtime/tool-runtime.ts'
@@ -22,7 +22,7 @@ import { textFlag as readText } from './args.ts'
 
 export interface CliContext {
   config: ResolvedConfig
-  provider: OpenAIProvider
+  provider: ChatProvider
   store: SessionStore
   cwd: string
   toolRuntime: ToolRuntime
@@ -63,8 +63,9 @@ export async function createContext(parsed: ParsedArgs): Promise<CliContext> {
   const toolRuntime = await createToolRuntime({ web, mcpServers: config.mcpServers, cliTools: config.cliTools, cwd })
   return {
     config,
-    provider: new OpenAIProvider({
+    provider: createProvider({
       provider: config.model.provider,
+      api: config.api,
       baseUrl: config.model.baseUrl,
       model: config.model.model,
       apiKey: config.apiKey,

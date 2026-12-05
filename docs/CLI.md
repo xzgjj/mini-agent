@@ -57,9 +57,9 @@
 | `contract` | `contract [--json]` | 错误码/事件闭集合 |
 | `help` / `version` | — | 帮助与版本 |
 
-`model provider set` 参数：`--id <provider>`（`^[a-z][a-z0-9-]{1,30}$`，内置 id 拒绝重定义）、`--base-url <绝对 URL>`、`--model <id>[,<id>…]`，可选 `--label`、`--api-key-env`。写进 `config.json` 的 `providers.<id>`；`model provider rm --id <provider>` 只删自定义项，删当前选中时回落到 `deepseek`。密钥不走 argv，仍用 `login`。
+`model provider set` 参数：`--id <provider>`（`^[a-z][a-z0-9-]{1,30}$`，内置 id 拒绝重定义）、`--base-url <绝对 URL>`、`--model <id>[,<id>…]`，可选 `--label`、`--api-key-env`、`--api <openai-completions|anthropic-messages>`（默认 OpenAI 兼容）。写进 `config.json` 的 `providers.<id>`；`model provider rm --id <provider>` 只删自定义项，删当前选中时回落到 `deepseek`。密钥不走 argv，仍用 `login`；provider 条目里出现 `apiKey`/`token`/`secret` 之类字段会被拒绝写入。
 
-`model list --json` 输出检测状态（桌面设置页同源）：`current`（provider/model/modelLabel/baseUrl/contextWindow/contextWindowLimit/maxTokens/reasoning）+ `providers[]`（id/label/apiKeyEnv/baseURL/configured/source/writable/custom/current/models[]），凭据只报状态与来源，不出现明文。
+`model list --json` 输出检测状态（桌面设置页同源）：`current`（provider/model/modelLabel/baseUrl/contextWindow/contextWindowLimit/maxTokens/reasoning）+ `providers[]`（id/label/apiKeyEnv/api/baseURL/configured/source/writable/custom/current/models[]），凭据只报状态与来源，不出现明文。
 
 `web set` 参数：`--search-provider <id>`、`--fetch-provider <id>`、`--search-max-results <n>`、`--count <n>`（API 结果数 1–50）、`--base-url <URL>`。写入 `config.json` 的 `web.*`，与 DSH 同名同义。
 
@@ -91,14 +91,15 @@
 }
 ```
 
-模型目录：内置 `deepseek` / `openai` 是代码常量（context 1M/128K、输出 256K/16K），`providers.<id>` 合并成同一个 resolved 目录；未知模型保留配置上限，`min(配置, 模型上限)` 生效。provider 行与凭据状态由 `model list --json` 统一产出，CLI、TUI、桌面设置页读同一份。
+模型目录：内置 23 家厂商（`src/settings/providers.ts`，对齐 DSH 的 pi-ai 目录）：DeepSeek、OpenAI、Anthropic、Google Gemini、Moonshot AI（国际/国内）、Z.AI（含 Coding CN）、MiniMax（国际/国内）、xAI、Groq、Mistral、Together、OpenRouter、NVIDIA、Cerebras、Hugging Face Router、Ant Ling、Fireworks、小米 MiMo、Qwen Token Plan（国际/国内）。每条带自己的 `apiKeyEnv`、`baseURL`、模型上限与协议（`openai-completions` 或 `anthropic-messages`）；`providers.<id>` 合并成同一个 resolved 目录；未知模型保留配置上限，`min(配置, 模型上限)` 生效。需要云端 IAM / 部署 id / OAuth 应用的厂商（Bedrock、Vertex、Azure OpenAI、Codex、Copilot、Cloudflare 账号路由）未列入——没有对应鉴权流程就不在设置页里假装可用。provider 行与凭据状态由 `model list --json` 统一产出，CLI、TUI、桌面设置页读同一份。
 
 ## 4 凭据
 
-顺序：`$DSH_MIN_API_KEY` / provider 环境变量 → `$DSH_HOME/.credentials.yaml`（默认 `~/.dsh`）→ 项目 `.env` → `$DSH_HOME/.env`。
+顺序：`$DSH_MIN_API_KEY` / provider 自己的环境变量（`DEEPSEEK_API_KEY`、`ANTHROPIC_API_KEY`、`HF_TOKEN`…）→ `$DSH_HOME/.credentials.yaml`（默认 `~/.dsh`）→ 项目 `.env` → `$DSH_HOME/.env`。
 
 - `login` 只经 stdin 收 key，永不进 argv/日志；`doctor` 只报告 `configured|missing` 与来源。
 - 联网 Search API 用 `web.deepseekApi.apiKeyEnv`（默认 `DEEPSEEK_API_KEY`）解析，与聊天 key 解耦。
+- `config.json` 不含密钥（写入时拒绝 `apiKey`/`token`/`secret` 字段），文件 0600、目录 0700；密钥只落 `$DSH_HOME/.credentials.yaml`（0600，与 DSH 共用）。
 
 ## 5 扩展（插件位）
 

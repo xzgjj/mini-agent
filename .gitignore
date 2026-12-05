@@ -49,3 +49,9 @@ desktop/smoke*.json
 .snapshots/
 .DS_Store
 Thumbs.db
+
+# ===== 个人配置与凭据（只在 $DSH_MIN_HOME / $DSH_HOME，永不入库）=====
+config.json
+.credentials.yaml
+.dsh-min/
+.dsh/

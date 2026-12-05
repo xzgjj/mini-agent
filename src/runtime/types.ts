@@ -39,6 +39,8 @@ export interface Usage {
 export interface ProviderConfig {
   /** Provider route, used only for wire-specific options such as reasoning. */
   provider?: string
+  /** Wire protocol; omitted keeps the OpenAI-compatible route. */
+  api?: 'openai-completions' | 'anthropic-messages'
   baseUrl: string
   apiKey: string
   model: string

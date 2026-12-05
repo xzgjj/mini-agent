@@ -18,7 +18,7 @@ import type {
   ToolSchema,
   Usage,
 } from './types.ts'
-import type { OpenAIProvider } from './provider.ts'
+import type { ChatProvider } from './factory.ts'
 import { closeOpenToolCalls } from './transcript.ts'
 
 export type LoopEvent =
@@ -31,7 +31,7 @@ export type LoopEvent =
   | { type: 'done'; result: ProviderResult }
 
 interface LoopOptions {
-  provider: OpenAIProvider
+  provider: ChatProvider
   messages: ChatMessage[]
   /** A fixed list, or a provider re-read every step (plan approval changes it mid-turn). */
   tools?: readonly ToolSchema[] | (() => readonly ToolSchema[])

@@ -5,16 +5,17 @@
  * live here; P3 reads them from the credentials file. Environment variables
  * are the only secret source in P1, which keeps `doctor` honest.
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { RuntimeError } from '../runtime/errors.ts'
 import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
 import type { PermissionMode } from '../runtime/types.ts'
-import { credentialRef, resolveCredential } from './credentials.ts'
+import { credentialRef, describeCredential, resolveCredential } from './credentials.ts'
+import type { CredentialStatus } from './credentials.ts'
 import { BUILTIN_PROVIDERS, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, customProvider, isBuiltin, mergeProviders } from './catalog.ts'
-import type { CustomProviderConfig, ModelPreset, ProviderPreset } from './catalog.ts'
+import type { CustomProviderConfig, ModelPreset, ProviderApi, ProviderPreset } from './catalog.ts'
 import { resolveWebConfig } from './web.ts'
 import type { ResolvedWebConfig, WebFileConfig } from './web.ts'
 
@@ -67,6 +68,8 @@ interface FileConfig {
 export interface ResolvedConfig {
   home: string
   model: ModelConfig
+  /** Wire protocol of the selected provider (`openai-completions` / `anthropic-messages`). */
+  api: ProviderApi
   /** Human label for the selected catalog row, e.g. DeepSeek-V4.1-Flash. */
   modelLabel: string
   permission: PermissionMode
@@ -132,6 +135,7 @@ export interface ModelChoice {
   model: string
   modelLabel: string
   baseUrl: string
+  api: ProviderApi
   contextWindow: number | null
   maxTokens: number | null
   label: string
@@ -148,6 +152,7 @@ export function modelChoices(providers: Providers = BUILTIN_PROVIDERS): ModelCho
         model: model.id,
         modelLabel: model.label,
         baseUrl: preset.baseURL,
+        api: preset.api,
         contextWindow: model.contextWindow,
         maxTokens: model.maxTokens,
         label: `${provider}/${model.id}`,
@@ -214,9 +219,10 @@ export async function loadConfig(overrides: {
   return {
     home: homeDir(),
     model: { provider, baseUrl, model },
+    api: preset?.api ?? 'openai-completions',
     modelLabel: modelLabel(provider, model, providers),
     permission,
-    apiKey: await resolveApiKey(provider),
+    apiKey: await resolveApiKey(provider, providers),
     theme: file.theme ?? 'dsh',
     contextWindowLimit,
     contextWindow: effectiveContextWindow(contextWindowLimit, modelWindow(provider, model, providers)),
@@ -260,18 +266,35 @@ function normalizePermission(raw: string | undefined): PermissionMode {
 
 /**
  * Secret lookup: generic override, then the DSH-compatible credential layers.
- * `DEEPSEEK_API_KEY` is both the env name and the credentials-file ref, so the
+ * The ref is the provider's own env name (`HF_TOKEN`, `XAI_API_KEY`, …) so the
  * same key works for `dsh-min` and DSH without duplication.
  */
-async function resolveApiKey(provider: string, cwd = process.cwd()): Promise<string> {
+async function resolveApiKey(provider: string, providers: Providers = BUILTIN_PROVIDERS, cwd = process.cwd()): Promise<string> {
   const generic = process.env['DSH_MIN_API_KEY']
   if (generic !== undefined && generic !== '') return generic
-  return (await resolveCredential(credentialRef(provider), cwd)).value
+  const ref = providers[provider]?.apiKeyEnv ?? credentialRef(provider)
+  return (await resolveCredential(ref, cwd)).value
 }
 
 /** Public credential lookup for a `/model` switch to another provider. */
-export async function apiKeyFor(provider: string, cwd = process.cwd()): Promise<string> {
-  return await resolveApiKey(provider, cwd)
+export async function apiKeyFor(provider: string, providers: Providers = BUILTIN_PROVIDERS, cwd = process.cwd()): Promise<string> {
+  return await resolveApiKey(provider, providers, cwd)
+}
+
+/**
+ * Redacted counterpart of `resolveApiKey`, so `doctor` reports the ref that
+ * actually won instead of always blaming the provider env var.
+ */
+export async function describeApiKey(
+  provider: string,
+  providers: Providers = BUILTIN_PROVIDERS,
+  cwd = process.cwd(),
+): Promise<CredentialStatus> {
+  const generic = process.env['DSH_MIN_API_KEY']
+  if (generic !== undefined && generic !== '') {
+    return { ref: 'DSH_MIN_API_KEY', configured: true, source: 'env', writable: false }
+  }
+  return await describeCredential(providers[provider]?.apiKeyEnv ?? credentialRef(provider), cwd)
 }
 
 /**
@@ -326,6 +349,11 @@ export async function saveWebConfig(patch: WebFileConfig, home = homeDir()): Pro
 
 /** Persist one custom provider (DSH's "自定义模型 API"); built-ins stay code. */
 export async function saveProvider(entry: CustomProviderConfig & { id: string }, home = homeDir()): Promise<void> {
+  // config.json 永远不存密钥：误把 key 写进 provider 条目要当场拒绝，而不是落盘。
+  const secretKey = Object.keys(entry).find(name => /^(apiKey|api_key|key|accessToken|refreshToken|token|secret|password|authorization|bearer)$/iu.test(name))
+  if (secretKey !== undefined) {
+    throw new RuntimeError('CONFIG', `providers.${entry.id}.${secretKey} is a secret: run \`dsh-min login --provider ${entry.id}\` instead`)
+  }
   customProvider(entry.id, entry)
   const current = await readFileConfig(home)
   const providers = { ...current.providers }
@@ -425,8 +453,13 @@ async function writeConfig(home: string, config: FileConfig): Promise<void> {
 
 /** Write via temp+rename so a crash cannot leave half a config. */
 async function writeAtomic(path: string, content: string, mode = 0o600): Promise<void> {
-  await mkdir(dirname(path), { recursive: true })
+  const dir = dirname(path)
+  // 只收紧本次新建的目录：DSH_MIN_HOME 可能指到用户已有目录（甚至仓库），
+  // 对既有目录改权限属于越权副作用。
+  const created = await mkdir(dir, { recursive: true })
+  if (created !== undefined) await chmod(dir, 0o700).catch(() => undefined)
   await writeFile(`${path}.tmp`, content, { encoding: 'utf8', mode })
+  await chmod(`${path}.tmp`, mode).catch(() => undefined)
   await rename(`${path}.tmp`, path)
 }
 

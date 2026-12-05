@@ -8,13 +8,40 @@ import { join } from 'node:path'
 import { BUILTIN_PROVIDERS, mergeProviders } from '../../src/settings/catalog.ts'
 import { loadConfig } from '../../src/settings/config.ts'
 import { describeModelState } from '../../src/settings/model-state.ts'
+import { chatEndpoint } from '../../src/runtime/provider.ts'
 
-test('目录：内置两个 provider，字段与 DSH 一致', () => {
-  assert.deepEqual(Object.keys(BUILTIN_PROVIDERS), ['deepseek', 'openai'])
-  assert.equal(BUILTIN_PROVIDERS['deepseek']?.apiKeyEnv, 'DEEPSEEK_API_KEY')
-  assert.equal(BUILTIN_PROVIDERS['deepseek']?.baseURL, 'https://api.deepseek.com')
+test('目录：内置厂商对齐 DSH 目录，字段自洽', () => {
+  const ids = Object.keys(BUILTIN_PROVIDERS)
+  assert.ok(ids.length >= 20, `厂商数应覆盖 DSH 目录的主要厂商：${String(ids.length)}`)
+  for (const id of ['deepseek', 'openai', 'anthropic', 'google', 'moonshotai', 'moonshotai-cn', 'zai', 'minimax', 'xai', 'groq', 'mistral', 'together', 'openrouter', 'nvidia', 'cerebras', 'huggingface', 'fireworks', 'xiaomi']) {
+    assert.ok(ids.includes(id), `缺厂商 ${id}`)
+  }
+  for (const [id, preset] of Object.entries(BUILTIN_PROVIDERS)) {
+    assert.equal(preset.id, id)
+    assert.ok(preset.api === 'openai-completions' || preset.api === 'anthropic-messages', `${id} 协议非法`)
+    assert.ok(URL.canParse(preset.baseURL), `${id} baseURL 非法`)
+    assert.match(preset.apiKeyEnv, /^[A-Z0-9_]+$/u, `${id} 环境变量名不合规`)
+    assert.ok(preset.models.some(model => model.id === preset.defaultModel), `${id} 默认模型不在清单里`)
+    for (const model of preset.models) assert.ok(model.contextWindow > 0 && model.maxTokens > 0, `${id}/${model.id} 上限非法`)
+    assert.equal(preset.custom, false)
+  }
   assert.equal(BUILTIN_PROVIDERS['deepseek']?.models[0]?.contextWindow, 1_000_000)
   assert.equal(BUILTIN_PROVIDERS['openai']?.models[0]?.maxTokens, 16_384)
+  assert.equal(BUILTIN_PROVIDERS['huggingface']?.apiKeyEnv, 'HF_TOKEN')
+  assert.equal(BUILTIN_PROVIDERS['anthropic']?.api, 'anthropic-messages')
+  assert.equal(BUILTIN_PROVIDERS['minimax']?.api, 'anthropic-messages')
+})
+
+test('目录：聊天端点不重复拼版本段', () => {
+  // 裸域名补 /v1；预设里已带版本段（v1/v4/openai）就只接 chat/completions。
+  assert.equal(chatEndpoint('https://api.deepseek.com'), 'https://api.deepseek.com/v1/chat/completions')
+  assert.equal(chatEndpoint('https://api.z.ai/api/coding/paas/v4'), 'https://api.z.ai/api/coding/paas/v4/chat/completions')
+  assert.equal(chatEndpoint('https://generativelanguage.googleapis.com/v1beta/openai'), 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions')
+  assert.equal(chatEndpoint('https://api.openai.com/v1/'), 'https://api.openai.com/v1/chat/completions')
+  for (const [id, preset] of Object.entries(BUILTIN_PROVIDERS)) {
+    if (preset.api !== 'openai-completions') continue
+    assert.doesNotMatch(chatEndpoint(preset.baseURL), /\/v\d+\/v\d+\//u, `${id} 端点重复拼版本段`)
+  }
 })
 
 test('目录：自定义 provider 合并，内置不可重定义', () => {
@@ -25,7 +52,14 @@ test('目录：自定义 provider 合并，内置不可重定义', () => {
   assert.equal(merged['moonshot']?.apiKeyEnv, 'MOONSHOT_API_KEY')
   assert.equal(merged['moonshot']?.defaultModel, 'kimi-k2')
   assert.equal(merged['moonshot']?.custom, true)
+  assert.equal(merged['moonshot']?.api, 'openai-completions')
   assert.equal(merged['moonshot']?.models[0]?.contextWindow, 1_000_000)
+
+  const anthropicRoute = mergeProviders({
+    proxy: { baseURL: 'https://proxy.test', api: 'anthropic-messages', models: [{ id: 'claude-sonnet-4-5' }] },
+  })
+  assert.equal(anthropicRoute['proxy']?.api, 'anthropic-messages')
+  assert.throws(() => mergeProviders({ proxy: { baseURL: 'https://proxy.test', api: 'grpc', models: [{ id: 'a' }] } }), /api must be one of/)
 
   assert.throws(() => mergeProviders({ deepseek: { baseURL: 'https://x.test' } }), /built in/)
   assert.throws(() => mergeProviders({ Bad: { baseURL: 'https://x.test' } }), /invalid provider id/)
