@@ -13,7 +13,9 @@
     "desktop/scripts/prepare-vendor.mjs",
     "desktop/scripts/prepare-native.mjs",
     "desktop/scripts/prepare-node.mjs",
-    "desktop/renderer/app.js"
+    "desktop/renderer/app.js",
+    "desktop/renderer/turn-rail.cjs",
+    "desktop/renderer/turn-rail-ui.cjs"
   ],
   "ignoreDependencies": [
     "node-pty",

@@ -489,7 +489,15 @@ button { cursor: pointer; }
 .chat-sub { font-size: 10.5px; color: var(--muted-2); white-space: nowrap; }
 .chat-head-actions { display: flex; align-items: center; gap: 10px; }
 
+.chat-body {
+  position: relative;
+  min-height: 0;
+  container-type: inline-size;
+}
+
 .chat-log {
+  height: 100%;
+  box-sizing: border-box;
   min-height: 0;
   overflow: auto;
   padding: 10px 18px 4px;
@@ -946,6 +954,154 @@ button { cursor: pointer; }
 }
 
 .toast.is-error { border-color: rgba(194, 91, 91, 0.36); color: var(--danger); }
+
+/* 回合导航：右缘定距刻度，只在对话可视带内，不压输入区。 */
+.turn-rail-slot {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  pointer-events: none;
+  container-type: inline-size;
+}
+
+.turn-rail-frame {
+  position: absolute;
+  top: 50%;
+  /* 22px keeps the 28px band clear of the transcript's native 15px scrollbar. */
+  right: 22px;
+  width: 28px;
+  max-height: min(calc(100% - 64px), 420px);
+  transform: translateY(-50%);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.turn-rail-frame[hidden],
+.turn-rail-preview[hidden] { display: none; }
+
+.turn-rail-scroller {
+  position: relative;
+  max-height: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.turn-rail-scroller::-webkit-scrollbar { display: none; }
+
+.turn-rail-scroller.is-fade-top {
+  mask-image: linear-gradient(transparent 0, #000 24px 100%);
+}
+
+.turn-rail-scroller.is-fade-bottom {
+  mask-image: linear-gradient(#000 0 calc(100% - 24px), transparent 100%);
+}
+
+.turn-rail-scroller.is-fade-top.is-fade-bottom {
+  mask-image: linear-gradient(transparent 0, #000 24px calc(100% - 24px), transparent 100%);
+}
+
+.turn-rail-marks { position: relative; }
+
+.turn-rail-mark {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.turn-rail-mark::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  width: 20px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--line-strong);
+  transform-origin: right center;
+  transform: translateY(-50%) scaleX(0.6);
+  transition: transform 0.14s, background-color 0.14s;
+}
+
+.turn-rail-mark.is-preview::before {
+  background: var(--muted);
+  transform: translateY(-50%) scaleX(0.9);
+}
+
+.turn-rail-mark.is-active::before {
+  background: var(--ink);
+  transform: translateY(-50%) scaleX(1);
+}
+
+.turn-rail-mark:focus-visible { outline: none; }
+
+.turn-rail-mark:focus-visible::before {
+  background: var(--accent-ink);
+  transform: translateY(-50%) scaleX(1);
+}
+
+.turn-rail-mark:focus-visible::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 20px;
+  border-radius: 8px;
+  outline: 1px solid var(--accent-ink);
+  outline-offset: -1px;
+}
+
+.turn-rail-preview {
+  position: absolute;
+  right: calc(100% + 10px);
+  top: clamp(0px, calc(var(--turn-preview-center, 50px) - 50px), calc(100% - 100px));
+  box-sizing: border-box;
+  width: min(300px, 100cqw - 120px);
+  max-height: 100px;
+  padding: 10px 12px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-solid);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+  transition: top 0.14s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.turn-rail-preview-prompt {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+}
+
+.turn-rail-preview-response {
+  display: -webkit-box;
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.turn-rail-preview-response[hidden] { display: none; }
+
+@container (width <= 900px) {
+  .turn-rail-frame { display: none; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }

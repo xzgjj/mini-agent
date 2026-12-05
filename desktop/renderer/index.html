@@ -62,7 +62,10 @@
           </div>
         </div>
 
-        <div class="chat-log" id="chat-log" role="log" aria-live="polite"></div>
+        <div class="chat-body">
+          <div class="chat-log" id="chat-log" role="log" aria-live="polite"></div>
+          <div class="turn-rail-slot" id="turn-rail-slot"></div>
+        </div>
 
         <div class="approval" id="approval" hidden>
           <div class="approval-head">
@@ -257,6 +260,8 @@
 
   <script src="workspace-state.cjs"></script>
   <script src="chat-state.cjs"></script>
+  <script src="turn-rail.cjs"></script>
+  <script src="turn-rail-ui.cjs"></script>
   <script src="completion.cjs"></script>
   <script src="app.js"></script>
 </body>

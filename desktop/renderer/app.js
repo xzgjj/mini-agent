@@ -9,6 +9,8 @@ const api = window.miniAgent
 const Chat = window.ChatState
 const Workspaces = window.WorkspaceState
 const Completion = window.Completion
+const TurnRail = window.TurnRail
+const TurnRailUI = window.TurnRailUI
 const $ = id => document.getElementById(id)
 
 let state = Chat.emptyState()
@@ -21,6 +23,8 @@ let frame = null
 let traceVisible = false
 let completion = null
 let completionSeq = 0
+let rail = null
+let railPending = false
 
 function toast(message, isError = false) {
   const node = $('toast')
@@ -36,6 +40,7 @@ function errorText(error) {
 }
 
 function boot() {
+  mountTurnRail()
   bindChrome()
   bindComposer()
   bindSettings()
@@ -45,6 +50,26 @@ function boot() {
     toast(`启动失败：${errorText(error)}`, true)
     pushSystem(`启动失败：${errorText(error)}`, 'danger')
   })
+}
+
+function mountTurnRail() {
+  rail = TurnRailUI.createTurnRail({
+    slot: $('turn-rail-slot'),
+    transcript: $('chat-log'),
+    rail: TurnRail,
+    onNavigate: item => rail.scrollToTurn(item.turn)
+  })
+  setInterval(() => {
+    if (document.hidden || traceVisible) return
+    rail?.sample()
+  }, 500)
+}
+
+/** Rebuild rail marks only when the turn ladder can have changed. */
+function refreshRail() {
+  if (rail === null) return
+  rail.setItems(TurnRail.itemsFromMessages(state.messages))
+  railPending = true
 }
 
 async function start() {
@@ -87,6 +112,8 @@ function applyInit(init, permission) {
   state.tokens = 0
   state.lastError = null
   setLive('live')
+  rail?.resetView()
+  refreshRail()
 }
 
 function onAgentEvent(event) {
@@ -97,6 +124,7 @@ function onAgentEvent(event) {
 }
 
 function afterEvent(event) {
+  if (event.type === 'turn-end' || event.type === 'turn-error') refreshRail()
   if (event.type === 'session' || event.type === 'turn-end' || event.type === 'turn-error') void refreshSessions()
   if (event.type === 'turn-end' && traceVisible) void refreshTrace()
   if (event.type === 'permission-changed') markPermission()
@@ -127,6 +155,10 @@ function render() {
   renderChat()
   renderApproval()
   renderStatus()
+  if (railPending) {
+    railPending = false
+    rail?.sample()
+  }
 }
 
 function renderHeader() {
@@ -158,46 +190,55 @@ function renderChat() {
     log.append(empty)
     return
   }
-  for (const message of state.messages) log.append(renderMessage(message))
+  let turn = 0
+  for (const message of state.messages) {
+    if (message.role === 'user') turn += 1
+    log.append(renderMessage(message, turn))
+  }
   log.scrollTop = nearBottom ? log.scrollHeight : previousTop
 }
 
-function renderMessage(message) {
-  if (message.role === 'user') {
-    const node = document.createElement('div')
-    node.className = 'bubble user'
-    node.textContent = message.text ?? ''
-    return node
-  }
-  if (message.role === 'assistant') {
-    const node = document.createElement('div')
-    node.className = 'bubble assistant'
-    if (message.reasoning !== undefined && message.reasoning !== '') {
-      const reasoning = document.createElement('details')
-      reasoning.className = 'reasoning'
-      const summary = document.createElement('summary')
-      summary.textContent = '推理摘要'
-      const body = document.createElement('pre')
-      body.textContent = message.reasoning
-      reasoning.append(summary, body)
-      node.append(reasoning)
-    }
-    const text = document.createElement('div')
-    text.className = 'bubble-text'
-    text.textContent = message.text ?? ''
-    if (message.streaming === true) {
-      const caret = document.createElement('span')
-      caret.className = 'caret'
-      caret.textContent = '▍'
-      text.append(caret)
-    }
-    node.append(text)
-    return node
-  }
+function renderMessage(message, turn = 0) {
+  if (message.role === 'user') return renderUser(message, turn)
+  if (message.role === 'assistant') return renderAssistant(message)
   if (message.role === 'tool') return renderTool(message)
   const node = document.createElement('div')
   node.className = `system-row${message.tone === 'danger' ? ' is-danger' : ''}`
   node.textContent = message.text ?? ''
+  return node
+}
+
+function renderUser(message, turn) {
+  const node = document.createElement('div')
+  node.className = 'bubble user'
+  node.textContent = message.text ?? ''
+  if (turn > 0) node.dataset.chatTurn = String(turn)
+  return node
+}
+
+function renderAssistant(message) {
+  const node = document.createElement('div')
+  node.className = 'bubble assistant'
+  if (message.reasoning !== undefined && message.reasoning !== '') {
+    const reasoning = document.createElement('details')
+    reasoning.className = 'reasoning'
+    const summary = document.createElement('summary')
+    summary.textContent = '推理摘要'
+    const body = document.createElement('pre')
+    body.textContent = message.reasoning
+    reasoning.append(summary, body)
+    node.append(reasoning)
+  }
+  const text = document.createElement('div')
+  text.className = 'bubble-text'
+  text.textContent = message.text ?? ''
+  if (message.streaming === true) {
+    const caret = document.createElement('span')
+    caret.className = 'caret'
+    caret.textContent = '▍'
+    text.append(caret)
+  }
+  node.append(text)
   return node
 }
 
@@ -278,6 +319,7 @@ async function sendPrompt() {
   state.lastError = null
   state.messages = [...state.messages, { id: `u${String(Date.now())}`, role: 'user', text }]
   state.busy = true
+  refreshRail()
   render()
   try {
     await api.agent.prompt(text)
@@ -615,6 +657,8 @@ async function switchSession(item) {
     state.tokens = 0
     state.lastError = null
     state.title = item.title || ''
+    rail?.resetView()
+    refreshRail()
     render()
     await refreshSessions()
     if (traceVisible) void refreshTrace()
@@ -634,6 +678,8 @@ async function newSession() {
     state.pending = null
     state.tokens = 0
     state.lastError = null
+    rail?.resetView()
+    refreshRail()
     render()
     await refreshSessions()
     toast('新对话已建立')
@@ -773,7 +819,10 @@ function showView(view) {
   $('tab-chat').classList.toggle('is-active', !traceVisible)
   $('tab-trace').classList.toggle('is-active', traceVisible)
   if (traceVisible) void refreshTrace()
-  else $('prompt').focus()
+  else {
+    $('prompt').focus()
+    rail?.refresh()
+  }
 }
 
 async function refreshTrace() {
@@ -1283,7 +1332,7 @@ function updateTheme() {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  if (window.ChatState === undefined || window.WorkspaceState === undefined) {
+  if (window.ChatState === undefined || window.WorkspaceState === undefined || window.TurnRail === undefined || window.TurnRailUI === undefined) {
     toast('renderer 模块缺失，无法启动', true)
     return
   }
