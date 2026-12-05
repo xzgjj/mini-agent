@@ -77,10 +77,11 @@ describe('chat-state 事件归约', () => {
     assert.match(state.messages.at(-1).text, /AUTH/)
   })
 
-  it('CANCELED 显示为停止而非错误', () => {
+  it('CANCELED 不再落系统行，停止只由回合卡表达', () => {
     const state = Chat.applyEvent(Chat.emptyState(), { type: 'turn-error', code: 'CANCELED', message: 'canceled' })
-    assert.equal(state.messages.at(-1).text, '已停止')
-    assert.equal(state.messages.at(-1).tone, 'muted')
+    assert.equal(state.busy, false)
+    assert.equal(state.lastError.code, 'CANCELED')
+    assert.deepEqual(state.messages, [])
   })
 
   it('agent-exit 留下退出记录', () => {

@@ -187,11 +187,11 @@
         state.streamingId = null
         const code = String(event.code ?? 'INTERNAL')
         state.lastError = { code, message: String(event.message ?? '') }
-        push(state, {
-          role: 'system',
-          text: code === 'CANCELED' ? '已停止' : `错误 ${code}：${state.lastError.message}`,
-          tone: code === 'CANCELED' ? 'muted' : 'danger'
-        })
+        // CANCELED is not an error line: the turn card already reports
+        // `已停止 · 用时 …`, a second system bubble only repeats it.
+        if (code !== 'CANCELED') {
+          push(state, { role: 'system', text: `错误 ${code}：${state.lastError.message}`, tone: 'danger' })
+        }
         break
       }
       case 'agent-exit': {
