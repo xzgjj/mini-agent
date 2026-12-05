@@ -14,8 +14,8 @@ interface ShellSpec {
   args: string[]
 }
 /** Windows PowerShell 7 when installed, else the built-in Windows PowerShell. */
-function windowsShell(hasFile: (path: string) => boolean): string {
-  const pf = process.env['ProgramFiles']
+function windowsShell(hasFile: (path: string) => boolean, env: NodeJS.ProcessEnv): string {
+  const pf = env['ProgramFiles']
   if (pf !== undefined) {
     const pwsh7 = join(pf, 'PowerShell', '7', 'pwsh.exe')
     if (hasFile(pwsh7)) return pwsh7
@@ -39,7 +39,7 @@ export function shellSpec(
     return { file: override, args: platform === 'win32' ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command'] : ['-c'] }
   }
   if (platform === 'win32') {
-    return { file: windowsShell(hasFile), args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command'] }
+    return { file: windowsShell(hasFile, env), args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command'] }
   }
   return { file: '/bin/sh', args: ['-c'] }
 }
