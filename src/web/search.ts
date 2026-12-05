@@ -1,5 +1,7 @@
 /**
- * Native DeepSeek web search through the Anthropic-compatible Messages API.
+ * `deepseek-official`: native web search through the Anthropic-compatible
+ * Messages API (DSH calls this "DeepSeek 服务端搜索", provider id
+ * `deepseek-official`).
  *
  * The model is only allowed to trigger the server-side `web_search_20250305`
  * tool; results are read from structured `web_search_tool_result` blocks. Prose
@@ -7,30 +9,24 @@
  * rather than a silent empty answer.
  */
 import { RuntimeError } from '../runtime/errors.ts'
+import type { ProviderSearchResult, WebSearchProvider } from './seam.ts'
 
 const DEEPSEEK_SEARCH_BASE_URL = 'https://api.deepseek.com/anthropic/v1'
-export const DEEPSEEK_SEARCH_MODEL = 'deepseek-v4-flash'
+const DEEPSEEK_SEARCH_MODEL = 'deepseek-v4-flash'
+const DEEPSEEK_OFFICIAL_PROVIDER_ID = 'deepseek-official'
 const DEEPSEEK_SEARCH_API_VERSION = '2023-06-01'
 const SEARCH_MAX_TOKENS = 4_096
 const SEARCH_MAX_USES = 5
 const USER_AGENT = 'mini-agent/0.4.0'
 
-interface WebSearchSource {
+interface Source {
   url: string
   title?: string
   snippet?: string
   publishedAt?: string
 }
 
-export interface WebSearchResult {
-  sources: WebSearchSource[]
-}
-
-export interface WebSearchProvider {
-  search(query: string, signal?: AbortSignal): Promise<WebSearchResult>
-}
-
-interface DeepSeekSearchOptions {
+interface DeepSeekOfficialOptions {
   apiKey: string
   baseUrl?: string
   model?: string
@@ -69,7 +65,7 @@ interface AnthropicResponse {
  * Map a DeepSeek Messages response to sources. `text` block citations supply
  * snippets because `web_search_result` items usually carry none.
  */
-export function mapSearchResponse(response: AnthropicResponse): WebSearchResult {
+export function mapSearchResponse(response: AnthropicResponse): ProviderSearchResult {
   const blocks = response.content ?? []
   const resultBlocks = blocks.filter((block): block is SearchResultBlock => block.type === 'web_search_tool_result')
   if (resultBlocks.length === 0) {
@@ -85,7 +81,7 @@ export function mapSearchResponse(response: AnthropicResponse): WebSearchResult 
     }
   }
   const seen = new Set<string>()
-  const sources: WebSearchSource[] = []
+  const sources: Source[] = []
   for (const block of resultBlocks) {
     for (const item of block.content ?? []) {
       if (item.type !== 'web_search_result' || item.url === '' || seen.has(item.url)) continue
@@ -103,17 +99,26 @@ export function mapSearchResponse(response: AnthropicResponse): WebSearchResult 
 }
 
 /** One search = one auxiliary model turn with native web search enabled. */
-export class DeepSeekSearchProvider implements WebSearchProvider {
-  private readonly options: DeepSeekSearchOptions
+export class DeepSeekOfficialProvider implements WebSearchProvider {
+  readonly id = DEEPSEEK_OFFICIAL_PROVIDER_ID
+  private readonly options: DeepSeekOfficialOptions
   private readonly fetcher: typeof fetch
 
-  constructor(options: DeepSeekSearchOptions) {
-    if (options.apiKey === '') throw new RuntimeError('AUTH', 'web search needs DEEPSEEK_API_KEY')
+  constructor(options: DeepSeekOfficialOptions) {
     this.options = options
     this.fetcher = options.fetch ?? fetch
   }
 
-  async search(query: string, signal?: AbortSignal): Promise<WebSearchResult> {
+  available(): boolean {
+    return this.options.apiKey !== ''
+  }
+
+  unavailableReason(): string {
+    return 'needs DEEPSEEK_API_KEY'
+  }
+
+  async search(request: { query: string; signal?: AbortSignal }): Promise<ProviderSearchResult> {
+    const query = request.query
     if (query.trim() === '') throw new RuntimeError('TOOL', 'web_search needs a non-empty query')
     const baseUrl = (this.options.baseUrl ?? DEEPSEEK_SEARCH_BASE_URL).replace(/\/+$/u, '')
     const body = {
@@ -136,10 +141,10 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
           'user-agent': USER_AGENT,
         },
         body: JSON.stringify(body),
-        ...(signal === undefined ? {} : { signal }),
+        ...(request.signal === undefined ? {} : { signal: request.signal }),
       })
     } catch (error) {
-      if (signal?.aborted === true) throw new RuntimeError('CANCELED', 'web search canceled')
+      if (request.signal?.aborted === true) throw new RuntimeError('CANCELED', 'web search canceled')
       throw new RuntimeError('PROVIDER', `web search request failed: ${String(error)}`)
     }
     if (!response.ok) {
@@ -163,3 +168,5 @@ async function errorDetail(response: Response): Promise<string> {
     return ''
   }
 }
+
+

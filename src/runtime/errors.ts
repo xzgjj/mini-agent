@@ -5,7 +5,7 @@
  * exit path funnels through `errorExitCode`, which maps them into the bridge's
  * closed exit-code set (0/2/3/4/5/6/7/8/9/10). One error type, one mapping.
  */
-type RuntimeErrorCode =
+export type RuntimeErrorCode =
   | 'CONFIG'
   | 'AUTH'
   | 'CONTEXT'

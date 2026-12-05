@@ -170,3 +170,52 @@ it('ask surfaces malformed arguments as INVALID_ARGUMENTS', () => {
   assert.equal(run.status, 10)
   assert.match(run.stderr, /INVALID_ARGUMENTS/)
 })
+
+it('web status --json 暴露提供方、选择与上限', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-web-'))
+  try {
+    const run = dsh(['web', 'status', '--json'], { DSH_MIN_HOME: home, DEEPSEEK_API_KEY: '' })
+    assert.equal(run.status, 0)
+    const payload = JSON.parse(run.stdout) as {
+      selection: { searchProvider: string; fetchProvider: string }
+      providers: { search: { id: string }[]; fetch: { id: string }[] }
+      limits: { searchMaxResults: number; searchMaxQueries: number }
+    }
+    assert.deepEqual(payload.selection, { searchProvider: 'deepseek-official', fetchProvider: 'http' })
+    assert.deepEqual(payload.providers.search.map(row => row.id), ['deepseek-official', 'deepseek-search-api'])
+    assert.deepEqual(payload.providers.fetch.map(row => row.id), ['deepseek-fetch-api', 'http'])
+    assert.equal(payload.limits.searchMaxResults, 8)
+    assert.equal(payload.limits.searchMaxQueries, 4)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('web set 落盘并可被 status 读回；坏值退出 2', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-web-'))
+  try {
+    const set = dsh(['web', 'set', '--search-provider', 'deepseek-search-api', '--search-max-results', '5'], { DSH_MIN_HOME: home })
+    assert.equal(set.status, 0)
+    const status = dsh(['web', 'status', '--json'], { DSH_MIN_HOME: home })
+    const payload = JSON.parse(status.stdout) as { selection: { searchProvider: string }; limits: { searchMaxResults: number } }
+    assert.equal(payload.selection.searchProvider, 'deepseek-search-api')
+    assert.equal(payload.limits.searchMaxResults, 5)
+
+    const bad = dsh(['web', 'set', '--search-max-results', 'zero'], { DSH_MIN_HOME: home })
+    assert.equal(bad.status, 2)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('web fetch 缺 url 是用法错误，web 未知动作退出 2', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-web-'))
+  try {
+    const missing = dsh(['web', 'fetch'], { DSH_MIN_HOME: home })
+    assert.equal(missing.status, 2)
+    const unknown = dsh(['web', 'wat'], { DSH_MIN_HOME: home })
+    assert.equal(unknown.status, 2)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})

@@ -5,14 +5,16 @@
  * live here; P3 reads them from the credentials file. Environment variables
  * are the only secret source in P1, which keeps `doctor` honest.
  */
-import { readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { RuntimeError } from '../runtime/errors.ts'
 import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
 import type { PermissionMode } from '../runtime/types.ts'
 import { credentialRef, resolveCredential } from './credentials.ts'
+import { resolveWebConfig } from './web.ts'
+import type { ResolvedWebConfig, WebFileConfig } from './web.ts'
 
 export interface ModelConfig {
   provider: string
@@ -50,6 +52,8 @@ interface FileConfig {
   /** Per-request output cap; the model's own cap still wins. */
   maxTokens?: number
   reasoningEffort?: ReasoningEffort
+  /** Web search/fetch providers and tool limits (DSH `web.*` schema). */
+  web?: WebFileConfig
   mcpServers?: Record<string, Partial<McpServerConfig>>
   cliTools?: Record<string, Partial<CliToolConfig>>
 }
@@ -71,6 +75,8 @@ export interface ResolvedConfig {
   /** Effective output cap: min(config, model max). */
   maxTokens: number
   reasoningEffort: ReasoningEffort
+  /** Web providers and tool limits after defaults and validation. */
+  web: ResolvedWebConfig
   mcpServers: Readonly<Record<string, McpServerConfig>>
   cliTools: Readonly<Record<string, CliToolConfig>>
 }
@@ -238,6 +244,7 @@ export async function loadConfig(overrides: {
     maxTokensLimit,
     maxTokens: effectiveMaxTokens(maxTokensLimit, modelMaxTokens(provider, model)),
     reasoningEffort,
+    web: resolveWebConfig(file.web),
     mcpServers: parseMcpServers(file.mcpServers),
     cliTools: parseCliTools(file.cliTools),
   }
@@ -314,6 +321,15 @@ export async function saveGeneration(
 ): Promise<void> {
   const current = await readFileConfig(home)
   await writeConfig(home, { ...current, ...values })
+}
+
+/** Persist one web setting patch; nested `deepseekApi` merges, never replaces. */
+export async function saveWebConfig(patch: WebFileConfig, home = homeDir()): Promise<void> {
+  const current = await readFileConfig(home)
+  const merged: WebFileConfig = { ...current.web, ...patch }
+  if (patch.deepseekApi !== undefined) merged.deepseekApi = { ...current.web?.deepseekApi, ...patch.deepseekApi }
+  if (patch.official !== undefined) merged.official = { ...current.web?.official, ...patch.official }
+  await writeConfig(home, { ...current, web: merged })
 }
 
 /** Parse and validate MCP entries; malformed config fails loudly, never half-works. */
@@ -395,6 +411,7 @@ async function writeConfig(home: string, config: FileConfig): Promise<void> {
 
 /** Write via temp+rename so a crash cannot leave half a config. */
 async function writeAtomic(path: string, content: string, mode = 0o600): Promise<void> {
+  await mkdir(dirname(path), { recursive: true })
   await writeFile(`${path}.tmp`, content, { encoding: 'utf8', mode })
   await rename(`${path}.tmp`, path)
 }
@@ -402,3 +419,4 @@ async function writeAtomic(path: string, content: string, mode = 0o600): Promise
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
+

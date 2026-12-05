@@ -8,7 +8,7 @@ import { access } from 'node:fs/promises'
 import { RuntimeError } from '../runtime/errors.ts'
 import { createToolRuntime } from '../runtime/tool-runtime.ts'
 import { SessionStore } from '../runtime/store.ts'
-import { DeepSeekSearchProvider, DEEPSEEK_SEARCH_MODEL } from '../web/search.ts'
+import { createWebRuntime, createWebToolSource } from '../web/runtime.ts'
 import {
   PROVIDERS,
   clearContextWindow,
@@ -19,9 +19,13 @@ import {
   saveContextWindow,
   saveGeneration,
   saveModel,
+  saveWebConfig,
 } from '../settings/config.ts'
 import type { ReasoningEffort } from '../settings/config.ts'
+import { resolveWebConfig } from '../settings/web.ts'
+import type { WebFileConfig } from '../settings/web.ts'
 import type { ParsedArgs } from './args.ts'
+import { textFlag } from './args.ts'
 import { VERSION } from '../version.ts'
 import { credentialRef, describeCredential } from '../settings/credentials.ts'
 
@@ -168,15 +172,9 @@ async function clearManualContext(): Promise<void> {
 /** `dsh-min tools`: registered sources, health and permission-visible names. */
 export async function toolsCommand(parsed: ParsedArgs): Promise<number> {
   const config = await loadConfig()
-  const webSearch = config.apiKey === ''
-    ? undefined
-    : new DeepSeekSearchProvider({
-        apiKey: config.apiKey,
-        baseUrl: process.env['DEEPSEEK_SEARCH_BASE_URL'] || undefined,
-        model: process.env['DSH_MIN_SEARCH_MODEL'] || DEEPSEEK_SEARCH_MODEL,
-      })
+  const web = createWebToolSource(config.web, { chatApiKey: config.apiKey, cwd: process.cwd() })
   const runtime = await createToolRuntime({
-    webSearch,
+    web,
     mcpServers: config.mcpServers,
     cliTools: config.cliTools,
     cwd: process.cwd(),
@@ -269,6 +267,9 @@ export async function doctorCommand(parsed: ParsedArgs): Promise<number> {
     ['contextWindow', `${String(config.contextWindow)} (limit ${String(config.contextWindowLimit)})`],
     ['maxTokens', String(config.maxTokens)],
     ['reasoning', config.reasoningEffort],
+    ['webSearch', `${config.web.searchProvider} (sources ${String(config.web.searchMaxResults)})`],
+    ['webFetch', config.web.fetchProvider],
+    ['webApi', `${config.web.deepseekApi.baseURL} (${config.web.deepseekApi.apiKeyEnv})`],
     ['credential', `${credential.ref} (${credential.source})`],
     ['permission', config.permission],
     ['sessions', `${String(sessions.length)} in ${store.root}`],
@@ -297,6 +298,88 @@ export async function updateCommand(parsed: ParsedArgs): Promise<number> {
   return 0
 }
 
+/** `web [status|search|fetch|set]` — the web seam, aliased to DSH's config. */
+export async function webCommand(parsed: ParsedArgs): Promise<number> {
+  const action = parsed.positionals[0] ?? 'status'
+  const config = await loadConfig()
+  if (action === 'status') {
+    const runtime = createWebRuntime(config.web, { chatApiKey: config.apiKey, cwd: process.cwd() })
+    const payload = {
+      selection: { searchProvider: config.web.searchProvider, fetchProvider: config.web.fetchProvider },
+      providers: runtime.describe(),
+      limits: {
+        searchMaxResults: config.web.searchMaxResults,
+        searchMaxQueries: config.web.searchMaxQueries,
+        searchTimeoutMs: config.web.searchTimeoutMs,
+        fetchTimeoutMs: config.web.fetchTimeoutMs,
+        fetchMaxOutputChars: config.web.fetchMaxOutputChars,
+      },
+      deepseekApi: { apiKeyEnv: config.web.deepseekApi.apiKeyEnv, baseURL: config.web.deepseekApi.baseURL, count: config.web.deepseekApi.count },
+      configPath: configPath(),
+    }
+    if (parsed.flags.has('json')) {
+      process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+      return 0
+    }
+    process.stdout.write(`search   ${config.web.searchProvider}\nfetch    ${config.web.fetchProvider}\n`)
+    for (const provider of payload.providers.search) {
+      process.stdout.write(`  search-provider ${provider.id.padEnd(22)} ${provider.available ? 'ready' : `unavailable${provider.detail === undefined ? '' : ` (${provider.detail})`}`}\n`)
+    }
+    for (const provider of payload.providers.fetch) {
+      process.stdout.write(`  fetch-provider  ${provider.id.padEnd(22)} ${provider.available ? 'ready' : `unavailable${provider.detail === undefined ? '' : ` (${provider.detail})`}`}\n`)
+    }
+    process.stdout.write(`limits   sources=${String(config.web.searchMaxResults)} queries=${String(config.web.searchMaxQueries)} timeout=${String(config.web.fetchTimeoutMs)}ms\n`)
+    process.stdout.write(`api      ${config.web.deepseekApi.baseURL} (${config.web.deepseekApi.apiKeyEnv})\n`)
+    return 0
+  }
+  if (action === 'search' || action === 'fetch') {
+    const input = parsed.positionals.slice(1).join(' ').trim()
+    if (input === '') throw new RuntimeError('CONFIG', `web ${action} needs a ${action === 'search' ? 'query' : 'url'}`)
+    const source = createWebToolSource(config.web, { chatApiKey: config.apiKey, cwd: process.cwd() })
+    const args = action === 'search' ? { queries: [input] } : { url: input }
+    const result = await source.execute(action === 'search' ? 'web_search' : 'web_fetch', JSON.stringify(args), {
+      cwd: process.cwd(),
+      permission: 'allow',
+    })
+    if (parsed.flags.has('json')) {
+      process.stdout.write(`${JSON.stringify({ ok: !result.isError, output: result.content }, null, 2)}\n`)
+    } else {
+      process.stdout.write(`${result.content}\n`)
+    }
+    return result.isError ? 1 : 0
+  }
+  if (action === 'set') {
+    const patch = readWebPatch(parsed)
+    if (Object.keys(patch).length === 0) throw new RuntimeError('CONFIG', 'web set needs at least one of --search-provider, --fetch-provider, --count, --base-url, --search-max-results')
+    resolveWebConfig({ ...config.web, ...patch, deepseekApi: { ...config.web.deepseekApi, ...patch.deepseekApi } })
+    await saveWebConfig(patch)
+    const next = await loadConfig()
+    process.stdout.write(`search=${next.web.searchProvider} fetch=${next.web.fetchProvider} sources=${String(next.web.searchMaxResults)}\n`)
+    return 0
+  }
+  throw new RuntimeError('CONFIG', `unknown web action: ${action} (status|search|fetch|set)`)
+}
+
+/** Translate `web set` flags into one validated patch. */
+function readWebPatch(parsed: ParsedArgs): WebFileConfig {
+  const patch: WebFileConfig = {}
+  const searchProvider = textFlag(parsed, 'search-provider')
+  const fetchProvider = textFlag(parsed, 'fetch-provider')
+  if (searchProvider !== null) patch.searchProvider = searchProvider
+  if (fetchProvider !== null) patch.fetchProvider = fetchProvider
+  const maxResults = textFlag(parsed, 'search-max-results')
+  if (maxResults !== null) patch.searchMaxResults = positiveInt(maxResults, '--search-max-results')
+  const count = textFlag(parsed, 'count')
+  const baseUrl = textFlag(parsed, 'base-url')
+  if (count !== null || baseUrl !== null) {
+    patch.deepseekApi = {
+      ...(count === null ? {} : { count: positiveInt(count, '--count') }),
+      ...(baseUrl === null ? {} : { baseURL: baseUrl }),
+    }
+  }
+  return patch
+}
+
 /** Convenience for `whoami` before P3 owns the credential store. */
 export async function whoamiCommand(parsed: ParsedArgs): Promise<number> {
   const config = await loadConfig()
@@ -305,3 +388,4 @@ export async function whoamiCommand(parsed: ParsedArgs): Promise<number> {
   else process.stdout.write(`${payload.provider}/${payload.model} (key ${payload.apiKey})\n`)
   return 0
 }
+

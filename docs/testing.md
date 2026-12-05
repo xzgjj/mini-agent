@@ -103,4 +103,16 @@ node --test test/integration/
 | RPC 对话协议 | `test/integration/rpc-chat.test.ts` | integration | 流式、会话落盘、工具审批、压缩检查点、计划批准后切 acceptEdits、回合中 BUSY 守卫、自动压缩摘要不重复入转录 |
 | Electron 壳真实冒烟 | `test/e2e/desktop-smoke.test.mjs` | e2e | 窗口尺寸、原生对话骨架、`@` 补全面板可见、UI 驱动一次 prompt 出气泡；默认跳过，`DESKTOP_E2E=1` 才启动 GUI |
 
+## P6 联网覆盖（对齐 DSH）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| Web seam 选择与截断 | `test/unit/web-seam.test.ts` | unit | 配置命中/未注册/不可用/无候选/多候选、截断不改源数组 |
+| DeepSeek Search/Fetch API | `test/unit/web-seam.test.ts` | unit | 端点、Bearer、`{query,count,need_content}`、`results` 映射去重、401 文案、坏 JSON/坏 payload、缺 key 不发请求、`statusCode` 非 200 |
+| 服务端搜索映射 | `test/unit/web-seam.test.ts` | unit | `web_search_tool_result` + 引用片段去重、无结果块硬错误 |
+| 工具契约与文案 | `test/unit/web-tools.test.ts` | unit | 非信任提示、`Sources:`、引用要求、空结果、截断说明、`queries` 校验、并发轮转合并、抓取上限、degraded/ready |
+| Web 配置 | `test/unit/web-config.test.ts` | unit | DSH 默认值、非法 provider/count/URL/env 名、尾斜杠归一 |
+| `web` CLI | `test/e2e/cli.test.ts` | e2e | `status --json` 结构、`set` 落盘回读、坏值/缺参退出码 2 |
+| 原子写回回归 | `test/e2e/cli.test.ts` | e2e | 全新 `DSH_MIN_HOME` 下 `web set` 必须先建目录（曾 ENOENT） |
+
 新增测试必须先落进上表 Scope；本表只登记 Scope，不逐文件复制。

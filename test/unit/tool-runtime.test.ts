@@ -3,6 +3,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createToolRuntime, ToolRuntime, type ToolSource } from '../../src/runtime/tool-runtime.ts'
+import { createWebToolSource } from '../../src/web/runtime.ts'
+import { resolveWebConfig } from '../../src/settings/web.ts'
 import type { ToolSchema } from '../../src/runtime/types.ts'
 
 const schema = (name: string): ToolSchema => ({
@@ -11,7 +13,7 @@ const schema = (name: string): ToolSchema => ({
 })
 
 test('plan 只暴露只读与 exit_plan_mode；allow 隐藏 exit_plan_mode', async () => {
-  const runtime = await createToolRuntime({ webSearch: undefined })
+  const runtime = await createToolRuntime({ web: createWebToolSource(resolveWebConfig(undefined), { chatApiKey: '' }) })
   const plan = runtime.schemas('plan').map(tool => tool.function.name)
   assert.deepEqual(plan, ['read', 'exit_plan_mode', 'web_search', 'web_fetch'])
   const allow = runtime.schemas('allow').map(tool => tool.function.name)
@@ -22,7 +24,7 @@ test('plan 只暴露只读与 exit_plan_mode；allow 隐藏 exit_plan_mode', asy
 })
 
 test('权限 deny 只保留只读工具', async () => {
-  const runtime = await createToolRuntime({ webSearch: undefined })
+  const runtime = await createToolRuntime({ web: createWebToolSource(resolveWebConfig(undefined), { chatApiKey: '' }) })
   assert.deepEqual(runtime.schemas('deny').map(tool => tool.function.name), ['read', 'web_search', 'web_fetch'])
 })
 
@@ -53,3 +55,4 @@ test('未知工具按名分发失败，已注册工具正常执行', async () =>
   assert.equal(result.content, 'echo:{"x":1}')
   await assert.rejects(runtime.execute({ ...call, name: 'missing' }, { cwd: process.cwd(), permission: 'allow' }), /unknown tool/)
 })
+
