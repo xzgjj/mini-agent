@@ -266,7 +266,7 @@ node --test test/integration/
 | 工具装配端口 | `test/unit/tool-wiring.test.ts` | unit | `CliToolSpec` 与 `settings.CliToolConfig` 双向可赋值、内核只收 `ToolSource`、CLI 源真实执行 |
 | 公共面 | `npm run unused`（knip，`src/legacy.ts` 作为入口） | ci | `index.ts` 只导出 runtime；Harness 桥不被新代码引用 |
 | 真实分层 | `npm run check:imports` | ci | 全仓 `src/` 无越层 import |
-| 真实复杂度 | `npm run check:complexity` | ci | 873 个函数，51 条历史基线只降不升 |
+| 真实复杂度 | `npm run check:complexity` | ci | 887 个函数，51 条历史基线只降不升 |
 
 ## P18 事件拦截管道（P2）
 
