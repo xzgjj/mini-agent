@@ -105,3 +105,78 @@ export function closeOpenToolCalls(
   }
   return appended
 }
+
+/** One broken spot in a transcript, phrased for a log line rather than a stack. */
+interface TranscriptViolation {
+  /** Index of the message that introduced the problem. */
+  message: number
+  detail: string
+}
+
+/**
+ * Check the two structural invariants the provider enforces, anywhere in the
+ * history rather than only at the tail:
+ *
+ * 1. every `tool_calls` entry is answered by a `tool` message carrying that id,
+ *    and the answers follow immediately (no assistant/user message in between);
+ * 2. no `tool` message exists without an unanswered call to attach to.
+ *
+ * @returns an empty array when the transcript is replayable as-is.
+ */
+export function findTranscriptViolations(messages: readonly ChatMessage[]): TranscriptViolation[] {
+  const violations: TranscriptViolation[] = []
+  let pending: string[] = []
+  let owner = -1
+  for (const [index, message] of messages.entries()) {
+    const answerId = message.role === 'tool' ? message.toolCallId : undefined
+    if (pending.length > 0) {
+      if (typeof answerId === 'string' && pending.includes(answerId)) {
+        pending = pending.filter(id => id !== answerId)
+        continue
+      }
+      violations.push({
+        message: owner,
+        detail: `tool_call ${pending.join(', ')} 未由紧随的 tool 消息回填（第 ${String(index)} 条是 ${message.role}）`,
+      })
+      pending = []
+    }
+    if (message.role === 'tool') {
+      violations.push({ message: index, detail: `孤儿 tool 消息 ${message.toolCallId ?? '(无 id)'}` })
+      continue
+    }
+    if (message.role !== 'assistant') continue
+    const ids = (Array.isArray(message.toolCalls) ? message.toolCalls : [])
+      .map(call => call.id)
+      .filter(id => typeof id === 'string')
+    if (ids.length > 0) {
+      pending = ids
+      owner = index
+    }
+  }
+  if (pending.length > 0) {
+    violations.push({ message: owner, detail: `回合结束仍有未回填的 tool_call：${pending.join(', ')}` })
+  }
+  return violations
+}
+
+/**
+ * Repair a transcript until both invariants hold, in place.
+ *
+ * Called at every turn boundary (success and failure) so a partially written
+ * turn can never poison the next request.
+ *
+ * @returns how many violations were found before repairing; 0 means the
+ *          transcript was already valid.
+ * @throws nothing — repair only appends synthesised `tool` messages.
+ */
+export function enforceTurnInvariants(
+  messages: ChatMessage[],
+  code = 'CANCELED',
+  detail = 'turn ended before this tool returned',
+): number {
+  const violations = findTranscriptViolations(messages)
+  if (violations.length === 0) return 0
+  messages.splice(0, messages.length, ...repairTranscript(messages, code, detail))
+  return violations.length
+}
+

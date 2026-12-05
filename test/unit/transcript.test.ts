@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { closeOpenToolCalls, repairTranscript, sanitizeMessages } from '../../src/runtime/transcript.ts'
+import { closeOpenToolCalls, enforceTurnInvariants, findTranscriptViolations, repairTranscript, sanitizeMessages } from '../../src/runtime/transcript.ts'
 import type { ChatMessage } from '../../src/runtime/types.ts'
 
 const calls = [
@@ -85,4 +85,48 @@ test('sanitizeMessages 去掉 toolCalls: null，保留正常消息', () => {
   assert.equal('toolCalls' in cleaned[0]!, false)
   assert.deepEqual(cleaned[1]?.toolCalls?.map(call => call.id), ['c1', 'c2'])
   assert.equal(cleaned[2]?.content, 'x')
+})
+
+test('findTranscriptViolations：完整回合为 0 违规', () => {
+  const messages: ChatMessage[] = [
+    { role: 'system', content: 'sys' },
+    { role: 'assistant', content: null, toolCalls: calls },
+    { role: 'tool', content: 'a', toolCallId: 'c1' },
+    { role: 'tool', content: 'b', toolCallId: 'c2' },
+    { role: 'assistant', content: 'done' },
+  ]
+  assert.deepEqual(findTranscriptViolations(messages), [])
+})
+
+test('findTranscriptViolations：尾部未回填与中段未回填都能定位', () => {
+  const tail: ChatMessage[] = [{ role: 'assistant', content: null, toolCalls: calls }]
+  assert.equal(findTranscriptViolations(tail).length, 1)
+
+  const middle: ChatMessage[] = [
+    { role: 'assistant', content: null, toolCalls: calls },
+    { role: 'user', content: 'next' },
+  ]
+  const violations = findTranscriptViolations(middle)
+  assert.equal(violations.length, 1)
+  assert.equal(violations[0]?.message, 0)
+  assert.match(violations[0]?.detail ?? '', /c1, c2/u)
+})
+
+test('findTranscriptViolations：孤儿 tool 消息也算违规', () => {
+  const messages: ChatMessage[] = [
+    { role: 'user', content: 'x' },
+    { role: 'tool', content: 'a', toolCallId: 'ghost' },
+  ]
+  assert.equal(findTranscriptViolations(messages).length, 1)
+})
+
+test('enforceTurnInvariants：就地修复并返回违规条数，重复调用幂等', () => {
+  const messages: ChatMessage[] = [
+    { role: 'assistant', content: null, toolCalls: calls },
+    { role: 'user', content: 'next' },
+  ]
+  const first = enforceTurnInvariants(messages, 'CANCELED', 'turn aborted')
+  assert.equal(first, 1)
+  assert.deepEqual(messages.map(message => message.role), ['assistant', 'tool', 'tool', 'user'])
+  assert.equal(enforceTurnInvariants(messages), 0)
 })

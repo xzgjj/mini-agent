@@ -240,3 +240,19 @@ node --test test/integration/
 | 落盘与恢复 | `test/integration/rpc-chat.test.ts` | integration | 回合结束写 `turn-stats` 行、重载 `initialize`/`session.trace` 返回 `turns`、续聊编号从 3 继续而不复用 turn-1、压缩后统计仍在 |
 | 快照透传 | `test/unit/desktop-session-pool.test.mjs` | unit | 会话池返回整份 initialize 快照（窗口/模型/turns），重开 live 会话仍保留 |
 | 药丸与轨迹 | `test/e2e/desktop-smoke.test.mjs` | e2e | 两轮后三枚药丸出数（轮/步、tok·缓存命中、% 环），轨迹页按轮分组、点行开详情抽屉；默认跳过 |
+
+## P16 回合内核（TurnRunner）与不变量（P0）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| Turn 身份 | `test/unit/runtime-turn.test.ts` | unit | `turn-<n>` 命名、1-based 序号、时间可注入 |
+| 成功回合一次收口 | 同上 | unit | 用户消息入转录、落盘切片从用户消息起、终态统计唯一 |
+| 失败回合留痕 | 同上 | unit | `turn-error` 落盘、`started` 语义、失败也写统计 |
+| 压缩先于用户消息 | 同上 | unit | 检查点先持久化、摘要 splice 进历史、切片不含摘要（不重复入档） |
+| 统计节拍 | 同上 | unit | 步结束给 `final=false` 快照，收口只给一次 `final=true` |
+| 懒分配会话 | 同上 | unit | `ensure → persist → append` 顺序，会话 id 生成后检查点可落盘 |
+| 无会话 | 同上 | unit | 内存回合 `persisted=false`，不写任何行 |
+| 空摘要 | 同上 | unit | `EMPTY` 抛出且历史保持不变 |
+| 转录不变量 | `test/unit/transcript.test.ts` | unit | 尾部/中段悬空 tool_call、孤儿 tool 消息、就地修复、幂等 |
+| 三编排器共用 | `test/integration/rpc-chat.test.ts`、`test/e2e/cli-modes.test.ts` | integration / e2e | RPC 流式与落盘、print 退出码、压缩后统计仍成对 |
+

@@ -1,0 +1,213 @@
+// 回合内核：一次调用覆盖压缩 → 用户消息 → 循环 → 统计 → 落盘（成功与失败）。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import { RuntimeError } from '../../src/runtime/errors.ts'
+import { runLoop } from '../../src/runtime/loop.ts'
+import { runTurn, createTurn, compactTranscript } from '../../src/runtime/turn.ts'
+import type { TurnSession } from '../../src/runtime/turn.ts'
+import type { OpenAIProvider } from '../../src/runtime/provider.ts'
+import type { TurnStats } from '../../src/runtime/turn-stats.ts'
+import type { ChatMessage, ProviderResult } from '../../src/runtime/types.ts'
+
+function result(partial: Partial<ProviderResult>): ProviderResult {
+  return {
+    content: '',
+    reasoning: '',
+    toolCalls: [],
+    usage: { promptTokens: 3, completionTokens: 2, totalTokens: 5 },
+    finishReason: 'stop',
+    ...partial,
+  }
+}
+
+function fakeProvider(steps: ProviderResult[]): OpenAIProvider {
+  let index = 0
+  return {
+    stream: async () => {
+      const step = steps[index]
+      index += 1
+      if (step === undefined) throw new Error('fake provider ran out of steps')
+      return step
+    },
+  } as unknown as OpenAIProvider
+}
+
+interface Written {
+  appended: ChatMessage[][]
+  stats: TurnStats[]
+  errors: { turnId: string; code: string; message: string }[]
+}
+
+function fakeSession(id: string | null = 'abcd1234'): { session: TurnSession; written: Written } {
+  const written: Written = { appended: [], stats: [], errors: [] }
+  const session = {
+    get id() {
+      return id
+    },
+    ensure: async () => undefined,
+    append: async (_id: string, messages: readonly ChatMessage[]) => {
+      written.appended.push(messages.map(message => ({ ...message })))
+    },
+    appendTurnStats: async (_id: string, stats: TurnStats) => {
+      written.stats.push(stats)
+    },
+    appendError: async (_id: string, input: { turnId: string; code: string; message: string }) => {
+      written.errors.push(input)
+    },
+  } satisfies TurnSession
+  return { session, written }
+}
+
+const base = { cwd: process.cwd(), permission: 'allow' as const }
+
+function options(overrides: Partial<Parameters<typeof runTurn>[0]> = {}) {
+  return {
+    turn: createTurn({ turnIndex: 1, message: 'hi' }),
+    input: 'hi',
+    provider: fakeProvider([result({ content: 'hello' })]),
+    messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'earlier' }, { role: 'assistant', content: 'ok' }] as ChatMessage[],
+    tools: () => [],
+    toolRuntime: { schemas: () => [], execute: async () => ({ content: 'x', isError: false }) } as never,
+    toolContext: base,
+    ...overrides,
+  }
+}
+
+test('成功回合：追加用户消息、落盘切片、终态统计唯一', async () => {
+  const { session, written } = fakeSession()
+  const messages: ChatMessage[] = [{ role: 'system', content: 'sys' }]
+  const outcome = await runTurn(options({ messages, session, input: 'hi' }))
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.ok && outcome.text, 'hello')
+  assert.equal(outcome.ok && outcome.persisted, true)
+  assert.deepEqual(messages.map(message => message.role), ['system', 'user', 'assistant'])
+  // 落盘切片从用户消息开始，system 不重复写入。
+  assert.deepEqual(written.appended[0]?.map(message => message.role), ['user', 'assistant'])
+  assert.equal(written.stats.length, 1)
+  assert.equal(written.stats[0]?.final, true)
+})
+
+test('失败回合：仍落盘切片与 turn-error，转录无悬空 tool_call', async () => {
+  const { session, written } = fakeSession()
+  const messages: ChatMessage[] = [{ role: 'system', content: 'sys' }]
+  const provider = {
+    stream: async () => {
+      throw new RuntimeError('TRANSPORT', 'socket closed')
+    },
+  } as unknown as OpenAIProvider
+  const outcome = await runTurn(options({ messages, session, provider }))
+  assert.equal(outcome.ok, false)
+  assert.equal(!outcome.ok && outcome.started, true)
+  assert.equal(!outcome.ok && outcome.error.code, 'TRANSPORT')
+  assert.equal(written.errors.length, 1)
+  assert.equal(written.errors[0]?.code, 'TRANSPORT')
+  assert.equal(written.stats.length, 1)
+})
+
+test('压缩在用户消息之前：检查点先落盘，切片不含摘要', async () => {
+  const { session, written } = fakeSession()
+  const long = 'x'.repeat(4000)
+  const messages: ChatMessage[] = [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: long },
+    { role: 'assistant', content: long },
+  ]
+  const persisted: { summary: string; focus: string }[] = []
+  const outcome = await runTurn(options({
+    messages,
+    session,
+    input: 'next',
+    provider: fakeProvider([result({ content: 'SUMMARY' }), result({ content: 'done' })]),
+    compaction: {
+      contextWindow: 1000,
+      persist: async (summary, focus) => {
+        persisted.push({ summary, focus })
+      },
+    },
+  }))
+  assert.equal(outcome.ok, true)
+  assert.deepEqual(persisted, [{ summary: 'SUMMARY', focus: '' }])
+  assert.equal(messages[1]?.content?.includes('会话摘要'), true)
+  assert.deepEqual(messages.slice(2).map(message => message.role), ['user', 'assistant'])
+  // 摘要由检查点承载，不进本轮切片。
+  assert.deepEqual(written.appended[0]?.map(message => message.role), ['user', 'assistant'])
+})
+
+test('统计分两次到达：步结束给部分快照，收口给 final', async () => {
+  const seen: boolean[] = []
+  const outcome = await runTurn(options({
+    messages: [{ role: 'system', content: 'sys' }],
+    hooks: { onStats: stats => seen.push(stats.final) },
+  }))
+  assert.equal(outcome.ok, true)
+  assert.deepEqual(seen, [false, true])
+})
+
+test('无会话时不落盘：persisted=false 且不写任何行', async () => {
+  const messages: ChatMessage[] = [{ role: 'system', content: 'sys' }]
+  const outcome = await runTurn(options({ messages, session: null }))
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.ok && outcome.persisted, false)
+})
+
+test('ensure 在压缩之前调用：懒分配的会话能承载检查点', async () => {
+  const order: string[] = []
+  const session: TurnSession = {
+    get id() {
+      return order.includes('ensure') ? 'abcd1234' : null
+    },
+    ensure: async () => {
+      order.push('ensure')
+    },
+    append: async () => {
+      order.push('append')
+    },
+    appendTurnStats: async () => undefined,
+    appendError: async () => undefined,
+  }
+  const messages: ChatMessage[] = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'y'.repeat(4000) }]
+  await runTurn(options({
+    messages,
+    session,
+    provider: fakeProvider([result({ content: 'S' }), result({ content: 'done' })]),
+    compaction: { contextWindow: 1000, persist: async () => { order.push('persist') } },
+  }))
+  assert.deepEqual(order, ['ensure', 'persist', 'append'])
+})
+
+test('compactTranscript 拒绝空摘要（EMPTY），历史保持不变', async () => {
+  const messages: ChatMessage[] = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'x' }]
+  await assert.rejects(
+    compactTranscript({
+      provider: fakeProvider([result({ content: '   ' })]),
+      messages,
+      contextWindow: 1000,
+      reason: '手动压缩',
+    }),
+    (error: unknown) => error instanceof RuntimeError && error.code === 'EMPTY',
+  )
+  assert.equal(messages.length, 2)
+})
+
+test('工具流在循环内回填，不变量检查为 0 违规', async () => {
+  const { findTranscriptViolations } = await import('../../src/runtime/transcript.ts')
+  const messages: ChatMessage[] = [{ role: 'system', content: 'sys' }]
+  const provider = fakeProvider([
+    result({ toolCalls: [{ id: 'c1', name: 'read', arguments: '{}' }] }),
+    result({ content: 'done' }),
+  ])
+  const runtime = { schemas: () => [], execute: async () => ({ content: 'file', isError: false }) }
+  const outcome = await runTurn(options({ messages, provider, toolRuntime: runtime as never }))
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.repaired, 0)
+  assert.deepEqual(findTranscriptViolations(messages), [])
+})
+
+test('runLoop 直接调用仍保持旧语义（TurnRunner 之外的安全网）', async () => {
+  const messages: ChatMessage[] = [{ role: 'user', content: 'x' }]
+  await assert.rejects(
+    runLoop({ provider: fakeProvider([result({})]), messages, toolContext: base }),
+    (error: unknown) => error instanceof RuntimeError && error.code === 'EMPTY',
+  )
+})

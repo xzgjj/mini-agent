@@ -1,4 +1,5 @@
 import type { RetryPolicy } from './retry.ts'
+import { MAX_TOKENS as RUNTIME_MAX_TOKENS, TURN_TIMEOUT_MS as RUNTIME_TURN_TIMEOUT_MS } from './runtime/limits.ts'
 
 /**
  * Structural contract between this bridge and the DeepSeek Harness.
@@ -66,13 +67,13 @@ export interface AgentFactoryLike {
 }
 
 /** Per-turn output budget, same as the workbench. */
-export const MAX_TOKENS = 4096
+export const MAX_TOKENS = RUNTIME_MAX_TOKENS
 
 /**
  * Turn watchdog. Copied from `dsh-rea` (`TURN_TIMEOUT_MS`): a silent tool must
  * not pin a conversation for longer than a real long analysis can take.
  */
-export const TURN_TIMEOUT_MS = 20 * 60 * 1000
+export const TURN_TIMEOUT_MS = RUNTIME_TURN_TIMEOUT_MS
 
 /** Prompt injected as one system-prompt section, order 90. */
 export const SYSTEM_PROMPT = [

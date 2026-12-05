@@ -5,7 +5,7 @@
 import { RuntimeError, isRuntimeError } from './errors.ts'
 import { applyChunk, createStreamState, finalizeStream, parseDataLine } from './sse.ts'
 import type { ChatMessage, ProviderConfig, ProviderResult, StreamCallbacks, ToolSchema } from './types.ts'
-import { MAX_TOKENS } from '../contract.ts'
+import { MAX_TOKENS } from './limits.ts'
 
 /** Upstream silence budget. Source: DSH stream-idle watchdog (300_000 ms). */
 const STREAM_IDLE_TIMEOUT_MS = 300_000

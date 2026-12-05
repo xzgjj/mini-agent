@@ -5,7 +5,7 @@
  * to the model as tool results instead of killing the turn; transport/auth
  * failures abort the turn and surface through `RuntimeError`.
  */
-import { TURN_TIMEOUT_MS } from '../contract.ts'
+import { TURN_TIMEOUT_MS } from './limits.ts'
 import { RuntimeError, toRuntimeError } from './errors.ts'
 import { executeTool } from './tools.ts'
 import type { ToolRuntime } from './tool-runtime.ts'
