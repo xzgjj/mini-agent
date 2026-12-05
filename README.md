@@ -35,7 +35,7 @@
 
 ### 构建桌面版（Windows x64）
 
-仓库不发布二进制，安装包本地自己打。需要 Node.js >= 22.19 与 git：
+目前安装包本地自行构建 ，可以让agent帮助安装 ，需要 Node.js >= 22.19 与 git：
 
 ```powershell
 git clone https://github.com/xzgjj/mini-agent.git
@@ -128,7 +128,7 @@ npm start          # 开发
 npm run dist       # NSIS 安装器 + portable（需镜像变量，见 desktop/README.md）
 ```
 
-产物在 `release/`：`win-unpacked/`、`mini-agent-0.5.0-x64-setup.exe`、`mini-agent-0.5.0-x64-portable.exe`。安装包未签名，内置 Node 运行时；界面白底、按钮极淡蓝，对话页跟随系统浅/深色。
+产物落在 `release/`，只有两个交付件：`mini-agent-0.5.0-x64-setup.exe`（NSIS 安装器）与 `mini-agent-0.5.0-x64-portable.exe`（免安装便携版）。构建末尾会自动跑 `clean-dist.mjs`，把 `win-unpacked/`、`builder-debug.yml`、`*.blockmap` 这些中间产物删掉；如果目录被正在运行的程序占用，会告警跳过，关掉应用后跑 `npm run dist:clean` 补清。安装包未签名，内置 Node 运行时；界面白底、按钮极淡蓝，对话页跟随系统浅/深色。
 
 
 
