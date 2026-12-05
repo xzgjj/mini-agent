@@ -14,9 +14,15 @@ const children: ChildProcessWithoutNullStreams[] = []
 const dirs: string[] = []
 
 after(async () => {
-  for (const child of children) { try { child.kill() } catch { /* gone */ } }
+  await Promise.all(children.map(child => new Promise<void>(resolve => {
+    if (child.exitCode !== null) { resolve(); return }
+    child.once('exit', () => resolve())
+    try { child.kill() } catch { resolve() }
+    setTimeout(resolve, 2000).unref()
+  })))
   for (const server of servers) server.close()
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  // Windows 上被杀进程可能仍短暂占用 cwd，rm 的 EBUSY 需要重试而不是让收尾失败。
+  for (const dir of dirs) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 interface RpcFrame { id?: number; result?: unknown; error?: { code: string; message: string }; method?: string; params?: Record<string, unknown> }
