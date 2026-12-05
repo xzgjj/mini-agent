@@ -179,3 +179,5 @@ node --test test/integration/
 | 样式与装配 | `test/unit/desktop-copy.test.mjs` | unit | 22px 幽灵按钮、copied/failed 图标切换、浮层 fixed 且 z-index 低于抽屉、hover 显形与减动效、脚本顺序在 app.js 之前 |
 | 回答复制 | `test/e2e/desktop-copy.test.mjs` | e2e | 回合结束后复制行出现、悬停 opacity=1、点击后 aria 变「已复制到剪贴板」、系统剪贴板等于回答正文；默认跳过 |
 | 选区复制 | `test/e2e/desktop-copy.test.mjs` | e2e | 选中回答文本后浮层出现且落在内容区、Esc 只收起浮层、点击后标签变「已复制」、系统剪贴板等于选中文本；默认跳过 |
+| 打包白名单 | `test/unit/desktop-package-files.test.mjs` | unit | 主进程/preload 的相对导入都在 `build.files` 内且有实体、`index.html` 引用的 renderer 资源可被覆盖、`lib/**` 与根目录脚本的 glob 语义 |
+| 打包版复制 | `test/e2e/desktop-packaged.test.mjs` | e2e | 直接跑 `release/win-unpacked/mini-agent.exe`：回答按钮与选区胶囊在**打包产物里**生效、写入系统剪贴板；需先 `npm run dist` 且 `DESKTOP_E2E_PACKAGED=1` |

@@ -22,7 +22,7 @@ import { PtyManager } from './lib/pty-manager.mjs'
 import { SessionPool } from './lib/session-pool.mjs'
 import { normalizeDoctor, normalizeSessions } from './lib/sessions.mjs'
 import { WorkspaceRegistry, samePath } from './lib/workspaces.mjs'
-import { probeCopy, readClipboard, smokeAnswerCopy, smokeSelectionCopy } from './smoke-copy.mjs'
+import { probeCopy, readClipboard, smokeAnswerCopy, smokeSelectionCopy } from './lib/smoke-copy.mjs'
 
 const DESKTOP_ROOT = dirname(fileURLToPath(import.meta.url))
 const SMOKE = process.argv.includes('--smoke')

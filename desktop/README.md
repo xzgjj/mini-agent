@@ -82,6 +82,7 @@ renderer/copy-actions.css  复制按钮与浮层样式
 - 回答结束后，气泡左下角出现复制按钮（悬停或 Tab 聚焦时显形），点击写入系统剪贴板，图标在 1 秒内变为对勾。
 - 在对话里选中任意文字，选区末端上方浮出「复制」胶囊；复制后显示「已复制」，1 秒后自动收起。
 - 两条路径都走 `desktop:clipboard:write`：渲染层没有剪贴板权限，写入由主进程的 `clipboard` 完成，文本先过 `assertClipboardText`（非空、≤ 20 万字符、无 NUL）。
+- 打包版要重新 `npm run dist` 才会有这两个入口；旧安装包/便携版是在功能之前构建的，装回去也看不到。打包后可用 `DESKTOP_E2E_PACKAGED=1 node --test test/e2e/desktop-packaged.test.mjs` 直接验收 exe。
 
 ## 安全边界
 
