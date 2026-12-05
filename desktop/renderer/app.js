@@ -271,7 +271,9 @@ function renderChat() {
   const follow = ProcessCard.shouldFollow(log.scrollHeight, log.scrollTop, log.clientHeight)
   if (state.messages.length === 0) {
     resetChatUnits()
-    log.replaceChildren(emptyChat())
+    // Build the opening state once: a later render must not restart its entrance
+    // animation, which would replay the same motion under the reader's eyes.
+    if (log.querySelector('.chat-empty') === null) log.replaceChildren(emptyChat())
     return
   }
   const alive = new Set()
@@ -297,7 +299,7 @@ function resetChatUnits() {
 function emptyChat() {
   const empty = document.createElement('div')
   empty.className = 'chat-empty'
-  empty.innerHTML = '<div class="chat-empty-title">从这里开始</div><div>问一个关于当前工作区的问题；模型会流式回复，工具调用与审批都在对话里。</div>'
+  empty.innerHTML = '<div class="chat-empty-title">此刻开始</div>'
   return empty
 }
 
@@ -1014,6 +1016,7 @@ function renderSettings(data) {
   const doctor = data.doctor ?? {}
   applyDoctorView(doctor)
   renderModelSettings(data.model)
+  renderAccount(data.model)
   renderWebSettings(data.web)
   if (state.permission === 'ask' && typeof doctor.permission === 'string') state.permission = doctor.permission
   markPermission()
@@ -1021,14 +1024,21 @@ function renderSettings(data) {
 
 function applyDoctorView(doctor) {
   const configured = doctor.apiKey === 'configured'
-  $('api-state').textContent = configured ? 'configured' : 'missing'
-  $('api-state').className = configured ? '' : 'danger'
-  $('api-source').textContent = [doctor.credentialRef, doctor.credentialSource].filter(Boolean).join(' · ') || '未检测到'
   $('key-dot').classList.toggle('is-missing', !configured)
-  $('key-label').textContent = configured ? '设置 / 登录' : '设置 / 登录（缺 key）'
-  $('rail-key').textContent = configured ? `API key · ${doctor.credentialSource || 'file'}` : 'API key · missing'
+  $('key-label').textContent = configured ? '设置 / 登录' : '设置 / 登录（未登录）'
+  $('rail-key').textContent = configured ? `账号 · ${doctor.credentialSource || 'file'}` : '账号 · 未登录'
   $('model-current').textContent = `${doctor.provider || '—'}/${doctor.model || '—'}`
   $('drawer-version').textContent = `mini-agent ${doctor.version || ''}`.trim()
+}
+
+/** 登录页只有一个账号；其他厂商的 key 归「模型」页。 */
+function renderAccount(model) {
+  const deepseek = (Array.isArray(model?.providers) ? model.providers : []).find(provider => provider.id === 'deepseek')
+  const signedIn = deepseek?.configured === true
+  $('account-state').textContent = signedIn ? `已登录（凭据来源：${deepseek.source}）` : '未登录'
+  $('account-state').className = signedIn ? 'muted' : 'muted danger'
+  $('account-logout').hidden = !signedIn
+  $('account-key').placeholder = signedIn ? '已登录，粘贴新的 API key 可替换' : '粘贴 API key，只经 stdin 写入'
 }
 
 function renderModelSettings(model) {
@@ -1044,8 +1054,10 @@ function renderModelSettings(model) {
 
   // 行会被整批换掉，旧的「确认删除？」状态不能跟着新按钮走。
   pendingDelete = { id: '', at: 0 }
-  $('provider-list').replaceChildren(...providers.map(providerRow))
-  fillLoginSelect(providers, current.provider)
+  // 只列已经能用的：配了凭据的、自己加的、正在用的。其余 22 家在「添加模型提供商」里选，
+  // 不把未配置的厂商铺成一面墙（未配置的 key 也不该看起来像默认可用）。
+  const visible = providers.filter(provider => provider.configured === true || provider.custom === true || provider.current === true)
+  $('provider-list').replaceChildren(...visible.map(providerRow))
   fillModelSelect(providers, current)
   const catalog = $('catalog-provider')
   catalog.replaceChildren(...providers.filter(provider => !provider.custom).map(provider => option(
@@ -1059,15 +1071,6 @@ function option(value, label) {
   element.value = value
   element.textContent = label
   return element
-}
-
-function fillLoginSelect(providers, currentProvider) {
-  const select = $('provider')
-  select.replaceChildren(...providers.map(provider => option(
-    provider.id,
-    `${provider.label}${provider.configured ? ' · 已配置' : ' · 缺 key'}`
-  )))
-  if (typeof currentProvider === 'string') select.value = currentProvider
 }
 
 function fillModelSelect(providers, current) {
@@ -1091,6 +1094,7 @@ function formatWindow(tokens) {
 function providerRow(provider) {
   const row = document.createElement('div')
   row.className = 'provider-row'
+  row.dataset.provider = provider.id
   const dot = document.createElement('span')
   dot.className = `status-dot${provider.configured ? '' : ' is-missing'}`
   dot.title = provider.configured ? `凭据来源：${provider.source}` : '未检测到凭据'
@@ -1101,7 +1105,8 @@ function providerRow(provider) {
   const meta = document.createElement('span')
   meta.className = 'muted'
   const status = provider.configured ? `已配置（${provider.source}）` : '未检测到环境变量'
-  meta.textContent = `${provider.id} · ${provider.apiKeyEnv} · ${status}${provider.current ? ' · 当前' : ''}`
+  const protocol = provider.api === 'anthropic-messages' ? ' · Anthropic 协议' : ''
+  meta.textContent = `${provider.id} · ${provider.apiKeyEnv} · ${status}${protocol}${provider.current ? ' · 当前' : ''}`
   text.append(name, meta)
   row.append(dot, text)
 
@@ -1122,7 +1127,7 @@ function providerRow(provider) {
     remove.addEventListener('click', () => void confirmRemoveProvider(provider, remove))
   } else {
     remove.disabled = true
-    remove.title = '内置提供商不可删除，可在「登录」里清空凭据'
+    remove.title = '内置提供商不可删除'
   }
   actions.append(remove)
   row.append(actions)
@@ -1187,6 +1192,7 @@ function fillCustomFields(provider, custom) {
   $('custom-id').readOnly = custom
   $('custom-base-url').value = custom ? String(provider.baseURL ?? '') : ''
   $('custom-models').value = custom ? (provider.models ?? []).map(model => model.id).join(',') : ''
+  $('custom-api').value = custom ? String(provider.api ?? 'openai-completions') : 'openai-completions'
 }
 
 function providerEnvHint(provider) {
@@ -1235,7 +1241,7 @@ async function saveCustomProvider() {
   const baseUrl = $('custom-base-url').value.trim()
   const models = $('custom-models').value.split(',').map(item => item.trim()).filter(Boolean)
   if (id === '' || baseUrl === '' || models.length === 0) throw new Error('ID、Base URL、模型都不能为空')
-  const result = await api.cli.run('model', ['provider', 'set', '--id', id, '--base-url', baseUrl, '--model', models.join(',')])
+  const result = await api.cli.run('model', ['provider', 'set', '--id', id, '--base-url', baseUrl, '--model', models.join(','), '--api', $('custom-api').value])
   if (result.code !== 0) throw new Error(result.stderr || '保存失败')
   if (key !== '') await writeKey(id, key)
 }
@@ -1270,26 +1276,39 @@ function markPermission() {
   $('status-permission').textContent = state.permission
 }
 
-async function saveKey() {
+/** 登录 = 单一账号；不在这里选厂商，也不管别家的 key。 */
+async function loginAccount() {
   if (!guardIdle('登录')) return
-  const key = $('api-key').value.trim()
-  const provider = $('provider').value
+  const key = $('account-key').value.trim()
   if (key === '') {
     toast('请输入 API key', true)
     return
   }
-  const button = $('save-key')
+  const button = $('account-login')
   button.disabled = true
   try {
-    await writeKey(provider, key)
-    $('api-key').value = ''
-    toast('已写入共享凭据')
+    await writeKey('deepseek', key)
+    $('account-key').value = ''
+    toast('已登录')
     await refreshSettings()
     await startAgent({ session: state.session, newSession: false, restart: true })
   } catch (error) {
     toast(`登录失败：${errorText(error)}`, true)
   } finally {
     button.disabled = false
+  }
+}
+
+async function logoutAccount() {
+  if (!guardIdle('退出登录')) return
+  try {
+    const result = await api.cli.run('logout', ['--provider', 'deepseek'])
+    if (result.code !== 0) throw new Error(result.stderr || '退出失败')
+    toast('已退出登录')
+    await refreshSettings()
+    await startAgent({ session: state.session, newSession: false, restart: true })
+  } catch (error) {
+    toast(`退出失败：${errorText(error)}`, true)
   }
 }
 
@@ -1532,7 +1551,13 @@ function bindSettings() {
   })
   $('composer-model').addEventListener('click', () => void openSettings('models'))
   $('composer-permission').addEventListener('click', () => void openSettings('permission'))
-  $('save-key').addEventListener('click', () => void saveKey())
+  $('account-login').addEventListener('click', () => void loginAccount())
+  $('account-logout').addEventListener('click', () => void logoutAccount())
+  $('account-key').addEventListener('keydown', event => {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    void loginAccount()
+  })
   $('save-model').addEventListener('click', () => void saveModel())
   $('save-web').addEventListener('click', () => void saveWeb())
   $('open-provider').addEventListener('click', () => openProviderDialog())

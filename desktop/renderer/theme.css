@@ -24,6 +24,7 @@
   --terminal-bg: #ffffff;
   /* 对话区与左侧工作区用纯白（用户要求），其它 chrome 仍走玻璃层。 */
   --surface-flat: #ffffff;
+  --hairline: rgba(17, 24, 39, 0.10);
   --shadow: 0 20px 48px rgba(50, 105, 180, 0.12);
   --radius: 14px;
   --font-ui: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
@@ -48,6 +49,7 @@
     --glow: rgba(100, 165, 255, 0.20);
     --terminal-bg: #0e1d2e;
     --surface-flat: #0e1d2e;
+    --hairline: rgba(255, 255, 255, 0.10);
     --shadow: 0 20px 48px rgba(0, 0, 0, 0.38);
   }
 }
@@ -512,7 +514,27 @@ button { cursor: pointer; }
 }
 
 .chat-empty { margin: 8px auto auto; max-width: 440px; text-align: center; color: var(--muted); line-height: 1.7; padding: 2px 0; }
-.chat-empty-title { font-size: 14px; font-weight: 600; color: var(--ink); margin-bottom: 4px; }
+.chat-empty-title {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+/* Opening state rises and fades in once, on transform and opacity only, so the
+   first frame is invisible but the resting frame is identical to the static layout. */
+.chat-empty-title { animation: chat-empty-rise 300ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+@keyframes chat-empty-rise {
+  from { opacity: 0; transform: translate3d(0, 10px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-empty-title { animation: chat-empty-fade 150ms ease-out both; }
+}
+@keyframes chat-empty-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 
 .bubble { max-width: min(760px, 88%); border-radius: 14px; padding: 10px 13px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
 .bubble.user {
@@ -571,17 +593,30 @@ button { cursor: pointer; }
   flex-direction: column;
   gap: 8px;
   padding: 12px 14px 10px;
-  border: 1px solid var(--line-strong);
+  /* DSH 输入卡：白底 + 一条 10% 的黑细边 + lv2 阴影，焦点时边上呼吸一次。 */
+  border: 1px solid var(--hairline);
   border-radius: 22px;
-  background: var(--bg);
-  box-shadow: var(--shadow-soft, 0 6px 20px rgba(15, 23, 42, 0.06));
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  background: var(--surface-flat);
+  box-shadow: 0 6px 22px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
 .composer-card:focus-within {
   border-color: var(--accent-ink);
-  box-shadow: 0 0 0 2px var(--accent);
+  animation: composer-focus 2.4s ease-in-out infinite;
 }
+
+/* 只做一圈很淡的呼吸，不抢注意力；关掉动效偏好时退化成静态细边。 */
+@keyframes composer-focus {
+  from { box-shadow: 0 6px 22px rgba(15, 23, 42, 0.05), 0 0 0 3px rgba(37, 99, 235, 0.06); }
+  to { box-shadow: 0 6px 22px rgba(15, 23, 42, 0.05), 0 0 0 3px rgba(37, 99, 235, 0.14); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-card:focus-within { animation: none; box-shadow: 0 6px 22px rgba(15, 23, 42, 0.05), 0 0 0 3px rgba(37, 99, 235, 0.10); }
+}
+
+.composer-card textarea { caret-color: var(--accent-ink); }
 
 .composer textarea {
   width: 100%;
@@ -1036,7 +1071,61 @@ button { cursor: pointer; }
 
 .ghost-btn:hover { background: var(--btn-hover); border-color: var(--accent-ink); color: var(--ink-strong); }
 
-.provider-list { display: grid; gap: 6px; }
+/* 登录页只有一个账号：一张账号卡，别做成厂商/密钥控制台。 */
+.account-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--surface-flat);
+}
+
+.account-avatar {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--accent-soft, #eef5ff);
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.account-text {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.account-text strong { font-size: 14px; }
+
+.account-text .danger { color: var(--danger, #c0392b); }
+
+.provider-list {
+  display: grid;
+  gap: 6px;
+  /* 厂商目录对齐 DSH 后有二十多家，列表自己滚，别把「添加」按钮顶出可视区。 */
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(10, 42, 68, 0.18) transparent;
+  scrollbar-gutter: stable;
+}
+
+.provider-list::-webkit-scrollbar { width: 6px; }
+.provider-list::-webkit-scrollbar-thumb { background: rgba(10, 42, 68, 0.16); border-radius: 999px; }
+.provider-list::-webkit-scrollbar-thumb:hover { background: rgba(10, 42, 68, 0.26); }
+
+/* 设置页整页滚动也走细滚动条，跟会话列一致。 */
+.settings-page { scrollbar-width: thin; scrollbar-color: rgba(10, 42, 68, 0.18) transparent; }
+.settings-page::-webkit-scrollbar { width: 6px; }
+.settings-page::-webkit-scrollbar-thumb { background: rgba(10, 42, 68, 0.16); border-radius: 999px; }
 
 .provider-row {
   display: flex;
