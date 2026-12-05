@@ -34,7 +34,8 @@ describe('PTY 管理器', () => {
     assert.deepEqual(calls[0].args, [
       'D:\\app\\bin\\dsh-min.mjs', '--cwd', 'D:\\project', '--permission', 'plan', '--session', 'a1b2c3d4'
     ])
-    assert.equal(calls[0].options.useConpty, false)
+    // winpty 只存在于 win32 预编译包；其它平台不该收到这个开关。
+    assert.equal(calls[0].options.useConpty, process.platform === 'win32' ? false : undefined)
     assert.equal(calls[0].options.cwd, 'D:\\project')
   })
 
