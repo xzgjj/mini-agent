@@ -9,6 +9,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 import { isReadOnly } from './permissions.ts'
+import { MemoryStore } from './memory-store.ts'
 import { shellDialect } from './shell.ts'
 import { READ_MAX_BYTES } from './tools.ts'
 import type { ChatMessage, PermissionMode } from './types.ts'
@@ -44,6 +45,17 @@ export async function buildSystemPrompt(cwd: string, permission: PermissionMode)
     lines.push('', '<project-instructions path="AGENTS.md">', clipped.trimEnd(), '</project-instructions>')
   } catch {
     // No AGENTS.md is the normal case.
+  }
+  // Long-term memory sits beside project instructions, not inside them: a stale
+  // fact can be deleted without editing AGENTS.md, and a prompt never silently
+  // grows past the 5-entry / 4000-char budget.
+  try {
+    const facts = await new MemoryStore({ projectRoot: cwd }).promptEntries()
+    if (facts.length > 0) {
+      lines.push('', '<memory>', ...facts.map(fact => `- ${fact.text}`), '</memory>')
+    }
+  } catch {
+    // Memory is an optimisation; a corrupt store must not block a turn.
   }
   return { role: 'system', content: lines.join('\n') }
 }
