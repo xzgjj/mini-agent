@@ -34,6 +34,12 @@ export interface Usage {
   promptTokens: number
   completionTokens: number
   totalTokens: number
+  /** Prompt tokens served from the provider cache (billed cheaper). */
+  cacheReadTokens?: number
+  /** Prompt tokens written into the cache (Anthropic-style providers). */
+  cacheWriteTokens?: number
+  /** Reasoning tokens, when the provider reports them separately. */
+  reasoningTokens?: number
 }
 
 export interface ProviderConfig {

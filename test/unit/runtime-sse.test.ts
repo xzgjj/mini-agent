@@ -44,3 +44,45 @@ test('finish_reason 与空工具槽被丢弃', () => {
   assert.equal(finalizeStream(state).toolCalls.length, 0)
   assert.equal(finalizeStream(state).finishReason, 'stop')
 })
+
+test('DeepSeek usage：缓存命中与推理 token 一起记录', () => {
+  const state = createStreamState()
+  applyChunk(state, {
+    choices: [],
+    usage: {
+      prompt_tokens: 100,
+      completion_tokens: 20,
+      total_tokens: 120,
+      prompt_cache_hit_tokens: 90,
+      prompt_cache_miss_tokens: 10,
+      completion_tokens_details: { reasoning_tokens: 6 },
+    },
+  })
+  const usage = finalizeStream(state).usage
+  assert.equal(usage.promptTokens, 100)
+  assert.equal(usage.cacheReadTokens, 90)
+  assert.equal(usage.reasoningTokens, 6)
+  assert.equal(usage.cacheWriteTokens, undefined)
+})
+
+test('OpenAI 风格 usage：cached_tokens 落在 details 里', () => {
+  const state = createStreamState()
+  applyChunk(state, {
+    choices: [],
+    usage: { prompt_tokens: 50, completion_tokens: 5, total_tokens: 55, prompt_tokens_details: { cached_tokens: 30 } },
+  })
+  assert.equal(finalizeStream(state).usage.cacheReadTokens, 30)
+})
+
+test('Anthropic 风格 usage：input 不含缓存，读/写分列且要加回 prompt', () => {
+  const state = createStreamState()
+  applyChunk(state, {
+    choices: [],
+    usage: { input_tokens: 20, completion_tokens: 8, cache_read_input_tokens: 70, cache_creation_input_tokens: 10 },
+  })
+  const usage = finalizeStream(state).usage
+  assert.equal(usage.promptTokens, 100)
+  assert.equal(usage.totalTokens, 108)
+  assert.equal(usage.cacheReadTokens, 70)
+  assert.equal(usage.cacheWriteTokens, 10)
+})

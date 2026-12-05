@@ -478,3 +478,104 @@ test('回合前自动压缩：摘要只进检查点，不重复写进转录', as
   assert.match(String((trace.checkpoint as Record<string, unknown>).summary), /压缩摘要正文/)
   await client.request('shutdown')
 })
+
+test('turn-stats：步级用量入账、落盘并随 session.trace 恢复，续聊不复用 turn-1', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-stats-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-stats-cwd-'))
+  dirs.push(home, workspace)
+  const baseUrl = await serve((_request, res) => {
+    sse(res, [
+      { choices: [{ delta: { content: '统' } }] },
+      { choices: [{ delta: { content: '计' }, finish_reason: 'stop' }] },
+      {
+        choices: [],
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 20,
+          total_tokens: 120,
+          prompt_cache_hit_tokens: 80,
+          completion_tokens_details: { reasoning_tokens: 4 }
+        }
+      }
+    ])
+  })
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      USERPROFILE: home,
+      HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'deepseek',
+      DSH_MIN_MODEL: 'test-model',
+      DSH_MIN_BASE_URL: baseUrl,
+      DSH_MIN_PERMISSION: 'ask'
+    },
+    stdio: ['pipe', 'pipe', 'pipe']
+  })
+  children.push(child)
+  const client = new Client(child)
+  await client.request('initialize', { permission: 'ask', newSession: true })
+
+  await client.request('prompt', { message: '统计一下' })
+  const sessionEvent = await client.waitEvent(event => event.type === 'session' && event.session !== null)
+  const sessionId = String(sessionEvent.session)
+  const turnEnd = await client.waitEvent(event => event.type === 'turn-end')
+  const statsEvent = client.events.filter(event => event.type === 'turn-stats' && event.stats !== undefined).at(-1)!
+  const stats = statsEvent.stats as Record<string, unknown>
+  const steps = stats.steps as Record<string, unknown>[]
+  assert.equal(stats.turnId, turnEnd.turnId)
+  assert.equal(stats.turnIndex, 1)
+  assert.equal(stats.final, true)
+  assert.equal(steps.length, 1)
+  const stepUsage = steps[0]!.usage as Record<string, number>
+  assert.equal(stepUsage.promptTokens, 100)
+  assert.equal(stepUsage.cacheReadTokens, 80)
+  assert.equal(stepUsage.reasoningTokens, 4)
+  assert.equal(typeof steps[0]!.startedAt, 'number')
+  assert.ok((steps[0]!.endedAt as number) >= (steps[0]!.startedAt as number))
+
+  const trace = await client.request('session.trace', { session: sessionId })
+  const turns = trace.turns as Record<string, unknown>[]
+  assert.equal(turns.length, 1)
+  assert.equal(turns[0]!.turnId, stats.turnId)
+  const raw = await readFile(join(home, 'sessions', `${sessionId}.jsonl`), 'utf8')
+  assert.match(raw, /"type":"turn-stats"/)
+
+  // A second turn must not reuse turn-1: ids are what the desktop pairs stats
+  // with, so restarting the counter would overwrite the first ledger row.
+  await client.request('prompt', { message: '再来一次' })
+  const second = await client.waitEvent(event => event.type === 'turn-stats' && (event.stats as Record<string, unknown>).turnIndex === 2)
+  assert.equal((second.stats as Record<string, unknown>).turnId, 'turn-2')
+  const both = await client.request('session.trace', { session: sessionId })
+  assert.deepEqual((both.turns as Record<string, unknown>[]).map(turn => turn.turnId), ['turn-1', 'turn-2'])
+  await client.request('shutdown')
+
+  // Reloading the session keeps the ledger and continues numbering at 3.
+  const reloadedChild = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      USERPROFILE: home,
+      HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'deepseek',
+      DSH_MIN_MODEL: 'test-model',
+      DSH_MIN_BASE_URL: baseUrl,
+      DSH_MIN_PERMISSION: 'ask'
+    },
+    stdio: ['pipe', 'pipe', 'pipe']
+  })
+  children.push(reloadedChild)
+  const reloaded = new Client(reloadedChild)
+  const init = await reloaded.request('initialize', { session: sessionId, permission: 'ask' })
+  assert.equal((init.turns as Record<string, unknown>[]).length, 2)
+  await reloaded.request('prompt', { message: '第三轮' })
+  const third = await reloaded.waitEvent(event => event.type === 'turn-stats' && (event.stats as Record<string, unknown>).turnIndex === 3)
+  assert.equal((third.stats as Record<string, unknown>).turnId, 'turn-3')
+  await reloaded.request('shutdown')
+})

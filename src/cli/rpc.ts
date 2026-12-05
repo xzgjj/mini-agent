@@ -24,6 +24,7 @@ import { runLoop, type LoopEvent } from '../runtime/loop.ts'
 import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
 import { createProvider } from '../runtime/factory.ts'
 import { closeOpenToolCalls, repairTranscript, sanitizeMessages } from '../runtime/transcript.ts'
+import { createTurnRecorder, type TurnRecorder, type TurnStats } from '../runtime/turn-stats.ts'
 import type { ChatMessage, PermissionMode, PermissionRequest, PlanApproval } from '../runtime/types.ts'
 import {
   apiKeyFor,
@@ -68,6 +69,7 @@ type ChatEvent =
   | { type: 'session'; session: string | null }
   | { type: 'compacting'; reason: string }
   | { type: 'turn-start'; turnId: string }
+  | { type: 'turn-stats'; stats: TurnStats }
   | { type: 'turn-end'; turnId: string; text: string; steps: number; toolCalls: number }
   | { type: 'turn-error'; turnId: string; code: string; message: string }
   | {
@@ -86,11 +88,14 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity })
   let context: CliContext | null = null
   let messages: ChatMessage[] = []
+  let loadedTurns: TurnStats[] = []
   let sessionId: string | null = null
   let permission: PermissionMode = 'ask'
   let active: AbortController | null = null
   let busy = false
   let turnSeq = 0
+  /** Approval request ids only need uniqueness; they must not move turn identity. */
+  let requestSeq = 0
   const pending = new Map<string, PendingApproval>()
 
   const send = (reply: RpcReply): void => {
@@ -126,7 +131,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   }
 
   const askTool = (request: PermissionRequest): Promise<boolean> => {
-    const requestId = `tool_${String(++turnSeq)}_${String(Date.now())}`
+    const requestId = `tool_${String(++requestSeq)}_${String(Date.now())}`
     event({ type: 'permission-request', requestId, kind: 'tool', tool: request.tool, summary: request.summary, detail: request.detail ?? '' })
     return new Promise<boolean>(resolve => {
       pending.set(requestId, { kind: 'tool', resolve: value => { resolve(value === true) } })
@@ -134,7 +139,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   }
 
   const askPlan = (plan: string): Promise<PlanApproval> => {
-    const requestId = `plan_${String(++turnSeq)}_${String(Date.now())}`
+    const requestId = `plan_${String(++requestSeq)}_${String(Date.now())}`
     event({ type: 'plan-request', requestId, kind: 'plan', plan })
     return new Promise<PlanApproval>(resolve => {
       pending.set(requestId, { kind: 'plan', resolve: value => { resolve(value as PlanApproval) } })
@@ -238,6 +243,10 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     // history (orphans can sit anywhere once the user typed again) so the
     // conversation can continue instead of failing with HTTP 400.
     messages = repairTranscript(sanitizeMessages(resumeFromCheckpoint(system, stored.messages, stored.checkpoint)), 'CANCELED', 'session resumed after an interrupted turn')
+    loadedTurns = stored.turnStats
+    // Continue numbering after the persisted ledger; restarting at 1 would
+    // collide with stored turn ids and make the UI pair the wrong stats.
+    turnSeq = loadedTurns.reduce((max, turn) => Math.max(max, turn.turnIndex), 0)
     event({ type: 'session', session: sessionId })
     return messages
   }
@@ -246,6 +255,8 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     const ctx = needContext()
     sessionId = null
     messages = [await buildSystemPrompt(ctx.cwd, permission)]
+    loadedTurns = []
+    turnSeq = 0
     event({ type: 'session', session: null })
     return null
   }
@@ -275,7 +286,11 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     busy = true
     active = new AbortController()
     const controller = active
-    const turnId = `turn-${String(++turnSeq)}`
+    const turnIndex = ++turnSeq
+    const turnId = `turn-${String(turnIndex)}`
+    // One recorder per turn: it folds the same frames the UI sees, so token
+    // counts and timings are measured once, in the process that owns the loop.
+    const recorder: TurnRecorder = createTurnRecorder({ turnId, turnIndex, model: ctx.config.model.model })
 
     void (async () => {
       // Declared outside `try`: a failed turn still persists the slice it
@@ -299,13 +314,23 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
           toolRuntime: ctx.toolRuntime,
           toolContext: { cwd: ctx.cwd, permission, confirm: askTool, approvePlan: askPlan },
           signal: controller.signal,
-          onEvent: frame => event(frame),
+          onEvent: frame => {
+            recorder.observe(frame)
+            event(frame)
+            // Publish a partial snapshot per step so the pills move while the
+            // turn runs; only the closed turn is written to the session log.
+            if (frame.type === 'step-end') event({ type: 'turn-stats', stats: recorder.snapshot() })
+          },
         })
         if (sessionId !== null) await ctx.store.append(sessionId, messages.slice(before))
+        const stats = recorder.finish()
+        loadedTurns = [...loadedTurns.filter(item => item.turnId !== stats.turnId), stats]
+        if (sessionId !== null) await ctx.store.appendTurnStats(sessionId, stats).catch(() => undefined)
         // Go idle before announcing the boundary: a client that immediately
         // sends the next prompt must not race the finally block.
         busy = false
         active = null
+        event({ type: 'turn-stats', stats })
         event({ type: 'turn-end', turnId, text: result.text, steps: result.steps, toolCalls: result.toolCalls })
         send({ id, result: { text: result.text, steps: result.steps, toolCalls: result.toolCalls, usage: result.usage } })
       } catch (error) {
@@ -316,10 +341,13 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         // Failure diagnostics belong in the session log; a turn that dies
         // silently is what made the original report impossible to trace.
         closeOpenToolCalls(messages, code, text)
+        const stats = recorder.finish()
         if (sessionId !== null && turnStarted) {
           await ctx.store.append(sessionId, messages.slice(before)).catch(() => undefined)
+          await ctx.store.appendTurnStats(sessionId, stats).catch(() => undefined)
           await ctx.store.appendError(sessionId, { turnId, code, message: text }).catch(() => undefined)
         }
+        if (turnStarted) event({ type: 'turn-stats', stats })
         event({ type: 'turn-error', turnId, code, message: text })
         send({ id, error: { code, message: text } })
       }
@@ -372,6 +400,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
               cwd: context.cwd,
               session: sessionId,
               messages,
+              turns: loadedTurns,
               contextWindow: context.config.contextWindow,
               contextWindowLimit: context.config.contextWindowLimit,
               maxTokens: context.config.maxTokens,
@@ -436,7 +465,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
           break
         case 'session.load':
           requireIdle('load session')
-          send({ id, result: { session: sessionId, messages: await loadSession(String(params['session'] ?? '')) } })
+          send({ id, result: { session: sessionId, messages: await loadSession(String(params['session'] ?? '')), turns: loadedTurns } })
           break
         case 'session.list':
           send({ id, result: await needContext().store.list() })
@@ -464,7 +493,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         }
         case 'session.trace': {
           const stored = await needContext().store.load(String(params['session'] ?? sessionId ?? ''))
-          send({ id, result: { meta: stored.meta, messages: stored.messages, checkpoint: stored.checkpoint } })
+          send({ id, result: { meta: stored.meta, messages: stored.messages, checkpoint: stored.checkpoint, turns: stored.turnStats } })
           break
         }
         case 'config.get': {

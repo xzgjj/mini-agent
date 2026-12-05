@@ -20,11 +20,21 @@ import type {
 } from './types.ts'
 import type { ChatProvider } from './factory.ts'
 import { closeOpenToolCalls } from './transcript.ts'
+import { addUsage } from './usage.ts'
 
 export type LoopEvent =
   | { type: 'text-delta'; text: string }
   | { type: 'reasoning-delta'; text: string }
-  | { type: 'step'; step: number }
+  | { type: 'step'; step: number; at: number }
+  | {
+      type: 'step-end'
+      step: number
+      at: number
+      /** First streamed token of this step; null when the provider sent none. */
+      firstTokenAt: number | null
+      /** Usage of this step alone (not the turn total). */
+      usage: Usage
+    }
   | { type: 'tool-start'; call: ToolCall }
   | { type: 'tool-end'; call: ToolCall; content: string; isError: boolean }
   | { type: 'usage'; usage: Usage }
@@ -81,18 +91,32 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     for (;;) {
       if (steps >= maxSteps) throw new RuntimeError('TOOL', `step limit ${String(maxSteps)} exceeded`)
       steps += 1
-      options.onEvent?.({ type: 'step', step: steps })
+      const stepStartedAt = Date.now()
+      let firstTokenAt: number | null = null
+      options.onEvent?.({ type: 'step', step: steps, at: stepStartedAt })
       const result = await options.provider.stream(
         options.messages,
         resolveTools(options.tools),
         {
           onEvent: (event: StreamEvent) => {
-            if (event.type === 'text-delta' || event.type === 'reasoning-delta') options.onEvent?.(event)
+            if (event.type === 'text-delta' || event.type === 'reasoning-delta') {
+              if (firstTokenAt === null) firstTokenAt = Date.now()
+              options.onEvent?.(event)
+            }
           },
         },
         controller.signal,
       )
       accumulate(usage, result.usage)
+      // Per-step usage and timing are what the stats/trajectory views fold; the
+      // turn total stays on `usage` below for the existing consumers.
+      options.onEvent?.({
+        type: 'step-end',
+        step: steps,
+        at: Date.now(),
+        firstTokenAt,
+        usage: result.usage,
+      })
       text += result.content
       const calls = Array.isArray(result.toolCalls) ? result.toolCalls : []
       options.messages.push({
@@ -169,7 +193,7 @@ async function runTool(call: ToolCall, context: ToolContext, runtime?: ToolRunti
 }
 
 function accumulate(total: Usage, delta: Usage): void {
-  total.promptTokens += delta.promptTokens
-  total.completionTokens += delta.completionTokens
-  total.totalTokens += delta.totalTokens
+  // `addUsage` keeps optional cache/reasoning buckets absent until a provider
+  // actually reports them, so a plain assignment here would drop them again.
+  Object.assign(total, addUsage(total, delta))
 }

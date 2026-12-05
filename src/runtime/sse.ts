@@ -22,9 +22,25 @@ interface ChunkChoice {
   finish_reason?: string | null
 }
 
+interface ChunkUsage {
+  prompt_tokens?: number
+  completion_tokens?: number
+  total_tokens?: number
+  /** DeepSeek: prompt tokens served from the context cache. */
+  prompt_cache_hit_tokens?: number
+  prompt_cache_miss_tokens?: number
+  /** OpenAI-compatible providers nest the cached count here. */
+  prompt_tokens_details?: { cached_tokens?: number } | null
+  /** Anthropic-shaped usage, kept for `/anthropic/v1` style endpoints. */
+  cache_read_input_tokens?: number
+  cache_creation_input_tokens?: number
+  input_tokens?: number
+  completion_tokens_details?: { reasoning_tokens?: number } | null
+}
+
 interface Chunk {
   choices?: ChunkChoice[]
-  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | null
+  usage?: ChunkUsage | null
 }
 
 interface StreamState {
@@ -70,10 +86,22 @@ export function applyChunk(state: StreamState, chunk: Chunk): StreamEvent[] {
     state.finishReason = choice.finish_reason
   }
   if (chunk.usage !== undefined && chunk.usage !== null) {
+    const wire = chunk.usage
+    const cacheRead = wire.prompt_cache_hit_tokens ?? wire.prompt_tokens_details?.cached_tokens ?? wire.cache_read_input_tokens
+    const cacheWrite = wire.cache_creation_input_tokens
+    // Anthropic-style payloads report uncached input separately; DeepSeek and
+    // OpenAI already fold the cache reads into `prompt_tokens`.
+    const promptTokens = wire.prompt_tokens ?? (wire.input_tokens ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0)
+    const completionTokens = wire.completion_tokens ?? 0
     state.usage = {
-      promptTokens: chunk.usage.prompt_tokens ?? 0,
-      completionTokens: chunk.usage.completion_tokens ?? 0,
-      totalTokens: chunk.usage.total_tokens ?? (chunk.usage.prompt_tokens ?? 0) + (chunk.usage.completion_tokens ?? 0),
+      promptTokens,
+      completionTokens,
+      totalTokens: wire.total_tokens ?? promptTokens + completionTokens,
+      ...(cacheRead === undefined ? {} : { cacheReadTokens: cacheRead }),
+      ...(cacheWrite === undefined ? {} : { cacheWriteTokens: cacheWrite }),
+      ...(wire.completion_tokens_details?.reasoning_tokens === undefined
+        ? {}
+        : { reasoningTokens: wire.completion_tokens_details.reasoning_tokens }),
     }
   }
   return events

@@ -12,6 +12,7 @@ import { join } from 'node:path'
 
 import { RuntimeError } from './errors.ts'
 import type { ChatMessage } from './types.ts'
+import { isTurnStats, type TurnStats } from './turn-stats.ts'
 
 interface SessionMeta {
   id: string
@@ -34,6 +35,8 @@ interface Session {
   messages: ChatMessage[]
   /** Last committed `compact` line, or null for a never-compacted session. */
   checkpoint: CompactionCheckpoint | null
+  /** Per-turn stats, oldest first; turns summarized by a checkpoint are dropped. */
+  turnStats: TurnStats[]
 }
 
 interface HeaderLine extends SessionMeta {
@@ -47,6 +50,7 @@ type StoredLine =
   | { type: 'title'; title: string }
   | (CompactionCheckpoint & { type: 'compact' })
   | { type: 'turn-error'; turnId: string; code: string; message: string; at: string }
+  | (TurnStats & { type: 'turn-stats' })
 
 /** Append-only JSONL session store. */
 export class SessionStore {
@@ -90,6 +94,15 @@ export class SessionStore {
   async appendError(id: string, input: { turnId: string; code: string; message: string }): Promise<void> {
     const resolved = await this.resolve(id)
     const line = { type: 'turn-error', ...input, at: new Date().toISOString() }
+    await appendFile(this.path(resolved), `${JSON.stringify(line)}\n`, 'utf8').catch(error => {
+      throw new RuntimeError('CONFIG', `cannot append session ${id}: ${errorMessage(error)}`)
+    })
+  }
+
+  /** Persist one finished turn's stats next to the transcript. */
+  async appendTurnStats(id: string, stats: TurnStats): Promise<void> {
+    const resolved = await this.resolve(id)
+    const line = { type: 'turn-stats', ...stats, final: true }
     await appendFile(this.path(resolved), `${JSON.stringify(line)}\n`, 'utf8').catch(error => {
       throw new RuntimeError('CONFIG', `cannot append session ${id}: ${errorMessage(error)}`)
     })
@@ -139,6 +152,7 @@ export class SessionStore {
     const lines = raw.split('\n').filter(line => line.trim() !== '')
     let header: HeaderLine | null = null
     const messages: ChatMessage[] = []
+    const turnStats: TurnStats[] = []
     let title = ''
     let checkpoint: CompactionCheckpoint | null = null
     for (const line of lines) {
@@ -151,7 +165,9 @@ export class SessionStore {
       if (parsed.type === 'header') header = parsed
       else if (parsed.type === 'message') messages.push(parsed.message)
       else if (parsed.type === 'title') title = parsed.title
-      else if (parsed.type === 'compact' && isCheckpoint(parsed)) {
+      else if (parsed.type === 'turn-stats' && isTurnStats(parsed)) {
+        turnStats.push({ ...parsed, final: true })
+      } else if (parsed.type === 'compact' && isCheckpoint(parsed)) {
         checkpoint = {
           summary: parsed.summary,
           focus: typeof parsed.focus === 'string' ? parsed.focus : '',
@@ -165,6 +181,9 @@ export class SessionStore {
       meta: { ...header, title: title === '' ? deriveTitle(messages) : title },
       messages,
       checkpoint,
+      // Keep every turn: the trajectory is a ledger of the whole session, and
+      // the raw transcript is still stored even when a checkpoint summarizes it.
+      turnStats,
     }
   }
 
