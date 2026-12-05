@@ -33,15 +33,22 @@
 
 ## 安装
 
-### 下载安装包（Windows x64）
+### 构建桌面版（Windows x64）
 
-发布页：<https://github.com/xzgjj/mini-agent/releases/latest>（当前 `v0.5.0`）
+仓库不发布二进制，安装包本地自己打。需要 Node.js >= 22.19 与 git：
 
-| 文件 | 说明 |
-| --- | --- |
-| `mini-agent-0.5.0-x64-setup.exe` | 桌面版 NSIS 安装器 |
+```powershell
+git clone https://github.com/xzgjj/mini-agent.git
+cd mini-agent
+npm ci
+cd desktop
+npm ci
+npm run dist
+```
 
-安装包未签名，首次运行会被 SmartScreen 拦一次。其它平台或想自己构建，见下面的源码安装与便携构建。
+`npm run dist` 先跑 `prepare-node.mjs` 准备内置 Node 运行时，再调 electron-builder，产物落在仓库根的 `release/`：`mini-agent-<版本>-x64-setup.exe`（NSIS 安装器）与 `mini-agent-<版本>-x64-portable.exe`（免安装便携版）。首次构建要下载 Electron 与 Node 运行时，约 100 MB。
+
+安装包未签名，首次运行会被 SmartScreen 拦一次；介意的话选便携版，解压即用。
 
 ### 源码安装（Windows）
 

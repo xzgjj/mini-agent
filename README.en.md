@@ -23,17 +23,22 @@ It follows the feature design of several agents and covers chat and project work
 
 ## Install
 
-### Download a build (Windows x64)
+### Build the desktop app (Windows x64)
 
-Releases: <https://github.com/xzgjj/mini-agent/releases/latest> (currently `v0.5.0`)
+No binaries are published in this repo; build the installer locally. Requires Node.js >= 22.19 and git:
 
-| File | What it is |
-| --- | --- |
-| `mini-agent-0.5.0-x64-setup.exe` | desktop NSIS installer |
-| `mini-agent-0.5.0-x64-portable.exe` | desktop portable build, no install needed |
-| `dsh-min-0.5.0-win32-x64.zip` | portable CLI; unzip and run `dsh-min.exe` (still needs Node 22.19+) |
+```powershell
+git clone https://github.com/xzgjj/mini-agent.git
+cd mini-agent
+npm ci
+cd desktop
+npm ci
+npm run dist
+```
 
-The installers are unsigned, so SmartScreen warns once on first run. For other platforms, or to build it yourself, see the source install and portable build below.
+`npm run dist` runs `prepare-node.mjs` to stage the bundled Node runtime, then electron-builder. Artifacts land in `release/` at the repo root: `mini-agent-<version>-x64-setup.exe` (NSIS installer) and `mini-agent-<version>-x64-portable.exe` (no-install build). The first build downloads Electron and the Node runtime, roughly 100 MB.
+
+The installer is unsigned, so SmartScreen warns once on first run; pick the portable build if that bothers you.
 
 ### From source (Windows)
 
