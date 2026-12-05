@@ -274,6 +274,18 @@ export async function apiKeyFor(provider: string, cwd = process.cwd()): Promise<
   return await resolveApiKey(provider, cwd)
 }
 
+/**
+ * Persist the approval mode.
+ *
+ * DSH treats "always allow" as a setting rather than a per-session flag; the
+ * desktop picker used to be process-local, so every restart fell back to `ask`
+ * and asked again for the same read-only command.
+ */
+export async function savePermission(permission: PermissionMode, home = homeDir()): Promise<void> {
+  const current = await readFileConfig(home)
+  await writeConfig(home, { ...current, permission })
+}
+
 /** Persist a model selection, preserving unrelated keys. */
 export async function saveModel(model: Partial<ModelConfig>, home = homeDir()): Promise<void> {
   const current = await readFileConfig(home)

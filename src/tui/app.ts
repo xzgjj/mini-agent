@@ -35,6 +35,7 @@ import {
   modelWindow,
   saveContextWindow,
   saveModel,
+  savePermission,
   type ModelChoice,
   type ModelConfig,
   type ReasoningEffort,
@@ -622,6 +623,8 @@ class TuiApp {
   /** Apply a mode everywhere it matters: tools, prompt, status, next turn. */
   private async changePermission(mode: PermissionMode): Promise<void> {
     this.permission = mode
+    // Persist like the desktop picker: the mode is a setting, not a session flag.
+    await savePermission(mode).catch(() => undefined)
     await this.refreshSystem()
     this.commit({
       role: 'system',

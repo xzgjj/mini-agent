@@ -33,6 +33,7 @@ import {
   modelChoices,
   saveContextWindow,
   saveModel,
+  savePermission,
   type ModelConfig,
   type ReasoningEffort,
   type ResolvedConfig,
@@ -150,6 +151,10 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   const applyPermission = async (raw: string): Promise<PermissionMode> => {
     const mode = aliasPermission(raw)
     if (mode === null) throw new RuntimeError('CONFIG', `unknown permission "${raw}" (${permissionHelp()})`)
+    // Same rule as DSH: the chosen mode is a setting, so a restart keeps it.
+    // Persist before mutating, so a failed write never leaves memory and disk
+    // disagreeing about what the user approved.
+    await savePermission(mode)
     permission = mode
     await refreshSystem()
     event({ type: 'permission-changed', permission })

@@ -381,6 +381,9 @@ test('回合中途失败：留痕落盘、转录补齐、下一轮可继续；�
     for (const call of message['tool_calls'] as { id: string }[]) assert.equal(answered.has(call.id), true)
   }
 
+  await client.request('permission.set', { mode: 'allow' })
+  const config = JSON.parse(await readFile(join(home, 'config.json'), 'utf8')) as Record<string, unknown>
+  assert.equal(config['permission'], 'allow')
   await client.request('shutdown')
 })
 
