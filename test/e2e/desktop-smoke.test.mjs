@@ -57,6 +57,7 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
     assert.equal(result.ui.empty, true)
     assert.equal(result.ui.live, 'live')
     assert.equal(result.ui.trace, false)
+    assert.equal(result.ui.rail.hidden, true)
   })
 
   it('输入 @ 会打开工作区文件补全面板', async () => {
@@ -95,8 +96,38 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
     }
   })
 
-  it('设置页展示 provider 目录与联网状态', async () => {
+  it('两个回合后出现轮次导航，点击首轮刻度跳回并高亮', async () => {
     if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-rail-'))
+    const { server, baseUrl } = await providerServer()
+    try {
+      const result = parse(await smoke({
+        DESKTOP_SMOKE_PROMPT: '第一问',
+        DESKTOP_SMOKE_PROMPT2: '第二问',
+        DESKTOP_SMOKE_RAIL_PREVIEW: '1',
+        DESKTOP_SMOKE_RAIL_CLICK: '1',
+        DSH_MIN_HOME: home,
+        DSH_HOME: home,
+        DSH_MIN_BASE_URL: baseUrl,
+        DSH_MIN_PROVIDER: 'deepseek',
+        DSH_MIN_MODEL: 'test-model',
+        DSH_MIN_PERMISSION: 'ask'
+      }))
+      assert.equal(result.ui.users, 2)
+      assert.equal(result.ui.rail.hidden, false)
+      assert.equal(result.ui.rail.label, '轮次导航')
+      assert.equal(result.ui.rail.marks, 2)
+      assert.equal(result.ui.rail.active, '1')
+      assert.equal(result.ui.rail.preview.visible, true)
+      assert.equal(result.ui.rail.preview.prompt, '第一问')
+      assert.equal(result.ui.error, '')
+    } finally {
+      server.close()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('设置页展示 provider 目录与联网状态', async () => {    if (!existsSync(ELECTRON)) return
     const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-settings-'))
     try {
       const result = parse(await smoke({

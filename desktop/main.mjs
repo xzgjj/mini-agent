@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 import { CHANNELS, SESSION_ID, assertApproval, assertModelValue, assertPermissionMode, assertPrompt, assertSessionId, assertTitle, assertWorkspaceId, assertWriteData } from './lib/contracts.mjs'
@@ -38,6 +39,8 @@ let saveTimer = null
 
 app.setName('mini-agent')
 if (process.platform === 'win32') app.setAppUserModelId('com.miniagent.desktop')
+// Smoke owns a throwaway profile so it can run beside an open app (single-instance lock is per userData).
+if (SMOKE) app.setPath('userData', join(tmpdir(), `mini-agent-smoke-${String(process.pid)}`))
 
 const locked = app.requestSingleInstanceLock()
 if (!locked) {
@@ -135,36 +138,71 @@ function hardenWindow(target) {
 
 async function runSmoke() {
   await delay(1800)
-  const completion = process.env.DESKTOP_SMOKE_COMPLETION
-  if (completion !== undefined && completion !== '' && win !== null) {
-    await win.webContents.executeJavaScript(`(() => {
-      const input = document.getElementById('prompt')
-      input.value = ${JSON.stringify(completion)}
-      input.setSelectionRange(input.value.length, input.value.length)
-      input.dispatchEvent(new Event('input'))
-    })()`)
-    await delay(600)
-  }
-  const prompt = process.env.DESKTOP_SMOKE_PROMPT
-  if (prompt !== undefined && prompt !== '' && win !== null) {
-    await win.webContents.executeJavaScript(`(() => {
-      const input = document.getElementById('prompt')
-      input.value = ${JSON.stringify(prompt)}
-      input.dispatchEvent(new Event('input'))
-      document.getElementById('send').click()
-    })()`)
-    await delay(5000)
-  }
-  if (process.env.DESKTOP_SMOKE_SETTINGS === '1' && win !== null) {
-    await win.webContents.executeJavaScript(`document.getElementById('open-settings').click()`)
-    await delay(900)
-    if (process.env.DESKTOP_SMOKE_ADD_PROVIDER === '1') {
-      await win.webContents.executeJavaScript(`document.getElementById('open-provider').click()`)
-      await delay(400)
-    }
-    await captureSettingsSmoke()
-  }
+  await smokeCompletion()
+  await smokePrompt('DESKTOP_SMOKE_PROMPT')
+  await smokePrompt('DESKTOP_SMOKE_PROMPT2')
+  await smokeRailPreview()
+  await smokeRailClick()
+  await smokeSettings()
   await finishSmoke()
+}
+
+/** Read a smoke switch; empty and unset both mean off. */
+function smokeValue(name) {
+  const value = process.env[name]
+  return value === undefined || value === '' ? null : value
+}
+
+async function smokeCompletion() {
+  const completion = smokeValue('DESKTOP_SMOKE_COMPLETION')
+  if (completion === null || win === null) return
+  await win.webContents.executeJavaScript(`(() => {
+    const input = document.getElementById('prompt')
+    input.value = ${JSON.stringify(completion)}
+    input.setSelectionRange(input.value.length, input.value.length)
+    input.dispatchEvent(new Event('input'))
+  })()`)
+  await delay(600)
+}
+
+async function smokePrompt(name) {
+  const prompt = smokeValue(name)
+  if (prompt === null || win === null) return
+  await typePrompt(prompt)
+  await delay(5000)
+}
+
+async function smokeRailPreview() {
+  if (smokeValue('DESKTOP_SMOKE_RAIL_PREVIEW') !== '1' || win === null) return
+  await win.webContents.executeJavaScript(`document.querySelector('.turn-rail-mark')?.dispatchEvent(new Event('pointermove'))`)
+  await delay(300)
+}
+
+async function smokeRailClick() {
+  if (smokeValue('DESKTOP_SMOKE_RAIL_CLICK') !== '1' || win === null) return
+  await win.webContents.executeJavaScript(`document.querySelector('.turn-rail-mark')?.click()`)
+  await delay(900)
+}
+
+async function smokeSettings() {
+  if (smokeValue('DESKTOP_SMOKE_SETTINGS') !== '1' || win === null) return
+  await win.webContents.executeJavaScript(`document.getElementById('open-settings').click()`)
+  await delay(900)
+  if (smokeValue('DESKTOP_SMOKE_ADD_PROVIDER') === '1') {
+    await win.webContents.executeJavaScript(`document.getElementById('open-provider').click()`)
+    await delay(400)
+  }
+  await captureSettingsSmoke()
+}
+
+/** Fill the composer and submit one prompt through the real UI path. */
+async function typePrompt(text) {
+  await win.webContents.executeJavaScript(`(() => {
+    const input = document.getElementById('prompt')
+    input.value = ${JSON.stringify(text)}
+    input.dispatchEvent(new Event('input'))
+    document.getElementById('send').click()
+  })()`)
 }
 
 /** Screenshot while the drawer/modal is actually on screen (finish-time is too late). */
@@ -194,6 +232,16 @@ async function probeUi() {
     live: document.getElementById('live-label').textContent,
     session: document.getElementById('chat-title').textContent,
     error: document.querySelector('.system-row.is-danger')?.textContent ?? '',
+    rail: {
+      hidden: document.querySelector('.turn-rail-frame')?.hidden ?? true,
+      label: document.querySelector('.turn-rail-frame')?.getAttribute('aria-label') ?? '',
+      marks: document.querySelectorAll('.turn-rail-mark').length,
+      active: document.querySelector('.turn-rail-mark.is-active')?.dataset.turn ?? '',
+      preview: {
+        visible: document.querySelector('.turn-rail-preview')?.hidden === false,
+        prompt: document.querySelector('.turn-rail-preview-prompt')?.textContent ?? ''
+      }
+    },
     completion: {
       visible: !document.getElementById('composer-menu').hidden,
       title: document.getElementById('composer-menu-title').textContent,
@@ -581,3 +629,4 @@ app.on('window-all-closed', () => app.quit())
 app.on('activate', () => {
   if (win === null && app.isReady()) createWindow()
 })
+
