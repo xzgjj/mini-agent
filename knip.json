@@ -14,8 +14,12 @@
     "desktop/scripts/prepare-native.mjs",
     "desktop/scripts/prepare-node.mjs",
     "desktop/renderer/app.js",
+    "desktop/renderer/copy-model.cjs",
+    "desktop/renderer/copy-ui.cjs",
     "desktop/renderer/turn-rail.cjs",
-    "desktop/renderer/turn-rail-ui.cjs"
+    "desktop/renderer/turn-rail-ui.cjs",
+    "desktop/renderer/process-card-ui.cjs",
+    "ui/process-card-demo.js"
   ],
   "ignoreDependencies": [
     "node-pty",

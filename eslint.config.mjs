@@ -52,4 +52,21 @@ export default [
       "no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
     },
   },
+  {
+    // 渲染层 CommonJS 模块与零依赖演示页：同一份浏览器 + CommonJS 全局词表。
+    // 历史模块（chat-state/turn-rail）尚未拆分，复杂度闸门只覆盖新模块。
+    files: ["desktop/renderer/**/*.cjs", "ui/**/*.js"],
+    languageOptions: {
+      ecmaVersion: 2024,
+      sourceType: "script",
+      globals: { ...globals.browser, ...globals.node },
+    },
+    rules: {
+      "no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+    },
+  },
+  {
+    files: ["desktop/renderer/process-card*.cjs", "ui/process-card-demo.js"],
+    rules: { complexity: ["error", 12] },
+  },
 ];

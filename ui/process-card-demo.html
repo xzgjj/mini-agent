@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mini-agent · 回合过程卡演示</title>
+  <link rel="stylesheet" href="../desktop/renderer/theme.css">
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--ink);
+      font: 13px/1.6 var(--font-ui);
+    }
+    .demo {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      max-width: 980px;
+      margin: 0 auto;
+      background: var(--terminal-bg);
+      border-inline: 1px solid var(--line);
+    }
+    .demo-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--line);
+      background: var(--chrome);
+      backdrop-filter: blur(12px);
+    }
+    .demo-head h1 { margin: 0; font-size: 14px; }
+    .demo-head p { margin: 0; color: var(--muted); font-size: 11px; }
+    .demo-head .grow { flex: 1; }
+    .demo-head select,
+    .demo-head button {
+      height: 28px;
+      padding: 0 10px;
+      border: 1px solid var(--btn-border);
+      border-radius: 8px;
+      background: var(--btn-bg);
+      color: var(--btn-ink);
+      font: inherit;
+      cursor: pointer;
+    }
+    .demo-head select { padding: 0 6px; }
+    .demo-log {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      padding: 16px 18px 8px;
+      background:
+        radial-gradient(520px 240px at 85% 0%, rgba(197, 222, 255, 0.26), transparent 72%),
+        var(--terminal-bg);
+    }
+    .demo-foot {
+      padding: 10px 18px 14px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .demo-foot code { font-family: var(--font-mono); }
+    .bubble.assistant { margin-top: 2px; }
+
+    /* 朴素对照：每次 chunk 整段 innerHTML + 强制贴底，刻意不做折叠与驻留 */
+    .naive-turn { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--panel-solid); }
+    .naive-title { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+    .naive-line { color: var(--muted); font-size: 11px; white-space: pre-wrap; }
+    .naive-answer { margin-top: 6px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <div class="demo">
+    <header class="demo-head">
+      <div>
+        <h1>回合过程卡</h1>
+        <p>零依赖本地演示 · 事件流与桌面端同一套 ChatState → ProcessCard → ProcessCardUI</p>
+      </div>
+      <span class="grow"></span>
+      <label>
+        <select id="mode">
+          <option value="card">过程卡</option>
+          <option value="naive">朴素对照</option>
+        </select>
+      </label>
+      <label>
+        <select id="speed">
+          <option value="1">1×</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+        </select>
+      </label>
+      <button id="replay" type="button">重放</button>
+    </header>
+
+    <div class="demo-log" id="log" role="log" aria-live="polite"></div>
+    <footer class="demo-foot">
+      演示脚本在 <code>ui/process-card-demo.js</code>：同一段事件分别喂给过程卡与朴素实现。
+      过程卡用 rAF 合帧、键控更新、150ms 标题驻留、折叠锚点；朴素实现每 chunk 重绘并强制贴底。
+    </footer>
+  </div>
+
+  <script src="../desktop/renderer/chat-state.cjs"></script>
+  <script src="../desktop/renderer/process-card.cjs"></script>
+  <script src="../desktop/renderer/process-card-ui.cjs"></script>
+  <script src="process-card-demo.js"></script>
+</body>
+</html>
