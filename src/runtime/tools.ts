@@ -12,6 +12,7 @@ import { dirname, isAbsolute, relative, resolve } from 'node:path'
 
 import { RuntimeError } from './errors.ts'
 import { decidePermission, isReadOnly } from './permissions.ts'
+import { shellSpec } from './shell.ts'
 import type { PermissionMode, ToolContext, ToolExecution, ToolSchema } from './types.ts'
 
 const READ_MAX_LINES = 2000
@@ -75,7 +76,7 @@ export const DEFAULT_TOOLS: readonly ToolSchema[] = [
     type: 'function',
     function: {
       name: 'bash',
-      description: 'Run a shell command in the workspace and return stdout/stderr.',
+      description: `Run a shell command in the workspace and return stdout/stderr. ${process.platform === 'win32' ? 'Windows: commands run in PowerShell, so use cmdlets (Get-ChildItem, Get-Content).' : 'POSIX: commands run in /bin/sh.'}`,
       parameters: {
         type: 'object',
         properties: {
@@ -257,7 +258,8 @@ async function bashTool(args: Record<string, unknown>, ctx: ToolContext): Promis
   const command = stringArg(args, 'command')
   const timeout = integerArg(args, 'timeout', BASH_DEFAULT_TIMEOUT_MS, 1, BASH_MAX_TIMEOUT_MS)
   return await new Promise<ToolExecution>((resolvePromise, reject) => {
-    const child = spawn(command, { cwd: ctx.cwd, shell: true, windowsHide: true })
+    const shell = shellSpec()
+    const child = spawn(shell.file, [...shell.args, command], { cwd: ctx.cwd, windowsHide: true })
     let stdout = ''
     let stderr = ''
     let killed = false

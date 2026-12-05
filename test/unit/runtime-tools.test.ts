@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { RuntimeError } from '../../src/runtime/errors.ts'
+import { shellSpec } from '../../src/runtime/shell.ts'
 import {
   BASH_DEFAULT_TIMEOUT_MS,
   executeTool,
@@ -83,6 +84,41 @@ test('bash 返回退出码与输出；非法 timeout 被拒', async () => {
     executeTool('bash', JSON.stringify({ command: 'x', timeout: 0 }), context(cwd)),
     (error: unknown) => error instanceof RuntimeError && error.code === 'TOOL',
   )
+})
+
+test('bash 走平台方言：win32 用 PowerShell，posix 用 /bin/sh', () => {
+  const spec = shellSpec()
+  if (process.platform === 'win32') {
+    assert.match(spec.file, /pwsh|powershell/i)
+    assert.ok(spec.args.includes('-Command'))
+  } else {
+    assert.equal(spec.file, '/bin/sh')
+    assert.deepEqual(spec.args, ['-c'])
+  }
+})
+
+test('bash 在 Windows 上能执行 PowerShell cmdlet（不再是 cmd.exe）', async () => {
+  if (process.platform !== 'win32') return
+  const cwd = await workspace()
+  const out = await executeTool('bash', JSON.stringify({ command: 'Get-Location | Select-Object -ExpandProperty Path' }), context(cwd))
+  assert.equal(out.isError, false)
+  assert.match(out.content, /exit 0/)
+  assert.match(out.content, /dsh-min-tools-/i)
+})
+
+test('DSH_MIN_SHELL 覆盖解释器，参数按平台选择', () => {
+  const win = shellSpec('win32', () => false, { DSH_MIN_SHELL: 'C:\\tools\\nu.exe' })
+  assert.equal(win.file, 'C:\\tools\\nu.exe')
+  assert.ok(win.args.includes('-Command'))
+  const posix = shellSpec('linux', () => false, { DSH_MIN_SHELL: '/bin/bash' })
+  assert.deepEqual(posix, { file: '/bin/bash', args: ['-c'] })
+})
+
+test('win32 优先 PowerShell 7，缺失时回落 powershell.exe', () => {
+  const withPwsh = shellSpec('win32', path => path.endsWith('pwsh.exe'), { ProgramFiles: 'C:\\Program Files' })
+  assert.match(withPwsh.file, /pwsh\.exe$/u)
+  const fallback = shellSpec('win32', () => false, { ProgramFiles: 'C:\\Program Files' })
+  assert.equal(fallback.file, 'powershell.exe')
 })
 
 test('toolsForPermission：plan 多给 exit_plan_mode，deny 只给 read', () => {
