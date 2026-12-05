@@ -15,6 +15,8 @@ export type RuntimeErrorCode =
   | 'CANCELED'
   | 'BUSY'
   | 'TOOL'
+  | 'TOOL_OUTCOME_UNKNOWN'
+  | 'TOOL_NOT_STARTED'
   | 'PERMISSION'
   | 'EMPTY'
   | 'INTERNAL'
@@ -30,6 +32,8 @@ const EXIT: Readonly<Record<RuntimeErrorCode, number>> = {
   CANCELED: 6,
   BUSY: 4,
   TOOL: 9,
+  TOOL_OUTCOME_UNKNOWN: 9,
+  TOOL_NOT_STARTED: 9,
   PERMISSION: 9,
   EMPTY: 5,
   INTERNAL: 9,

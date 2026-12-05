@@ -35,7 +35,7 @@
 
 ### 构建桌面版（Windows x64）
 
-仓库不发布二进制，安装包本地自己打。需要 Node.js >= 22.19 与 git：
+目前安装包本地自行构建 ，可以让agent帮助安装 ，需要 Node.js >= 22.19 与 git：
 
 ```powershell
 git clone https://github.com/xzgjj/mini-agent.git

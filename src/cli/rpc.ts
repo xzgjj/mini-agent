@@ -55,6 +55,7 @@ interface RpcReply {
 }
 
 interface PendingApproval {
+  requestId: string
   kind: 'tool' | 'plan'
   resolve: (value: boolean | PlanApproval) => void
 }
@@ -63,6 +64,7 @@ interface PendingApproval {
 type ChatEvent =
   | LoopEvent
   | { type: 'permission-request'; requestId: string; kind: 'tool'; tool: string; summary: string; detail: string }
+  | { type: 'permission-canceled'; requestId: string }
   | { type: 'plan-request'; requestId: string; kind: 'plan'; plan: string }
   | { type: 'permission-changed'; permission: PermissionMode }
   | { type: 'session'; session: string | null }
@@ -129,11 +131,24 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     gate.assertIdle(what)
   }
 
+  /**
+   * Resolve every outstanding approval as denied and drop its card. A late
+   * `permission` reply then hits "no pending approval" instead of resolving a
+   * closed turn. Called at every turn boundary, cancel and shutdown.
+   */
+  const clearPending = (): void => {
+    for (const entry of pending.values()) {
+      event({ type: 'permission-canceled', requestId: entry.requestId })
+      entry.resolve(entry.kind === 'plan' ? { approved: false, feedback: 'canceled' } : false)
+    }
+    pending.clear()
+  }
+
   const askTool = (request: PermissionRequest): Promise<boolean> => {
     const requestId = `tool_${String(++requestSeq)}_${String(Date.now())}`
     event({ type: 'permission-request', requestId, kind: 'tool', tool: request.tool, summary: request.summary, detail: request.detail ?? '' })
     return new Promise<boolean>(resolve => {
-      pending.set(requestId, { kind: 'tool', resolve: value => { resolve(value === true) } })
+      pending.set(requestId, { requestId, kind: 'tool', resolve: value => { resolve(value === true) } })
     })
   }
 
@@ -141,7 +156,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     const requestId = `plan_${String(++requestSeq)}_${String(Date.now())}`
     event({ type: 'plan-request', requestId, kind: 'plan', plan })
     return new Promise<PlanApproval>(resolve => {
-      pending.set(requestId, { kind: 'plan', resolve: value => { resolve(value as PlanApproval) } })
+      pending.set(requestId, { requestId, kind: 'plan', resolve: value => { resolve(value as PlanApproval) } })
     })
   }
 
@@ -346,6 +361,9 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         send({ id, error: { code, message: describeError(error) } })
         return
       } finally {
+        // Any approval still open belongs to a turn that is already over; close
+        // its card before going idle so a late click cannot resolve a dead turn.
+        clearPending()
         // Go idle before announcing the boundary: a client that immediately sends
         // the next prompt must not race the outcome handling below.
         gate.leave(controller)
@@ -367,10 +385,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   /** `shutdown` is graceful: let the active turn finish, then force-abort at 30 s. */
   const waitIdle = async (): Promise<void> => {
     if (await gate.waitIdle(30_000)) return
-    for (const entry of pending.values()) {
-      entry.resolve(entry.kind === 'plan' ? { approved: false, feedback: 'shutdown' } : false)
-    }
-    pending.clear()
+    clearPending()
     gate.abort(new RuntimeError('CANCELED', 'shutdown timed out'))
   }
 
@@ -419,10 +434,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
           break
         case 'cancel': {
           const running = gate.abort(new RuntimeError('CANCELED', 'canceled by rpc'))
-          for (const entry of pending.values()) {
-            entry.resolve(entry.kind === 'plan' ? { approved: false, feedback: 'canceled' } : false)
-          }
-          pending.clear()
+          clearPending()
           send({ id, result: { canceled: running } })
           break
         }

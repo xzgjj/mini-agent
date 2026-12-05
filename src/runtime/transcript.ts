@@ -71,6 +71,10 @@ export function repairTranscript(
 /**
  * Answer every unanswered tool call attached to the trailing assistant message.
  *
+ * `started` distinguishes the two failure modes the model must treat
+ * differently: a call that was dispatched may have changed external state, so a
+ * blind retry is unsafe; a call that never started can simply be retried.
+ *
  * @returns how many synthetic `tool` messages were appended (0 when the
  *          transcript already satisfies the provider contract).
  */
@@ -78,6 +82,7 @@ export function closeOpenToolCalls(
   messages: ChatMessage[],
   code = 'CANCELED',
   detail = 'turn ended before this tool returned',
+  started?: ReadonlySet<string>,
 ): number {
   let assistantIndex = -1
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -99,12 +104,20 @@ export function closeOpenToolCalls(
   let appended = 0
   for (const call of calls) {
     if (answered.has(call.id)) continue
-    messages.push({ role: 'tool', content: repairContent(code, detail), toolCallId: call.id })
+    const outcome = started === undefined
+      ? { code, detail }
+      : started.has(call.id)
+        ? { code: 'TOOL_OUTCOME_UNKNOWN', detail: OUTCOME_UNKNOWN_DETAIL }
+        : { code: 'TOOL_NOT_STARTED', detail: NOT_STARTED_DETAIL }
+    messages.push({ role: 'tool', content: repairContent(outcome.code, outcome.detail), toolCallId: call.id })
     answered.add(call.id)
     appended += 1
   }
   return appended
 }
+
+const OUTCOME_UNKNOWN_DETAIL = 'The tool call was interrupted after dispatch; its outcome is unknown. Retry only if the operation is read-only or idempotent; if it may have side effects, verify external state or ask the user. Do not retry blindly.'
+const NOT_STARTED_DETAIL = 'The tool call was interrupted before dispatch. Retry it if still needed.'
 
 /** One broken spot in a transcript, phrased for a log line rather than a stack. */
 interface TranscriptViolation {

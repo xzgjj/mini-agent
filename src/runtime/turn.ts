@@ -20,16 +20,18 @@
  * @throws {RuntimeError} only from `compactTranscript` callers that request a
  *         manual compaction; `runTurn` normalises everything into an outcome.
  */
-import { buildCompactionMessages, compactedMessages, estimateMessagesTokens, shouldCompact } from './compact.ts'
+import { RETAIN_RATIO, buildCompactionMessages, compactedMessages, estimateMessagesTokens, selectRetainedTail, shouldCompact } from './compact.ts'
 import { RuntimeError, toRuntimeError } from './errors.ts'
 import { createEventPipe, type EventStage } from './event-pipe.ts'
 import type { ChatProvider } from './factory.ts'
 import { runLoop, type LoopEvent } from './loop.ts'
+import { pruneToolResults } from './prune.ts'
 import { enforceTurnInvariants } from './transcript.ts'
 import type { TurnPersistence } from './repository.ts'
+import type { SpillStore } from './spill.ts'
 import { createTurnRecorder, type TurnRecorder, type TurnStats } from './turn-stats.ts'
 import type { ToolRuntime } from './tool-runtime.ts'
-import type { ChatMessage, ToolContext, ToolSchema, Usage } from './types.ts'
+import type { ChatMessage, TodoItem, TodoState, ToolContext, ToolSchema, Usage } from './types.ts'
 
 /** Turn identity lives with the rest of the turn state; re-exported for callers. */
 export { createTurn } from './turn-context.ts'
@@ -44,13 +46,15 @@ export interface TurnSession extends TurnPersistence {
   readonly id: string | null
   /** Allocate the session before compaction, so a checkpoint has a file. */
   ensure?(title: string): Promise<void>
+  /** Current task list; absent falls back to an empty in-memory list. */
+  loadTodos?(id: string): Promise<TodoItem[]>
 }
 
 /** Everything the runner needs to keep the history inside the context window. */
 interface TurnCompaction {
   contextWindow: number
   /** Commit the checkpoint before memory is rewritten. */
-  persist?: (summary: string, focus: string) => Promise<void>
+  persist?: (summary: string, focus: string, retained: readonly ChatMessage[]) => Promise<void>
 }
 
 interface TurnHooks {
@@ -67,6 +71,8 @@ interface TurnHooks {
   onStats?(stats: TurnStats): void
   /** Fired when automatic compaction starts, for a "compressing…" affordance. */
   onCompacting?(reason: string): void
+  /** A best-effort compaction failed; the turn continues with the old history. */
+  onCompactionError?(error: RuntimeError): void
 }
 
 interface TurnOptions {
@@ -84,6 +90,10 @@ interface TurnOptions {
   toolContext: ToolContext
   session?: TurnSession | null
   compaction?: TurnCompaction
+  /** Local spill backend; absent keeps large tool results inline. */
+  spill?: SpillStore
+  /** Initial task list; when omitted it is loaded from the session. */
+  todos?: readonly TodoItem[]
   hooks?: TurnHooks
   now?: () => number
 }
@@ -131,20 +141,45 @@ export async function compactTranscript(request: {
   reason: string
   focus?: string
   signal?: AbortSignal
-  persist?: (summary: string, focus: string) => Promise<void>
+  persist?: (summary: string, focus: string, retained: readonly ChatMessage[]) => Promise<void>
   onStart?: (reason: string) => void
-}): Promise<string> {
+}): Promise<{ summary: string; retained: ChatMessage[] }> {
   const { messages } = request
-  if (messages.length <= 1) return ''
+  if (messages.length <= 1) return { summary: '', retained: [] }
   const focus = request.focus ?? ''
   const target = Math.max(400, Math.floor(request.contextWindow * 0.15))
+  const retainTokens = Math.max(0, Math.floor(request.contextWindow * RETAIN_RATIO))
+  const before = estimateMessagesTokens(messages)
   request.onStart?.(request.reason)
   const response = await request.provider.stream(buildCompactionMessages(messages, target, focus), [], {}, request.signal)
   const summary = response.content.trim()
   if (summary === '') throw new RuntimeError('EMPTY', 'compaction produced an empty summary')
-  if (request.persist !== undefined) await request.persist(summary, focus)
-  messages.splice(0, messages.length, ...compactedMessages(messages[0]!, summary))
-  return summary
+  const retained = selectTail(messages, retainTokens)
+  const next = compactedMessages(messages[0]!, summary, retained)
+  if (estimateMessagesTokens(next) >= before) {
+    throw new RuntimeError('CONTEXT', 'compaction did not reduce the transcript')
+  }
+  if (request.persist !== undefined) await request.persist(summary, focus, retained)
+  messages.splice(0, messages.length, ...next)
+  return { summary, retained }
+}
+
+/** Local wrapper so the boundary rule stays testable through this module. */
+function selectTail(messages: readonly ChatMessage[], budget: number): ChatMessage[] {
+  if (budget <= 0 || messages.length <= 1) return []
+  let start = messages.length
+  let used = 0
+  for (let index = messages.length - 1; index >= 1; index -= 1) {
+    const message = messages[index]
+    if (message === undefined) continue
+    const cost = estimateMessagesTokens([message])
+    if (used + cost > budget && start < messages.length) break
+    used += cost
+    start = index
+  }
+  while (start > 1 && messages[start]?.role === 'tool') start -= 1
+  while (start < messages.length && messages[start]?.role === 'system') start += 1
+  return messages.slice(start)
 }
 
 /** Decide whether the history is close enough to the ceiling; splice when it is. */

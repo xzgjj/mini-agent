@@ -16,7 +16,7 @@
     "src/cli/print.ts#runPrint": 12,
     "src/cli/print.ts#runPrint.onEvent": 11,
     "src/cli/repl.ts#runRepl": 12,
-    "src/cli/rpc.ts#runRpc.handle": 48,
+    "src/cli/rpc.ts#runRpc.handle": 46,
     "src/events.ts#decodeEvent": 44,
     "src/generic.ts#GenericAgent.send": 20,
     "src/mcp/client.ts#renderBlock": 14,

@@ -74,6 +74,25 @@ test('permission=ask 且无交互 → 明确拒绝而不是挂起', async () => 
   )
 })
 
+test('审批等待可被回合 signal 打断，迟到批准不写文件', async () => {
+  const cwd = await workspace()
+  const controller = new AbortController()
+  let late: ((value: boolean) => void) | undefined
+  const pending = executeTool(
+    'write',
+    JSON.stringify({ path: 'late.txt', content: 'x' }),
+    context(cwd, {
+      permission: 'ask',
+      signal: controller.signal,
+      confirm: () => new Promise<boolean>(resolve => { late = resolve }),
+    }),
+  )
+  controller.abort(new RuntimeError('CANCELED', 'turn canceled'))
+  await assert.rejects(pending, (error: unknown) => error instanceof RuntimeError && error.code === 'CANCELED')
+  late?.(true)
+  await assert.rejects(readFile(join(cwd, 'late.txt'), 'utf8'))
+})
+
 test('bash 返回退出码与输出；非法 timeout 被拒', async () => {
   const cwd = await workspace()
   const result = await executeTool('bash', JSON.stringify({ command: 'node -e "console.log(42)"', timeout: BASH_DEFAULT_TIMEOUT_MS }), context(cwd))

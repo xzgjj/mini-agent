@@ -5,8 +5,11 @@
  * to the model as tool results instead of killing the turn; transport/auth
  * failures abort the turn and surface through `RuntimeError`.
  */
+import { COMPACT_RATIO, estimateMessagesTokens } from './compact.ts'
 import { TURN_TIMEOUT_MS } from './limits.ts'
 import { RuntimeError, toRuntimeError } from './errors.ts'
+import { pruneToolResults } from './prune.ts'
+import { RepeatGuard, repeatReminderMessage, repeatStopMessage, type RepeatReminder } from './repeat-guard.ts'
 import { executeTool } from './tools.ts'
 import type { ToolRuntime } from './tool-runtime.ts'
 import type {
@@ -37,6 +40,7 @@ export type LoopEvent =
     }
   | { type: 'tool-start'; call: ToolCall }
   | { type: 'tool-end'; call: ToolCall; content: string; isError: boolean }
+  | { type: 'loop-reminder'; level: number; tool: string; count: number; text: string }
   | { type: 'usage'; usage: Usage }
   | { type: 'done'; result: ProviderResult }
 
@@ -52,8 +56,19 @@ interface LoopOptions {
   timeoutMs?: number
   /** Hard cap on model steps in one turn. */
   maxSteps?: number
-  /** Consecutive identical tool calls tolerated before aborting the turn. */
-  repeatLimit?: number
+  /** Identical-call count that stops a read-only poll or a mutating call. */
+  repeatStop?: number
+  /** Context ceiling used for pre-request tool-result pruning. */
+  contextWindow?: number
+  /**
+   * Compact after the provider reports `CONTEXT`; return true only when the
+   * history actually shrank. Called at most once per turn.
+   */
+  onContextOverflow?: () => Promise<boolean>
+  /** Apply the spill policy to one finished tool result. */
+  spill?: (execution: { content: string; isError: boolean }, call: ToolCall) => Promise<{ content: string; isError: boolean }>
+  /** Read-only lookup; defaults to the built-in `read` only. */
+  isReadOnly?: (name: string) => boolean
   /**
    * Interception seam: rewrites every frame before `onEvent` sees it, `null`
    * drops it. Used for masking, filtering and frame accounting (see
@@ -64,7 +79,7 @@ interface LoopOptions {
 }
 
 const DEFAULT_MAX_STEPS = 64
-const DEFAULT_REPEAT_LIMIT = 5
+const DEFAULT_REPEAT_STOP = 8
 
 interface LoopResult {
   messages: ChatMessage[]
@@ -88,15 +103,54 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   let text = ''
   let steps = 0
   let toolCalls = 0
-  let lastCallKey = ''
-  let repeated = 0
+  let overflowTried = false
+  const repeat = new RepeatGuard()
+  /** Calls dispatched to a tool, for the interrupted-outcome distinction. */
+  const started = new Set<string>()
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS
-  const repeatLimit = options.repeatLimit ?? DEFAULT_REPEAT_LIMIT
+  const repeatStop = options.repeatStop ?? DEFAULT_REPEAT_STOP
 
   /** The one place a frame leaves the loop: intercept, then the consumer. */
   const emit = (event: LoopEvent): void => {
     const next = options.intercept === undefined ? event : options.intercept(event)
     if (next !== null) options.onEvent?.(next)
+  }
+
+  /**
+   * A copy with oversized tool bodies pruned. Only the request uses it; the
+   * transcript keeps the originals so the model can re-read them and the log
+   * stays complete.
+   */
+  const requestMessages = (): readonly ChatMessage[] => {
+    const window = options.contextWindow ?? 0
+    if (window <= 0) return options.messages
+    if (estimateMessagesTokens(options.messages) < Math.floor(window * COMPACT_RATIO)) return options.messages
+    return pruneToolResults(options.messages)
+  }
+
+  const streamStep = async (markFirstToken: () => void): Promise<ProviderResult> => {
+    for (;;) {
+      try {
+        return await options.provider.stream(
+          requestMessages(),
+          resolveTools(options.tools),
+          {
+            onEvent: (event: StreamEvent) => {
+              if (event.type === 'text-delta' || event.type === 'reasoning-delta') {
+                markFirstToken()
+                emit(event)
+              }
+            },
+          },
+          controller.signal,
+        )
+      } catch (error) {
+        const runtimeError = toRuntimeError(error)
+        if (runtimeError.code !== 'CONTEXT' || overflowTried || options.onContextOverflow === undefined) throw runtimeError
+        overflowTried = true
+        if (!await options.onContextOverflow()) throw runtimeError
+      }
+    }
   }
 
   try {
@@ -106,19 +160,9 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       const stepStartedAt = Date.now()
       let firstTokenAt: number | null = null
       emit({ type: 'step', step: steps, at: stepStartedAt })
-      const result = await options.provider.stream(
-        options.messages,
-        resolveTools(options.tools),
-        {
-          onEvent: (event: StreamEvent) => {
-            if (event.type === 'text-delta' || event.type === 'reasoning-delta') {
-              if (firstTokenAt === null) firstTokenAt = Date.now()
-              emit(event)
-            }
-          },
-        },
-        controller.signal,
-      )
+      const result = await streamStep(() => {
+        if (firstTokenAt === null) firstTokenAt = Date.now()
+      })
       accumulate(usage, result.usage)
       // Per-step usage and timing are what the stats/trajectory views fold; the
       // turn total stays on `usage` below for the existing consumers.
@@ -149,25 +193,42 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       }
 
       let loopBroken: RuntimeError | undefined
+      const reminders: RepeatReminder[] = []
       for (const call of calls) {
         toolCalls += 1
-        const key = `${call.name}\u0000${call.arguments}`
-        if (key === lastCallKey) repeated += 1
-        else {
-          lastCallKey = key
-          repeated = 1
-        }
-        const overLimit = repeated >= repeatLimit
-        if (overLimit && loopBroken === undefined) {
-          loopBroken = new RuntimeError('TOOL', `repeated identical tool call ${String(call.name)} ${String(repeatLimit)} times`)
-        }
+        const observation = repeat.observe(call)
+        const readOnly = options.isReadOnly?.(call.name) ?? call.name === 'read'
         emit({ type: 'tool-start', call })
-        const execution = repeated > 1 || loopBroken !== undefined
-          ? { content: 'ERROR LOOP: repeated identical tool call; change strategy or arguments', isError: true }
-          : await runTool(call, { ...options.toolContext, signal: controller.signal }, options.toolRuntime)
+
+        let execution: { content: string; isError: boolean }
+        if (loopBroken !== undefined) {
+          execution = { content: 'ERROR LOOP: turn aborted after a repeated call', isError: true }
+        } else if (observation.count >= repeatStop && !readOnly) {
+          execution = { content: repeatStopMessage(call.name, observation.count, 'side-effect'), isError: true }
+          loopBroken = new RuntimeError('TOOL', execution.content)
+        } else {
+          started.add(call.id)
+          execution = await runTool(call, { ...options.toolContext, signal: controller.signal }, options.toolRuntime)
+          if (options.spill !== undefined) execution = await options.spill(execution, call)
+          if (readOnly && repeat.noteResult(execution.content) && observation.count >= repeatStop) {
+            execution = { content: repeatStopMessage(call.name, observation.count, 'same-result'), isError: true }
+            loopBroken = new RuntimeError('TOOL', execution.content)
+          }
+        }
+
         // Always answer every tool_call: an orphaned call makes the next request a 400.
         options.messages.push({ role: 'tool', content: execution.content, toolCallId: call.id })
         emit({ type: 'tool-end', call, content: execution.content, isError: execution.isError })
+        started.delete(call.id)
+        if (observation.reminder !== undefined) reminders.push(observation.reminder)
+      }
+
+      if (reminders.length > 0) {
+        const content = repeatReminderMessage(reminders)
+        options.messages.push({ role: 'user', content })
+        for (const reminder of reminders) {
+          emit({ type: 'loop-reminder', level: reminder.level, tool: reminder.tool, count: reminder.count, text: reminder.text })
+        }
       }
       if (loopBroken !== undefined) throw loopBroken
     }
@@ -176,7 +237,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     // orphaned tool_call. Answer it here so the conversation stays replayable;
     // otherwise the next prompt is rejected with HTTP 400.
     const runtimeError = toRuntimeError(error)
-    closeOpenToolCalls(options.messages, runtimeError.code, runtimeError.message)
+    closeOpenToolCalls(options.messages, runtimeError.code, runtimeError.message, started)
     throw runtimeError
   } finally {
     clearTimeout(timer)

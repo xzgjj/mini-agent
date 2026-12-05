@@ -238,6 +238,57 @@ test('流式回复 → 会话落盘 → 工具审批 → 工具执行', async ()
   await client.request('shutdown')
 })
 
+test('审批卡片等待中 cancel：关闭卡片，下一 prompt 不被 BUSY 拒绝', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-approval-cancel-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-approval-cancel-cwd-'))
+  dirs.push(home, workspace)
+
+  const baseUrl = await serve((request, res) => {
+    if (request === 1) {
+      sse(res, [
+        { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_wait', type: 'function', function: { name: 'write', arguments: '' } }] } }] },
+        { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{"path":"blocked.txt","content":"x"}' } }] }, finish_reason: 'tool_calls' }] },
+      ])
+      return
+    }
+    sse(res, textTurn('恢复'))
+  })
+
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'deepseek',
+      DSH_MIN_MODEL: 'test-model',
+      DSH_MIN_BASE_URL: baseUrl,
+      DSH_MIN_PERMISSION: 'ask',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  children.push(child)
+  const client = new Client(child)
+  await client.request('initialize', { permission: 'ask', newSession: true })
+
+  const first = client.request('prompt', { message: '写文件' })
+  const firstSettled = first.then(() => undefined, (error: unknown) => error)
+  const permission = await client.waitEvent(event => event.type === 'permission-request')
+  assert.equal(permission.tool, 'write')
+  await client.request('cancel')
+  const firstError = await firstSettled
+  assert.match(String(firstError), /CANCELED|取消|canceled/i)
+  const canceled = await client.waitEvent(event => event.type === 'permission-canceled')
+  assert.equal(canceled.requestId, permission.requestId)
+  await client.waitEvent(event => event.type === 'turn-error')
+
+  const second = await client.request('prompt', { message: '继续' })
+  assert.equal(second.text, '恢复')
+  await assert.rejects(readFile(join(workspace, 'blocked.txt'), 'utf8'))
+  await client.request('shutdown')
+})
+
 test('plan 模式 → exit_plan_mode 审批 → 切到 acceptEdits 并继续', async () => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-plan-'))
   const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-plan-cwd-'))
