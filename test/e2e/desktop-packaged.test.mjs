@@ -19,12 +19,12 @@ const EXE = resolve(ROOT, 'release', 'win-unpacked', 'mini-agent.exe')
 const READY = process.env.DESKTOP_E2E_PACKAGED === '1' && existsSync(EXE)
 
 /** 一次性 SSE provider：每回合回答「收到」。 */
-async function providerServer() {
+async function providerServer(reply = '收到') {
   const server = createServer((request, response) => {
     request.on('data', () => {})
     request.on('end', () => {
       response.writeHead(200, { 'content-type': 'text/event-stream' })
-      response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '收到' } }] })}\n\n`)
+      response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: reply } }] })}\n\n`)
       response.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`)
       response.end('data: [DONE]\n\n')
     })
@@ -81,6 +81,28 @@ describe('打包版复制入口', { skip: !READY && '需先打包并设置 DESKT
       assert.equal(selection.ui.copy.selectLabel, '已复制')
       assert.equal(selection.clipboard, '收到')
       assert.equal(selection.ui.error, '')
+    } finally {
+      server.close()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('exe 里回答按 Markdown 渲染：标题、表格、代码卡与语法着色都在', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-packaged-md-'))
+    const markdown = ['## 成都天气', '', '- 白天 12℃', '', '| 日期 | 天气 |', '| --- | --- |', '| 12/6 | 多云 |', '', '```python', 'print("hi")', '```'].join('\n')
+    const { server, baseUrl } = await providerServer(markdown)
+    try {
+      const result = parse(await runSmoke({ DESKTOP_SMOKE_MARKDOWN: '1' }, home, baseUrl))
+      const md = result.ui.markdown
+      assert.equal(md.heading, '成都天气', JSON.stringify(md))
+      assert.equal(md.items, '1')
+      assert.equal(md.heads, '2')
+      assert.equal(md.cell, '12/6')
+      assert.equal(md.lang, 'python')
+      assert.ok(Number(md.tokens) > 0, `定稿后应有语法着色：${md.tokens}`)
+      assert.equal(md.rawStars, 'false')
+      assert.equal(result.clipboard, 'print("hi")')
+      assert.equal(result.ui.error, '')
     } finally {
       server.close()
       await rm(home, { recursive: true, force: true })
