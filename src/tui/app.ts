@@ -539,7 +539,7 @@ class TuiApp {
 
   /** One-line context budget: effective window, configured cap, live estimate. */
   private contextLine(): string {
-    const modelMax = modelWindow(this.model.provider, this.model.model)
+    const modelMax = modelWindow(this.model.provider, this.model.model, this.context.config.providers)
     const used = this.contextUsed()
     const percent = this.contextWindow <= 0 ? 0 : Math.round((used / this.contextWindow) * 100)
     const cap = modelMax === null ? '模型未知' : `模型上限 ${formatTokens(modelMax)}`
@@ -774,7 +774,7 @@ class TuiApp {
   }
 
   private openModelMenu(): void {
-    const choices = modelChoices()
+    const choices = modelChoices(this.context.config.providers)
     const index = Math.max(0, choices.findIndex(choice => choice.provider === this.model.provider && choice.model === this.model.model))
     this.menu = { choices, index }
     this.paint()
@@ -785,22 +785,22 @@ class TuiApp {
     if (value.includes('/')) {
       const [provider, ...rest] = value.split('/')
       const model = rest.join('/')
-      const preset = modelChoices().find(choice => choice.provider === provider && choice.model === model)
+      const preset = modelChoices(this.context.config.providers).find(choice => choice.provider === provider && choice.model === model)
       await this.applyModel({
         provider: provider ?? '',
         model,
         modelLabel: preset?.modelLabel ?? model,
         baseUrl: preset?.baseUrl ?? this.model.baseUrl,
-        contextWindow: preset?.contextWindow ?? modelWindow(provider ?? '', model),
-        maxTokens: preset?.maxTokens ?? modelMaxTokens(provider ?? '', model),
+        contextWindow: preset?.contextWindow ?? modelWindow(provider ?? '', model, this.context.config.providers),
+        maxTokens: preset?.maxTokens ?? modelMaxTokens(provider ?? '', model, this.context.config.providers),
         label: value,
       })
     } else {
       await this.applyModel({
         ...this.model,
         modelLabel: value,
-        contextWindow: modelWindow(this.model.provider, value),
-        maxTokens: modelMaxTokens(this.model.provider, value),
+        contextWindow: modelWindow(this.model.provider, value, this.context.config.providers),
+        maxTokens: modelMaxTokens(this.model.provider, value, this.context.config.providers),
         label: value,
       })
     }
@@ -1006,3 +1006,4 @@ function nextIndex(text: string, index: number): number {
   }
   return index + 1
 }
+

@@ -156,11 +156,11 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   }
 
   const setModel = async (value: string): Promise<{ model: ModelConfig; contextWindow: number; contextWindowLimit: number }> => {
-    const choice = modelChoices().find(row => row.label === value || `${row.provider}/${row.model}` === value)
+    const ctx = needContext()
+    const choice = modelChoices(ctx.config.providers).find(row => row.label === value || `${row.provider}/${row.model}` === value)
     if (choice === undefined) throw new RuntimeError('CONFIG', `unknown model "${value}"`)
     const apiKey = await apiKeyFor(choice.provider, context?.cwd)
     if (apiKey === '') throw new RuntimeError('AUTH', `no API key for ${choice.provider}`)
-    const ctx = needContext()
     await saveModel({ provider: choice.provider, model: choice.model, baseUrl: choice.baseUrl })
     ctx.config = {
       ...ctx.config,
@@ -194,7 +194,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     ctx.config = {
       ...ctx.config,
       contextWindowLimit: limit,
-      contextWindow: effectiveContextWindow(limit, modelChoices().find(row => row.provider === ctx.config.model.provider && row.model === ctx.config.model.model)?.contextWindow ?? null),
+      contextWindow: effectiveContextWindow(limit, modelChoices(ctx.config.providers).find(row => row.provider === ctx.config.model.provider && row.model === ctx.config.model.model)?.contextWindow ?? null),
     } satisfies ResolvedConfig
     emitConfig()
     return { contextWindow: ctx.config.contextWindow, contextWindowLimit: ctx.config.contextWindowLimit }

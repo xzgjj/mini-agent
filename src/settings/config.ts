@@ -13,8 +13,12 @@ import { RuntimeError } from '../runtime/errors.ts'
 import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
 import type { PermissionMode } from '../runtime/types.ts'
 import { credentialRef, resolveCredential } from './credentials.ts'
+import { BUILTIN_PROVIDERS, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, customProvider, isBuiltin, mergeProviders } from './catalog.ts'
+import type { CustomProviderConfig, ModelPreset, ProviderPreset } from './catalog.ts'
 import { resolveWebConfig } from './web.ts'
 import type { ResolvedWebConfig, WebFileConfig } from './web.ts'
+
+export { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS }
 
 export interface ModelConfig {
   provider: string
@@ -54,6 +58,8 @@ interface FileConfig {
   reasoningEffort?: ReasoningEffort
   /** Web search/fetch providers and tool limits (DSH `web.*` schema). */
   web?: WebFileConfig
+  /** Custom model providers, DSH's "自定义模型 API" equivalent. */
+  providers?: Record<string, CustomProviderConfig>
   mcpServers?: Record<string, Partial<McpServerConfig>>
   cliTools?: Record<string, Partial<CliToolConfig>>
 }
@@ -75,45 +81,13 @@ export interface ResolvedConfig {
   /** Effective output cap: min(config, model max). */
   maxTokens: number
   reasoningEffort: ReasoningEffort
+  /** Merged catalogue: built-ins plus `providers.<id>` from config.json. */
+  providers: Providers
   /** Web providers and tool limits after defaults and validation. */
   web: ResolvedWebConfig
   mcpServers: Readonly<Record<string, McpServerConfig>>
   cliTools: Readonly<Record<string, CliToolConfig>>
 }
-
-/** One model preset with the vendor's context and output ceiling. */
-interface ModelPreset {
-  name: string
-  label: string
-  contextWindow: number
-  maxTokens: number
-}
-
-/** Provider presets; DeepSeek V4.1 Flash is the current default. */
-export const PROVIDERS: Readonly<Record<string, { baseUrl: string; model: string; models: readonly ModelPreset[] }>> = {
-  deepseek: {
-    baseUrl: 'https://api.deepseek.com',
-    model: 'deepseek-flash',
-    models: [
-      { name: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash', contextWindow: 1_000_000, maxTokens: 256_000 },
-      { name: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro', contextWindow: 1_000_000, maxTokens: 256_000 },
-    ],
-  },
-  openai: {
-    baseUrl: 'https://api.openai.com',
-    model: 'gpt-4o-mini',
-    models: [
-      { name: 'gpt-4o-mini', label: 'GPT-4o mini', contextWindow: 128_000, maxTokens: 16_384 },
-      { name: 'gpt-4o', label: 'GPT-4o', contextWindow: 128_000, maxTokens: 16_384 },
-    ],
-  },
-}
-
-/** Default cap the user asked for; a smaller model limit overrides it. */
-export const DEFAULT_CONTEXT_WINDOW = 1_000_000
-
-/** Output budget aligned with the DSH DeepSeek adapter default. */
-export const DEFAULT_MAX_TOKENS = 256_000
 
 /** DSH's current desktop default; `off` and `high` remain selectable. */
 const DEFAULT_REASONING_EFFORT: ReasoningEffort = 'max'
@@ -131,22 +105,25 @@ export function effectiveMaxTokens(configured: number, modelMax: number | null):
 }
 
 /** Vendor ceiling for one model, or null for custom/unknown models. */
-export function modelWindow(provider: string, model: string): number | null {
-  return presetFor(provider, model)?.contextWindow ?? null
+export function modelWindow(provider: string, model: string, providers: Providers = BUILTIN_PROVIDERS): number | null {
+  return presetFor(provider, model, providers)?.contextWindow ?? null
 }
 
 /** Per-request output ceiling for one model, or null for unknown models. */
-export function modelMaxTokens(provider: string, model: string): number | null {
-  return presetFor(provider, model)?.maxTokens ?? null
+export function modelMaxTokens(provider: string, model: string, providers: Providers = BUILTIN_PROVIDERS): number | null {
+  return presetFor(provider, model, providers)?.maxTokens ?? null
 }
 
 /** Display label for one catalog row; custom ids are shown as-is. */
-export function modelLabel(provider: string, model: string): string {
-  return presetFor(provider, model)?.label ?? model
+export function modelLabel(provider: string, model: string, providers: Providers = BUILTIN_PROVIDERS): string {
+  return presetFor(provider, model, providers)?.label ?? model
 }
 
-function presetFor(provider: string, model: string): ModelPreset | undefined {
-  return PROVIDERS[provider]?.models.find(entry => entry.name === model)
+/** The merged catalogue (built-ins + `providers.<id>`). */
+export type Providers = Readonly<Record<string, ProviderPreset>>
+
+function presetFor(provider: string, model: string, providers: Providers): ModelPreset | undefined {
+  return providers[provider]?.models.find(entry => entry.id === model)
 }
 
 /** One row of the `/model` picker; ordered provider-major like `model list`. */
@@ -160,19 +137,20 @@ export interface ModelChoice {
   label: string
 }
 
-/** Preset catalogue for the TUI picker and `model list`. */
-export function modelChoices(): ModelChoice[] {
+/** Preset catalogue for the TUI picker and `model list`; custom providers included. */
+export function modelChoices(providers: Providers = BUILTIN_PROVIDERS): ModelChoice[] {
   const rows: ModelChoice[] = []
-  for (const [provider, preset] of Object.entries(PROVIDERS)) {
-    for (const model of preset.models) {
+  for (const [provider, preset] of Object.entries(providers)) {
+    const models = preset.models.length > 0 ? preset.models : [{ id: preset.defaultModel, label: preset.defaultModel, contextWindow: DEFAULT_CONTEXT_WINDOW, maxTokens: DEFAULT_MAX_TOKENS }]
+    for (const model of models) {
       rows.push({
         provider,
-        model: model.name,
+        model: model.id,
         modelLabel: model.label,
-        baseUrl: preset.baseUrl,
+        baseUrl: preset.baseURL,
         contextWindow: model.contextWindow,
         maxTokens: model.maxTokens,
-        label: `${provider}/${model.name}`,
+        label: `${provider}/${model.id}`,
       })
     }
   }
@@ -215,10 +193,11 @@ export async function loadConfig(overrides: {
   reasoningEffort?: ReasoningEffort
 } = {}): Promise<ResolvedConfig> {
   const file = await readFileConfig()
+  const providers = mergeProviders(file.providers)
   const provider = overrides.provider ?? file.model?.provider ?? process.env['DSH_MIN_PROVIDER'] ?? 'deepseek'
-  const preset = PROVIDERS[provider]
-  const model = overrides.model ?? file.model?.model ?? process.env['DSH_MIN_MODEL'] ?? preset?.model
-  const baseUrl = overrides.baseUrl ?? file.model?.baseUrl ?? process.env['DSH_MIN_BASE_URL'] ?? preset?.baseUrl
+  const preset = providers[provider]
+  const model = overrides.model ?? file.model?.model ?? process.env['DSH_MIN_MODEL'] ?? preset?.defaultModel
+  const baseUrl = overrides.baseUrl ?? file.model?.baseUrl ?? process.env['DSH_MIN_BASE_URL'] ?? preset?.baseURL
   if (model === undefined) throw new RuntimeError('CONFIG', `unknown provider "${provider}": pass --model or set model in config`)
   if (baseUrl === undefined) throw new RuntimeError('CONFIG', `unknown provider "${provider}": pass --base-url`)
   const permission = normalizePermission(
@@ -235,15 +214,16 @@ export async function loadConfig(overrides: {
   return {
     home: homeDir(),
     model: { provider, baseUrl, model },
-    modelLabel: modelLabel(provider, model),
+    modelLabel: modelLabel(provider, model, providers),
     permission,
     apiKey: await resolveApiKey(provider),
     theme: file.theme ?? 'dsh',
     contextWindowLimit,
-    contextWindow: effectiveContextWindow(contextWindowLimit, modelWindow(provider, model)),
+    contextWindow: effectiveContextWindow(contextWindowLimit, modelWindow(provider, model, providers)),
     maxTokensLimit,
-    maxTokens: effectiveMaxTokens(maxTokensLimit, modelMaxTokens(provider, model)),
+    maxTokens: effectiveMaxTokens(maxTokensLimit, modelMaxTokens(provider, model, providers)),
     reasoningEffort,
+    providers,
     web: resolveWebConfig(file.web),
     mcpServers: parseMcpServers(file.mcpServers),
     cliTools: parseCliTools(file.cliTools),
@@ -330,6 +310,28 @@ export async function saveWebConfig(patch: WebFileConfig, home = homeDir()): Pro
   if (patch.deepseekApi !== undefined) merged.deepseekApi = { ...current.web?.deepseekApi, ...patch.deepseekApi }
   if (patch.official !== undefined) merged.official = { ...current.web?.official, ...patch.official }
   await writeConfig(home, { ...current, web: merged })
+}
+
+/** Persist one custom provider (DSH's "自定义模型 API"); built-ins stay code. */
+export async function saveProvider(entry: CustomProviderConfig & { id: string }, home = homeDir()): Promise<void> {
+  customProvider(entry.id, entry)
+  const current = await readFileConfig(home)
+  const providers = { ...current.providers }
+  const { id, ...rest } = entry
+  providers[id] = { ...providers[id], ...rest }
+  await writeConfig(home, { ...current, providers })
+}
+
+/** Remove one custom provider; its selection falls back to deepseek. */
+export async function removeProvider(id: string, home = homeDir()): Promise<void> {
+  if (isBuiltin(id)) throw new RuntimeError('CONFIG', `provider "${id}" is built in and cannot be removed`)
+  const current = await readFileConfig(home)
+  if (current.providers?.[id] === undefined) throw new RuntimeError('CONFIG', `provider "${id}" is not configured`)
+  const providers = { ...current.providers }
+  delete providers[id]
+  const next = { ...current, providers }
+  if (current.model?.provider === id) next.model = { ...current.model, provider: 'deepseek', model: undefined, baseUrl: undefined }
+  await writeConfig(home, next)
 }
 
 /** Parse and validate MCP entries; malformed config fails loudly, never half-works. */

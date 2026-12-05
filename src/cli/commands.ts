@@ -10,17 +10,20 @@ import { createToolRuntime } from '../runtime/tool-runtime.ts'
 import { SessionStore } from '../runtime/store.ts'
 import { createWebRuntime, createWebToolSource } from '../web/runtime.ts'
 import {
-  PROVIDERS,
   clearContextWindow,
   configPath,
   homeDir,
   loadConfig,
   modelChoices,
+  removeProvider,
   saveContextWindow,
   saveGeneration,
   saveModel,
+  saveProvider,
   saveWebConfig,
 } from '../settings/config.ts'
+import { mergeProviders } from '../settings/catalog.ts'
+import { describeModelState } from '../settings/model-state.ts'
 import type { ReasoningEffort } from '../settings/config.ts'
 import { resolveWebConfig } from '../settings/web.ts'
 import type { WebFileConfig } from '../settings/web.ts'
@@ -78,21 +81,32 @@ export async function sessionsCommand(parsed: ParsedArgs): Promise<number> {
   throw new RuntimeError('CONFIG', `unknown sessions action: ${action} (list|show|rm|new)`)
 }
 
-/** `model [show|list|set <provider/model|model>]` */
+/** `model [show|list|set <provider/model|model>|provider set|rm]` */
 export async function modelCommand(parsed: ParsedArgs): Promise<number> {
   const action = parsed.positionals[0] ?? 'show'
   if (action === 'list') {
-    for (const choice of modelChoices()) {
+    const config = await loadConfig()
+    const state = await describeModelState(config)
+    if (parsed.flags.has('json')) {
+      process.stdout.write(`${JSON.stringify(state, null, 2)}\n`)
+      return 0
+    }
+    for (const choice of modelChoices(config.providers)) {
       const window = choice.contextWindow === null ? 'unknown' : String(choice.contextWindow)
       const output = choice.maxTokens === null ? 'unknown' : String(choice.maxTokens)
+      const current = choice.provider === config.model.provider && choice.model === config.model.model ? '*' : ' '
       process.stdout.write(
-        `${choice.provider.padEnd(10)} ${choice.model.padEnd(20)} ${window.padEnd(9)} ${output.padEnd(9)} ${choice.modelLabel}\n`,
+        `${current} ${choice.provider.padEnd(10)} ${choice.model.padEnd(20)} ${window.padEnd(9)} ${output.padEnd(9)} ${choice.modelLabel}\n`,
       )
     }
     return 0
   }
+  if (action === 'provider') {
+    return await modelProviderCommand(parsed)
+  }
   if (action === 'show') {
     const config = await loadConfig()
+    const state = await describeModelState(config)
     const payload = {
       provider: config.model.provider,
       model: config.model.model,
@@ -105,9 +119,16 @@ export async function modelCommand(parsed: ParsedArgs): Promise<number> {
       maxTokens: config.maxTokens,
       reasoningEffort: config.reasoningEffort,
       configPath: configPath(),
+      providers: state.providers.map(provider => ({
+        id: provider.id,
+        configured: provider.configured,
+        apiKeyEnv: provider.apiKeyEnv,
+        custom: provider.custom,
+        current: provider.current,
+      })),
     }
     if (parsed.flags.has('json')) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
-    else for (const [key, value] of Object.entries(payload)) process.stdout.write(`${key.padEnd(18)} ${value}\n`)
+    else for (const [key, value] of Object.entries(payload)) process.stdout.write(`${key.padEnd(18)} ${typeof value === 'string' ? value : JSON.stringify(value)}\n`)
     return 0
   }
   if (action === 'set') {
@@ -118,7 +139,8 @@ export async function modelCommand(parsed: ParsedArgs): Promise<number> {
       const [provider, ...rest] = value.split('/')
       const model = rest.join('/')
       if (!provider || !model) throw new RuntimeError('CONFIG', 'model set needs provider/model')
-      await saveModel({ provider, model, baseUrl: PROVIDERS[provider]?.baseUrl ?? (await loadConfig()).model.baseUrl })
+      const config = await loadConfig()
+      await saveModel({ provider, model, baseUrl: config.providers[provider]?.baseURL ?? config.model.baseUrl })
       process.stdout.write(`已切换到 ${provider}/${model}\n`)
     } else {
       await saveModel({ model: value })
@@ -127,7 +149,44 @@ export async function modelCommand(parsed: ParsedArgs): Promise<number> {
     await applyGenerationFlags(flags)
     return 0
   }
-  throw new RuntimeError('CONFIG', `unknown model action: ${action} (show|list|set)`)
+  throw new RuntimeError('CONFIG', `unknown model action: ${action} (show|list|set|provider)`)
+}
+
+/** `model provider set|rm` — the custom-provider half of DSH's models page. */
+async function modelProviderCommand(parsed: ParsedArgs): Promise<number> {
+  const action = parsed.positionals[1]
+  if (action === 'set') {
+    const id = textFlag(parsed, 'id')
+    const baseURL = textFlag(parsed, 'base-url')
+    if (id === null || baseURL === null) throw new RuntimeError('CONFIG', 'model provider set needs --id and --base-url')
+    const models = (textFlag(parsed, 'models') ?? textFlag(parsed, 'model') ?? '')
+      .split(',')
+      .map(item => item.trim())
+      .filter(item => item !== '')
+    const label = textFlag(parsed, 'label')
+    const apiKeyEnv = textFlag(parsed, 'api-key-env')
+    if (models.length === 0) throw new RuntimeError('CONFIG', 'model provider set needs --model <id>[,<id>]')
+    const entry = {
+      id,
+      baseURL,
+      defaultModel: models[0],
+      models: models.map(model => ({ id: model })),
+      ...(label === null ? {} : { label }),
+      ...(apiKeyEnv === null ? {} : { apiKeyEnv }),
+    }
+    mergeProviders({ [id]: entry })
+    await saveProvider(entry)
+    process.stdout.write(`已保存提供方 ${id} (${baseURL})\n`)
+    return 0
+  }
+  if (action === 'rm') {
+    const id = textFlag(parsed, 'id')
+    if (id === null) throw new RuntimeError('CONFIG', 'model provider rm needs --id')
+    await removeProvider(id)
+    process.stdout.write(`已删除提供方 ${id}\n`)
+    return 0
+  }
+  throw new RuntimeError('CONFIG', `unknown model provider action: ${action} (set|rm)`)
 }
 
 /** `context [show|set <tokens>|reset]` — one manual context ceiling. */

@@ -219,3 +219,38 @@ it('web fetch 缺 url 是用法错误，web 未知动作退出 2', async () => {
     await rm(home, { recursive: true, force: true })
   }
 })
+
+it('model list --json 暴露检测状态；自定义 provider 可增删', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-model-'))
+  try {
+    const first = dsh(['model', 'list', '--json'], { DSH_MIN_HOME: home, DEEPSEEK_API_KEY: '' })
+    assert.equal(first.status, 0)
+    const payload = JSON.parse(first.stdout) as {
+      current: { provider: string; model: string }
+      providers: { id: string; custom: boolean; apiKeyEnv: string; models: { id: string }[] }[]
+    }
+    assert.deepEqual(payload.providers.map(provider => provider.id), ['deepseek', 'openai'])
+    assert.equal(payload.providers[0]?.apiKeyEnv, 'DEEPSEEK_API_KEY')
+    assert.equal(payload.current.provider, 'deepseek')
+
+    const added = dsh(['model', 'provider', 'set', '--id', 'moonshot', '--base-url', 'https://api.moonshot.cn/v1', '--model', 'kimi-k2'], { DSH_MIN_HOME: home })
+    assert.equal(added.status, 0)
+    const second = dsh(['model', 'list', '--json'], { DSH_MIN_HOME: home })
+    const after = JSON.parse(second.stdout) as { providers: { id: string; custom: boolean }[] }
+    assert.deepEqual(after.providers.find(provider => provider.id === 'moonshot'), {
+      id: 'moonshot', label: 'moonshot', apiKeyEnv: 'MOONSHOT_API_KEY', baseURL: 'https://api.moonshot.cn/v1',
+      configured: false, source: 'missing', writable: true, custom: true, current: false,
+      models: [{ id: 'kimi-k2', label: 'kimi-k2', contextWindow: 1_000_000, maxTokens: 256_000, current: false }],
+    })
+
+    const removed = dsh(['model', 'provider', 'rm', '--id', 'moonshot'], { DSH_MIN_HOME: home })
+    assert.equal(removed.status, 0)
+    const third = dsh(['model', 'list', '--json'], { DSH_MIN_HOME: home })
+    assert.deepEqual((JSON.parse(third.stdout) as { providers: { id: string }[] }).providers.map(provider => provider.id), ['deepseek', 'openai'])
+
+    const builtinRm = dsh(['model', 'provider', 'rm', '--id', 'deepseek'], { DSH_MIN_HOME: home })
+    assert.equal(builtinRm.status, 2)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})

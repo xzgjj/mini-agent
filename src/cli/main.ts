@@ -41,6 +41,7 @@ const HELP = `dsh-min — 零依赖终端 Agent（不装 DSH 也能跑）
 管理命令:
   sessions [list|show|rm|new]   会话
   model [show|list|set]         模型、上下文、输出与推理档位
+  model provider set|rm         自定义模型提供商（第三方 / 自建端点）
   context [show|set|reset]      手动上下文上限
   tools [--json]                工具源、健康状态与各权限可见工具
   web [status|search|fetch|set] 联网：提供方、来源数、DeepSeek Search API
