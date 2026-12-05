@@ -20,7 +20,7 @@
  * @throws {RuntimeError} only from `compactTranscript` callers that request a
  *         manual compaction; `runTurn` normalises everything into an outcome.
  */
-import { RETAIN_RATIO, buildCompactionMessages, compactedMessages, estimateMessagesTokens, selectRetainedTail, shouldCompact } from './compact.ts'
+import { COMPACT_RATIO, RETAIN_RATIO, buildCompactionMessages, compactedMessages, estimateMessagesTokens, selectRetainedTail, shouldCompact } from './compact.ts'
 import { RuntimeError, toRuntimeError } from './errors.ts'
 import { createEventPipe, type EventStage } from './event-pipe.ts'
 import type { ChatProvider } from './factory.ts'
@@ -154,7 +154,7 @@ export async function compactTranscript(request: {
   const response = await request.provider.stream(buildCompactionMessages(messages, target, focus), [], {}, request.signal)
   const summary = response.content.trim()
   if (summary === '') throw new RuntimeError('EMPTY', 'compaction produced an empty summary')
-  const retained = selectTail(messages, retainTokens)
+  const retained = selectRetainedTail(messages, retainTokens)
   const next = compactedMessages(messages[0]!, summary, retained)
   if (estimateMessagesTokens(next) >= before) {
     throw new RuntimeError('CONTEXT', 'compaction did not reduce the transcript')
@@ -164,31 +164,16 @@ export async function compactTranscript(request: {
   return { summary, retained }
 }
 
-/** Local wrapper so the boundary rule stays testable through this module. */
-function selectTail(messages: readonly ChatMessage[], budget: number): ChatMessage[] {
-  if (budget <= 0 || messages.length <= 1) return []
-  let start = messages.length
-  let used = 0
-  for (let index = messages.length - 1; index >= 1; index -= 1) {
-    const message = messages[index]
-    if (message === undefined) continue
-    const cost = estimateMessagesTokens([message])
-    if (used + cost > budget && start < messages.length) break
-    used += cost
-    start = index
-  }
-  while (start > 1 && messages[start]?.role === 'tool') start -= 1
-  while (start < messages.length && messages[start]?.role === 'system') start += 1
-  return messages.slice(start)
-}
-
 /** Decide whether the history is close enough to the ceiling; splice when it is. */
-async function compactIfNeeded(options: TurnOptions): Promise<void> {
+async function compactIfNeeded(options: TurnOptions): Promise<{ summary: string; retained: ChatMessage[] } | null> {
   const config = options.compaction
-  if (config === undefined || options.messages.length <= 1) return
+  if (config === undefined || options.messages.length <= 1) return null
   const used = estimateMessagesTokens(options.messages)
-  if (!shouldCompact(used, config.contextWindow)) return
-  await compactTranscript({
+  if (!shouldCompact(used, config.contextWindow)) return null
+  // 5a: pruning alone may bring the request under the threshold; then the
+  // summary call is unnecessary. `runLoop` applies the same pruned copy.
+  if (estimateMessagesTokens(pruneToolResults(options.messages)) < Math.floor(config.contextWindow * COMPACT_RATIO)) return null
+  return await compactTranscript({
     provider: options.provider,
     messages: options.messages,
     contextWindow: config.contextWindow,
