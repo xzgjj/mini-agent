@@ -65,9 +65,15 @@
           </div>
         </div>
 
-        <div class="chat-body">
+        <div class="chat-body" id="chat-body">
           <div class="chat-log" id="chat-log" role="log" aria-live="polite"></div>
           <div class="turn-rail-slot" id="turn-rail-slot"></div>
+          <div class="drop-overlay" id="drop-overlay" hidden>
+            <div class="drop-overlay-card">
+              <strong>松开即可添加附件</strong>
+              <span id="drop-overlay-hint">图片 ≤ 5 MB · 文本 ≤ 256 KB · 最多 20 个</span>
+            </div>
+          </div>
         </div>
 
         <div class="approval" id="approval" hidden>
@@ -88,7 +94,8 @@
               <div class="composer-menu-title" id="composer-menu-title"></div>
               <ul class="composer-menu-list" id="composer-menu-list"></ul>
             </div>
-            <textarea id="prompt" rows="3" placeholder="问 mini-agent，Enter 发送，Shift+Enter 换行"></textarea>
+            <ul class="attachment-strip" id="attachment-strip" hidden></ul>
+            <textarea id="prompt" rows="3" placeholder="问 mini-agent，Enter 发送，Shift+Enter 换行；文件可直接拖进来"></textarea>
             <div class="composer-toolbar">
               <button class="composer-chip" id="composer-permission" type="button" title="权限模式（打开设置）">ask</button>
               <span class="composer-hint" id="composer-hint">Shift+Enter 换行 · Esc 停止</span>
@@ -139,15 +146,10 @@
           <section class="settings-page" data-page="general" hidden>
             <h3>通用</h3>
             <div class="kv"><span>版本</span><strong id="drawer-version">mini-agent</strong></div>
-            <div class="kv"><span>凭据</span><span class="muted">与 CLI / TUI 共用一份，不创建第二份</span></div>
-            <h4>快捷键</h4>
-            <ul class="key-list">
-              <li><kbd>Enter</kbd><span>发送</span></li>
-              <li><kbd>Shift</kbd> + <kbd>Enter</kbd><span>换行</span></li>
-              <li><kbd>Esc</kbd><span>停止本轮 / 关闭浮层</span></li>
-              <li><kbd>Ctrl</kbd> + <kbd>I</kbd><span>检查器（轨迹）</span></li>
-              <li><kbd>Ctrl</kbd> + <kbd>,</kbd><span>打开设置</span></li>
-            </ul>
+            <div class="credential-block">
+              <span class="credential-label">凭据</span>
+              <p class="hint" id="general-credential">与 CLI / TUI 共用：环境变量 → <code>$DSH_HOME/.credentials.yaml</code>（默认 <code>~/.dsh</code>）→ 项目 <code>.env</code></p>
+            </div>
           </section>
 
           <section class="settings-page" data-page="models" hidden>
@@ -162,6 +164,7 @@
               <span>切换</span>
               <select id="model-select"></select>
             </label>
+            <p class="hint" id="model-empty" hidden>还没有可切换的模型：先在「登录」里配置凭据，或添加一个模型提供商。</p>
             <button class="secondary-btn" id="save-model" type="button">应用模型</button>
             <div class="kv">
               <span>上下文窗口</span>
@@ -290,6 +293,9 @@
   <script src="completion.cjs"></script>
   <script src="composer-model.cjs"></script>
   <script src="settings-nav.cjs"></script>
+  <script src="settings-model.cjs"></script>
+  <script src="attachment-model.cjs"></script>
+  <script src="attachment-ui.cjs"></script>
   <script src="markdown.cjs"></script>
   <script src="copy-model.cjs"></script>
   <script src="copy-ui.cjs"></script>

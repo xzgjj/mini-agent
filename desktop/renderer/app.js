@@ -16,6 +16,9 @@ const ProcessCardUI = window.ProcessCardUI
 const MiniMarkdown = window.MiniMarkdown
 const ComposerModel = window.ComposerModel
 const SettingsNav = window.SettingsNav
+const SettingsModel = window.SettingsModel
+const AttachmentModel = window.AttachmentModel
+const AttachmentUI = window.AttachmentUI
 const $ = id => document.getElementById(id)
 
 let state = Chat.emptyState()
@@ -59,6 +62,7 @@ function boot() {
   window.CopyUI.mount({ log: $('chat-log'), write: copyText })
   bindChrome()
   bindComposer()
+  mountAttachments()
   bindSettings()
   api.agent.onEvent(onAgentEvent)
   api.app.onTheme(() => updateTheme())
@@ -129,6 +133,8 @@ function initState(init, permission) {
 
 function applyInit(init, permission) {
   state = initState(init, permission)
+  // 附件属于当前草稿，换会话不把它带过去。
+  clearAttachments()
   const key = activeKey()
   if (key !== null) sessionStates.set(key, state)
   setLive('live')
@@ -407,7 +413,7 @@ function setLive(kind) {
 async function sendPrompt() {
   const input = $('prompt')
   const text = input.value.trim()
-  if (text === '' || state.busy) return
+  if ((text === '' && attachments.length === 0) || state.busy) return
   const command = text.startsWith('/') ? text.split(/\s+/u)[0] : ''
   if (command !== '' && Completion.SLASH_COMMANDS.some(item => item.name === command)) {
     closeCompletion()
@@ -416,16 +422,19 @@ async function sendPrompt() {
     await executeSlash(text)
     return
   }
+  const outgoing = await composeOutgoing(text)
+  const shown = draftWithAttachmentNote(text)
   input.value = ''
   autoGrow()
   closeCompletion()
+  clearAttachments()
   state.lastError = null
-  state.messages = [...state.messages, { id: `u${String(Date.now())}`, role: 'user', text }]
+  state.messages = [...state.messages, { id: `u${String(Date.now())}`, role: 'user', text: shown }]
   state.busy = true
   refreshRail()
   render()
   try {
-    await api.agent.prompt(text, state.session)
+    await api.agent.prompt(outgoing, state.session)
   } catch (error) {
     state.busy = false
     if (state.lastError === null) pushSystem(`发送失败：${errorText(error)}`, 'danger')
@@ -986,6 +995,12 @@ function traceBlock(label, text, kind) {
   return block
 }
 
+/**
+ * 删除要连点两次：第一次变成「确认删除？」，3 秒内再点才真删。
+ * 目标换成别人时只移动确认态，不会误删；整行重画时清零。
+ */
+let pendingDelete = { id: '', at: 0 }
+
 async function refreshSettings() {
   try {
     settings = await api.app.settings()
@@ -1027,6 +1042,8 @@ function renderModelSettings(model) {
     ? `${formatWindow(current.contextWindow)} · 输出 ${formatWindow(current.maxTokens)}`
     : '—'
 
+  // 行会被整批换掉，旧的「确认删除？」状态不能跟着新按钮走。
+  pendingDelete = { id: '', at: 0 }
   $('provider-list').replaceChildren(...providers.map(providerRow))
   fillLoginSelect(providers, current.provider)
   fillModelSelect(providers, current)
@@ -1055,12 +1072,12 @@ function fillLoginSelect(providers, currentProvider) {
 
 function fillModelSelect(providers, current) {
   const select = $('model-select')
-  const rows = providers.flatMap(provider => (provider.models ?? []).map(item => option(
-    `${provider.id}/${item.id}`,
-    `${provider.label} / ${item.label}${item.current ? '（当前）' : ''}`
-  )))
-  select.replaceChildren(...rows)
-  if (typeof current.model === 'string') select.value = `${current.provider}/${current.model}`
+  // 只列「已配置凭据」的模型：选到跑不通的模型等于白切一次。
+  const { models, selected } = SettingsModel.switchableModels(providers, current)
+  select.replaceChildren(...models.map(item => option(item.value, item.label)))
+  select.value = selected
+  select.disabled = models.length === 0
+  $('model-empty').hidden = models.length > 0
 }
 
 function formatWindow(tokens) {
@@ -1087,21 +1104,49 @@ function providerRow(provider) {
   meta.textContent = `${provider.id} · ${provider.apiKeyEnv} · ${status}${provider.current ? ' · 当前' : ''}`
   text.append(name, meta)
   row.append(dot, text)
+
+  const actions = document.createElement('div')
+  actions.className = 'provider-actions'
   const edit = document.createElement('button')
   edit.type = 'button'
   edit.className = 'mini-btn'
   edit.textContent = '编辑'
   edit.addEventListener('click', () => openProviderDialog(provider))
-  row.append(edit)
-  if (provider.custom === true) {
-    const remove = document.createElement('button')
-    remove.type = 'button'
-    remove.className = 'mini-btn danger'
-    remove.textContent = '删除'
-    remove.addEventListener('click', () => void removeProvider(provider.id))
-    row.append(remove)
+  actions.append(edit)
+
+  const remove = document.createElement('button')
+  remove.type = 'button'
+  remove.className = 'mini-btn danger'
+  remove.textContent = '删除'
+  if (SettingsModel.removable(provider)) {
+    remove.addEventListener('click', () => void confirmRemoveProvider(provider, remove))
+  } else {
+    remove.disabled = true
+    remove.title = '内置提供商不可删除，可在「登录」里清空凭据'
   }
+  actions.append(remove)
+  row.append(actions)
   return row
+}
+
+async function confirmRemoveProvider(provider, button) {
+  const decision = SettingsModel.nextConfirm(pendingDelete, provider.id)
+  pendingDelete = { id: decision.id, at: decision.at }
+  if (!decision.confirmed) {
+    button.textContent = '确认删除？'
+    button.classList.add('is-confirming')
+    globalThis.setTimeout(() => {
+      if (pendingDelete.id !== provider.id) return
+      pendingDelete = { id: '', at: 0 }
+      if (button.isConnected) {
+        button.textContent = '删除'
+        button.classList.remove('is-confirming')
+      }
+    }, SettingsModel.CONFIRM_MS)
+    return
+  }
+  pendingDelete = { id: '', at: 0 }
+  await removeProvider(provider.id)
 }
 
 function renderWebSettings(web) {
@@ -1346,6 +1391,89 @@ function bindComposer() {
     refreshCompletion()
   })
   input.addEventListener('click', () => refreshCompletion())
+}
+
+/** 当前草稿上的附件；发送或换会话就清空。 */
+let attachments = []
+let attachmentUI = null
+
+function mountAttachments() {
+  attachmentUI = AttachmentUI.bind({
+    surface: $('chat-body'),
+    overlay: $('drop-overlay'),
+    strip: $('attachment-strip'),
+    onDrop: files => void acceptDropped(files),
+    onRemove: index => {
+      attachments = attachments.filter((_, at) => at !== index)
+      renderAttachments()
+    },
+    formatBytes: AttachmentModel.formatBytes
+  })
+  renderAttachments()
+}
+
+function renderAttachments() {
+  attachmentUI?.render(attachments)
+}
+
+function clearAttachments() {
+  if (attachments.length === 0) return
+  attachments = []
+  renderAttachments()
+}
+
+/** 拖进来的 File 先在 preload 里换成路径，再交给主进程校验大小与类型。 */
+async function acceptDropped(files) {
+  if (api.attachments === undefined) {
+    toast('当前版本不支持拖入文件', true)
+    return
+  }
+  const paths = files.map(file => api.attachments.pathOf(file)).filter(path => path !== '')
+  if (paths.length === 0) {
+    toast('读不到拖入文件的路径', true)
+    return
+  }
+  const known = new Set(attachments.map(item => item.path))
+  const fresh = paths.filter(path => !known.has(path))
+  if (fresh.length === 0) {
+    toast('这些附件已经在列表里了')
+    return
+  }
+  const result = await api.attachments.accept(fresh)
+  if (result?.ok !== true) {
+    toast('附件读取失败', true)
+    return
+  }
+  const batch = AttachmentModel.acceptBatch(attachments, result.accepted)
+  attachments = [...attachments, ...batch.kept]
+  renderAttachments()
+  const rejected = [...result.rejected, ...batch.rejected.map(item => ({ name: item.name, reason: item.reason }))]
+  if (rejected.length > 0) {
+    toast(`已跳过 ${String(rejected.length)} 个：${rejected[0].name}（${rejected[0].reason}）`, true)
+  }
+}
+
+/** 文本附件读内容内联进消息；图片只带路径与元信息。 */
+async function composeOutgoing(text) {
+  if (attachments.length === 0) return text
+  const items = []
+  for (const item of attachments) {
+    if (item.kind !== 'text' || api.attachments === undefined) {
+      items.push(item)
+      continue
+    }
+    const read = await api.attachments.read(item.path)
+    // 读失败时不留 text，composePrompt 会写明「只能给路径」，不假装读过。
+    items.push(read?.ok === true ? { ...item, text: read.text } : item)
+  }
+  return AttachmentModel.composePrompt(text, items)
+}
+
+/** 消息里显示成一行附件摘要，正文仍是用户原话。 */
+function draftWithAttachmentNote(text) {
+  if (attachments.length === 0) return text
+  const names = attachments.map(item => item.name).join('、')
+  return text === '' ? `[附件] ${names}` : `${text}\n\n[附件] ${names}`
 }
 
 function onComposerKey(event) {

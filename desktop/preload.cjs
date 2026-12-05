@@ -2,7 +2,7 @@
  * Sandboxed preload: expose one tiny, typed surface. No Node, no fs, no spawn.
  * Every channel name is copied from lib/contracts.mjs (kept in sync by tests).
  */
-const { contextBridge, ipcRenderer } = require('electron')
+const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
 const CHANNELS = Object.freeze({
   ptySpawn: 'desktop:pty:spawn',
@@ -26,6 +26,8 @@ const CHANNELS = Object.freeze({
   agentEvent: 'desktop:agent:event',
   fsComplete: 'desktop:fs:complete',
   clipboardWrite: 'desktop:clipboard:write',
+  attachmentsAccept: 'desktop:attachments:accept',
+  attachmentsRead: 'desktop:attachments:read',
   cliRun: 'desktop:cli:run',
   cliLogin: 'desktop:cli:login',
   appState: 'desktop:app:state',
@@ -99,6 +101,18 @@ contextBridge.exposeInMainWorld('miniAgent', {
   },
   fs: {
     complete: query => ipcRenderer.invoke(CHANNELS.fsComplete, { query })
+  },
+  /** Dropped files: the sandboxed frame cannot resolve a File to a path by itself. */
+  attachments: {
+    pathOf: file => {
+      try {
+        return webUtils.getPathForFile(file)
+      } catch {
+        return ''
+      }
+    },
+    accept: paths => ipcRenderer.invoke(CHANNELS.attachmentsAccept, { paths }),
+    read: path => ipcRenderer.invoke(CHANNELS.attachmentsRead, { path })
   },
   /** Transcript copy: the sandboxed frame has no clipboard permission of its own. */
   clipboard: {

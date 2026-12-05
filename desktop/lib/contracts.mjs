@@ -28,6 +28,8 @@ export const CHANNELS = Object.freeze({
   agentEvent: 'desktop:agent:event',
   fsComplete: 'desktop:fs:complete',
   clipboardWrite: 'desktop:clipboard:write',
+  attachmentsAccept: 'desktop:attachments:accept',
+  attachmentsRead: 'desktop:attachments:read',
   cliRun: 'desktop:cli:run',
   cliLogin: 'desktop:cli:login',
   appState: 'desktop:app:state',
@@ -107,6 +109,25 @@ export function assertClipboardText(value) {
   if (value.trim() === '') throw new TypeError('clipboard text must not be empty')
   if (value.length > 200_000) throw new TypeError('clipboard text too large')
   if (value.includes('\u0000')) throw new TypeError('clipboard text has NUL')
+  return value
+}
+
+/** Dropped files arrive as absolute paths: 1..40 strings, no NUL, bounded length. */
+export function assertAttachmentPaths(value) {
+  if (!Array.isArray(value)) throw new TypeError('attachment paths must be an array')
+  if (value.length === 0) throw new TypeError('attachment paths must not be empty')
+  if (value.length > 40) throw new TypeError('too many attachment paths')
+  for (const path of value) {
+    if (typeof path !== 'string' || path.trim() === '') throw new TypeError('attachment path must be a non-empty string')
+    if (path.includes('\u0000')) throw new TypeError('attachment path has NUL')
+    if (path.length > 4096) throw new TypeError('attachment path too long')
+  }
+  return value
+}
+
+/** Reading one text attachment: same shape as a single path. */
+export function assertAttachmentPath(value) {
+  assertAttachmentPaths([value])
   return value
 }
 

@@ -295,6 +295,16 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.equal(settings.activeSection, 'general')
       assert.deepEqual(settings.navLabels, ['通用', '模型', '登录', '联网', '权限'])
       assert.equal(settings.navClick, 'models', '点到模型页时只显示模型页')
+
+      // 通用页只剩版本与凭据；凭据文案与 CLI/TUI 的解析链一致。
+      assert.equal(settings.generalKeys, 0, '快捷键列表已删除')
+      assert.match(settings.credential, /\$DSH_HOME\/\.credentials\.yaml/u)
+      assert.match(settings.credential, /环境变量/u)
+
+      // 两个内置提供商都没凭据：切换下拉不列任何模型，删除按钮禁用但看得见。
+      // Note: navClick 已切到模型页，这里读到的就是模型页状态。
+      assert.deepEqual(settings.modelOptions, [])
+      assert.deepEqual(settings.deleteButtons.map(button => button.disabled), [true, true])
     } finally {
       await rm(home, { recursive: true, force: true })
     }
@@ -312,8 +322,33 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.equal(composer.stopInside, true)
       assert.equal(composer.sendInside, true)
       assert.equal(composer.permission, 'ask')
+      assert.match(composer.placeholder, /拖/u)
       assert.equal(result.ui.sendVisible, true)
       assert.equal(result.ui.stopVisible, false)
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('拖入文件时出现遮罩，松手收起；附件条与 preload 面都在', async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-drop-'))
+    try {
+      const result = parse(await smoke({ DESKTOP_SMOKE_DROP: '1', DSH_MIN_HOME: home, DSH_HOME: home }))
+      const drop = result.ui.drop
+      assert.equal(drop.enter, 'true', '拖入时应显示遮罩')
+      assert.equal(drop.leave, 'true', '拖出后遮罩收起')
+      assert.equal(drop.strip, true, '附件条容器存在')
+      assert.equal(drop.stripHidden, true, '没有附件时整条隐藏')
+      assert.equal(drop.api, 'function', 'preload 暴露 attachments.accept')
+      assert.equal(drop.pathOf, 'string', 'pathOf 可调用且返回字符串')
+      assert.equal(result.ui.dropIpc.entry, 'function')
+      assert.deepEqual(result.ui.dropIpc.accepted, ['text'], '文本文件被收下')
+      assert.equal(result.ui.dropIpc.rejected.length, 1, 'exe 被拒')
+      assert.match(result.ui.dropIpc.rejected[0], /不支持这种类型/u)
+      assert.equal(result.ui.dropIpc.readOk, true)
+      assert.equal(result.ui.dropIpc.text, 'smoke 内容', 'IPC 能把文本读回来')
+      assert.equal(result.ui.error, '')
     } finally {
       await rm(home, { recursive: true, force: true })
     }

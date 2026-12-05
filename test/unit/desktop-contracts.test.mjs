@@ -21,7 +21,14 @@ describe('桌面 IPC 契约', () => {
   it('通道名唯一且 preload 与主进程一致', () => {
     const values = Object.values(CHANNELS)
     assert.equal(new Set(values).size, values.length)
-    for (const channel of values) assert.ok(preload.includes(`'${channel}'`), `preload 缺通道 ${channel}`)
+    // preload 复制了一份 CHANNELS（沙箱里不能 import），键和值都得对上。
+    const used = new Set([...preload.matchAll(/CHANNELS\.([A-Za-z0-9_]+)/gu)].map(match => match[1]))
+    const keys = Object.keys(CHANNELS)
+    for (const key of used) assert.ok(key in CHANNELS, `preload 用了未定义的通道键 ${key}`)
+    for (const key of keys) {
+      assert.ok(used.has(key), `preload 缺通道 ${CHANNELS[key]}`)
+      assert.ok(preload.includes(`'${CHANNELS[key]}'`), `preload 的 ${key} 与主进程不同值`)
+    }
   })
 
   it('只允许文档化的 CLI 动词', () => {

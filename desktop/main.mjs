@@ -13,7 +13,8 @@ import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
-import { CHANNELS, SESSION_ID, assertApproval, assertClipboardText, assertModelValue, assertPermissionMode, assertPrompt, assertSessionId, assertTitle, assertWorkspaceId, assertWriteData } from './lib/contracts.mjs'
+import { CHANNELS, SESSION_ID, assertApproval, assertAttachmentPath, assertAttachmentPaths, assertClipboardText, assertModelValue, assertPermissionMode, assertPrompt, assertSessionId, assertTitle, assertWorkspaceId, assertWriteData } from './lib/contracts.mjs'
+import { acceptFiles, readAttachmentText } from './lib/attachments.mjs'
 import { completeFiles } from './lib/file-complete.mjs'
 import { AgentClient } from './lib/agent-client.mjs'
 import { CliBridge } from './lib/cli-bridge.mjs'
@@ -156,6 +157,7 @@ async function runSmoke() {
   await smokeAnswerCopy(win, { smokeValue, typePrompt })
   await smokeSelectionCopy(win, { smokeValue, typePrompt })
   await smokeMarkdown(win, { smokeValue, typePrompt })
+  await smokeDrop()
   await finishSmoke()
 }
 
@@ -287,9 +289,54 @@ async function typePrompt(text) {
   })()`)
 }
 
+/** 拖放：合成 dragenter/dragleave 验事件链，再真走一遍 IPC 的 accept/read。 */
+let dropProbe = null
+
+async function smokeDrop() {
+  if (smokeValue('DESKTOP_SMOKE_DROP') !== '1' || win === null) return
+  await win.webContents.executeJavaScript(`(() => {
+    const body = document.getElementById('chat-body')
+    const data = new DataTransfer()
+    data.items.add(new File(['hi'], 'note.txt', { type: 'text/plain' }))
+    body.dispatchEvent(new DragEvent('dragenter', { dataTransfer: data, bubbles: true }))
+    document.body.dataset.smokeDropEnter = String(!document.getElementById('drop-overlay').hidden)
+  })()`)
+  await captureShot(smokeValue('DESKTOP_SMOKE_SHOT_DROP'))
+  await win.webContents.executeJavaScript(`(() => {
+    const body = document.getElementById('chat-body')
+    const data = new DataTransfer()
+    data.items.add(new File(['hi'], 'note.txt', { type: 'text/plain' }))
+    body.dispatchEvent(new DragEvent('dragleave', { dataTransfer: data, bubbles: true }))
+    document.body.dataset.smokeDropLeave = String(document.getElementById('drop-overlay').hidden)
+    document.body.dataset.smokeAttachmentApi = typeof window.miniAgent.attachments?.accept
+    // 合成 File 没有磁盘路径，但调用本身不能抛（真实拖放才有路径）。
+    document.body.dataset.smokeAttachmentPath = typeof window.miniAgent.attachments?.pathOf(new File(['x'], 'a.txt'))
+  })()`)
+  // 合成 File 没有磁盘路径（webUtils 只认真实拖放），所以这里用真文件走一遍 IPC。
+  const dir = join(tmpdir(), `mini-agent-smoke-drop-${String(process.pid)}`)
+  await mkdir(dir, { recursive: true })
+  const note = join(dir, 'note.txt')
+  const blob = join(dir, 'blob.exe')
+  await writeFile(note, 'smoke 内容', 'utf8')
+  await writeFile(blob, 'x', 'utf8')
+  dropProbe = await win.webContents.executeJavaScript(`(async () => {
+    const api = window.miniAgent.attachments
+    const batch = await api.accept(${JSON.stringify([note, blob])})
+    const read = await api.read(batch.accepted[0].path)
+    return {
+      entry: typeof api.accept,
+      accepted: batch.accepted.map(item => item.kind),
+      rejected: batch.rejected.map(item => item.reason),
+      text: read.ok === true ? read.text : '',
+      readOk: read.ok === true
+    }
+  })()`)
+  await delay(120)
+}
+
 /** Screenshot the window to `target` (no-op when unset or no window). */
 async function captureShot(target) {
-  if (target === undefined || target === '' || win === null) return
+  if (typeof target !== 'string' || target === '' || win === null) return
   win.showInactive()
   await delay(400)
   const image = await win.webContents.capturePage()
@@ -364,8 +411,18 @@ async function probeUi() {
       stopInside: document.getElementById('stop').closest('.composer-card') !== null,
       sendInside: document.getElementById('send').closest('.composer-card') !== null,
       permission: document.getElementById('composer-permission').textContent,
-      model: document.getElementById('composer-model').textContent
+      model: document.getElementById('composer-model').textContent,
+      placeholder: document.getElementById('prompt').getAttribute('placeholder') ?? ''
     },
+    drop: {
+      enter: document.body.dataset.smokeDropEnter ?? '',
+      leave: document.body.dataset.smokeDropLeave ?? '',
+      api: document.body.dataset.smokeAttachmentApi ?? '',
+      pathOf: document.body.dataset.smokeAttachmentPath ?? '',
+      strip: Boolean(document.getElementById('attachment-strip')),
+      stripHidden: document.getElementById('attachment-strip').hidden
+    },
+    dropIpc: ${JSON.stringify(dropProbe)},
     settings: {
       open: !document.getElementById('settings').hidden,
       modal: document.getElementById('settings').classList.contains('modal'),
@@ -375,13 +432,20 @@ async function probeUi() {
       navLabels: [...document.querySelectorAll('#settings-nav button')].map(node => node.textContent),
       navClick: document.body.dataset.smokeSettingsNav ?? '',
       pagesAtOpen: document.body.dataset.smokeSettingsPagesOpen ?? '',
+      generalKeys: document.querySelectorAll('.settings-page[data-page="general"] kbd').length,
+      credential: document.getElementById('general-credential')?.textContent ?? '',
+      modelOptions: [...document.querySelectorAll('#model-select option')].map(node => node.value),
+      deleteButtons: [...document.querySelectorAll('.provider-row .mini-btn.danger')].map(node => ({
+        label: node.textContent,
+        disabled: node.disabled
+      })),
       current: document.getElementById('model-current').textContent,
       context: document.getElementById('context-state').textContent,
       providers: [...document.querySelectorAll('.provider-row')].map(node => ({
         name: node.querySelector('strong')?.textContent ?? '',
         meta: node.querySelector('.muted')?.textContent ?? '',
         missing: Boolean(node.querySelector('.status-dot.is-missing')),
-        removable: node.querySelectorAll('.mini-btn').length > 1
+        removable: Boolean(node.querySelector('.mini-btn.danger:not([disabled])'))
       })),
       webHint: document.getElementById('web-hint').textContent,
       webSearch: document.getElementById('web-search-provider').value,
@@ -498,6 +562,8 @@ function registerIpc() {
     await clipboard.writeText(assertClipboardText(payload?.text))
     return { ok: true }
   })
+  handle(CHANNELS.attachmentsAccept, async payload => await acceptFiles(assertAttachmentPaths(payload?.paths)))
+  handle(CHANNELS.attachmentsRead, async payload => await readAttachmentText(assertAttachmentPath(payload?.path)))
   handle(CHANNELS.windowMinimize, () => { win?.minimize(); return { ok: true } })
   handle(CHANNELS.windowToggle, () => {
     if (win === null) return { ok: false }
