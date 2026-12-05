@@ -201,3 +201,4 @@ npm run build
 | `docs/PROPOSAL-TERMINAL-CLI.md` | Pi / DSH / Codex 对标与取舍 | 本地 |
 | `docs/testing.md` | 测试注册表（唯一事实源） | 是 |
 | `docs/CI.md` | CI 与文档策略 | 是 |
+| `docs/CLI.md` | 入口模式、命令表、配置与插件、回答渲染契约 | 是 |

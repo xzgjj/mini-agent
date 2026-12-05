@@ -74,7 +74,8 @@ export function listTrackedMarkdown(root = ROOT) {
     // Outside git (e.g. a tarball): fall back to disk, but keep the docs policy.
     return listMarkdownFiles(root).filter((abs) => {
       const rel = path.relative(root, abs).replaceAll("\\", "/");
-      return !rel.startsWith("docs/") || rel === "docs/testing.md" || rel === "docs/CI.md";
+      const trackedDoc = rel === "docs/testing.md" || rel === "docs/CI.md" || rel === "docs/CLI.md";
+      return !rel.startsWith("docs/") || trackedDoc;
     });
   }
 }

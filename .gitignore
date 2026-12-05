@@ -4,6 +4,7 @@
 docs/*
 !docs/testing.md
 !docs/CI.md
+!docs/CLI.md
 
 # ===== 测试与产物 =====
 coverage/

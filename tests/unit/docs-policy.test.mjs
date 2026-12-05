@@ -5,8 +5,8 @@ import { auditDocs } from "../../scripts/docs-policy.mjs";
 const ignored = (set) => (p) => set.includes(p);
 
 describe("docs-policy", () => {
-  it("只追踪 testing.md 与 CI.md 时通过", () => {
-    expect(auditDocs(["docs/testing.md", "docs/CI.md"], ["docs/testing.md", "docs/CI.md", "docs/PLAN.md"], ignored(["docs/PLAN.md"]))).toEqual([]);
+  it("只追踪 testing.md、CI.md 与 CLI.md 时通过", () => {
+    expect(auditDocs(["docs/testing.md", "docs/CI.md", "docs/CLI.md"], ["docs/testing.md", "docs/CI.md", "docs/CLI.md", "docs/PLAN.md"], ignored(["docs/PLAN.md"]))).toEqual([]);
   });
 
   it("docs 下出现未允许的追踪文件 → 失败", () => {

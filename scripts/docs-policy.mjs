@@ -1,8 +1,8 @@
 /**
  * Docs policy gate.
  *
- * Project rule: under `docs/` only `testing.md` and `CI.md` may be tracked.
- * Every other document is local-only and must be covered by `.gitignore`.
+ * 项目规则：docs 下只允许 `testing.md`、`CI.md`、`CLI.md` 入库。
+ * 其余文档只在本地，必须被 `.gitignore` 覆盖。
  * The gate cross-checks both directions so a new doc cannot silently enter
  * the repository, and an allowed doc cannot silently fall out of it.
  */
@@ -14,7 +14,7 @@ import { isMain } from './ci/lib-ci.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const DOCS = resolve(ROOT, 'docs')
-const ALLOWED = new Set(['docs/testing.md', 'docs/CI.md'])
+const ALLOWED = new Set(['docs/testing.md', 'docs/CI.md', 'docs/CLI.md'])
 
 /** Run git in the repository root. */
 function git(args) {
