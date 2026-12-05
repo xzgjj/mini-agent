@@ -23,17 +23,17 @@ It follows the feature design of several agents and covers chat and project work
 
 ## Install
 
-### Download a build (Windows)
+### Download a build (Windows x64)
 
-Releases: <https://github.com/xzgjj/mini-agent/releases>
+Releases: <https://github.com/xzgjj/mini-agent/releases/latest> (currently `v0.4.0`)
 
 | File | What it is |
 | --- | --- |
-| `mini-agent-<version>-x64-setup.exe` | desktop NSIS installer |
-| `mini-agent-<version>-x64-portable.exe` | desktop portable build, no install needed |
-| `dsh-min-<version>-win32-x64.zip` | portable CLI; unzip and run `dsh-min.exe` (still needs Node 22.19+) |
+| `mini-agent-0.4.0-x64-setup.exe` | desktop NSIS installer |
+| `mini-agent-0.4.0-x64-portable.exe` | desktop portable build, no install needed |
+| `dsh-min-0.4.0-win32-x64.zip` | portable CLI; unzip and run `dsh-min.exe` (still needs Node 22.19+) |
 
-The installers are unsigned, so SmartScreen warns once on first run. If the release page has no assets for your version yet, use the source install below or build it yourself with `npm run dist` under `desktop/`.
+The installers are unsigned, so SmartScreen warns once on first run. For other platforms, or to build it yourself, see the source install and portable build below.
 
 ### From source (Windows)
 

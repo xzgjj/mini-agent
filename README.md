@@ -33,17 +33,17 @@
 
 ## 安装
 
-### 下载安装包（Windows）
+### 下载安装包（Windows x64）
 
-发布页：<https://github.com/xzgjj/mini-agent/releases>
+发布页：<https://github.com/xzgjj/mini-agent/releases/latest>（当前 `v0.4.0`）
 
 | 文件 | 说明 |
 | --- | --- |
-| `mini-agent-<版本>-x64-setup.exe` | 桌面版 NSIS 安装器 |
-| `mini-agent-<版本>-x64-portable.exe` | 桌面版便携版，免安装 |
-| `dsh-min-<版本>-win32-x64.zip` | CLI 便携包，解压后跑 `dsh-min.exe`（仍需 Node 22.19+） |
+| `mini-agent-0.4.0-x64-setup.exe` | 桌面版 NSIS 安装器 |
+| `mini-agent-0.4.0-x64-portable.exe` | 桌面版便携版，免安装 |
+| `dsh-min-0.4.0-win32-x64.zip` | CLI 便携包，解压后跑 `dsh-min.exe`（仍需 Node 22.19+） |
 
-安装包未签名，首次运行会被 SmartScreen 拦一次。发布页还没有对应版本时，先用下面的源码安装，或用 `desktop/` 的 `npm run dist` 自行打包。
+安装包未签名，首次运行会被 SmartScreen 拦一次。其它平台或想自己构建，见下面的源码安装与便携构建。
 
 ### 源码安装（Windows）
 
