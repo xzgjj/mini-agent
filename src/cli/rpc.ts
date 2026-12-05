@@ -11,6 +11,8 @@
  * Events:   {"method":"event","params":{...}}
  */
 import { createInterface } from 'node:readline'
+import { readFile } from 'node:fs/promises'
+import { basename, isAbsolute } from 'node:path'
 
 import { resumeFromCheckpoint } from '../runtime/checkpoint.ts'
 import { estimateMessagesTokens } from '../runtime/compact.ts'
@@ -18,13 +20,20 @@ import { RuntimeError, describeError, isRuntimeError } from '../runtime/errors.t
 import { redactSecrets } from '../runtime/event-pipe.ts'
 import { TurnGate, createTurnContext } from '../runtime/turn-context.ts'
 import type { LoopEvent } from '../runtime/loop.ts'
+import { SubagentManager } from '../runtime/subagent/manager.ts'
+import { createSubagentSource } from '../runtime/subagent/subagent-source.ts'
+import { MemoryStore } from '../runtime/memory-store.ts'
+import { buildImageBlocks } from '../runtime/image-pipeline.ts'
+import { ImageStore } from '../runtime/image-store.ts'
+import { createMemorySource } from '../runtime/memory-tools.ts'
+import { createReferenceSource } from '../runtime/session-reference-tool.ts'
 import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
 import { createProvider } from '../runtime/factory.ts'
 import { repairTranscript, sanitizeMessages } from '../runtime/transcript.ts'
 import type { TurnSession } from '../runtime/turn.ts'
 import { compactTranscript, createTurn, runTurn } from '../runtime/turn.ts'
 import type { TurnStats } from '../runtime/turn-stats.ts'
-import type { ChatMessage, PermissionMode, PermissionRequest, PlanApproval, TodoItem } from '../runtime/types.ts'
+import type { ChatMessage, MessageContent, PermissionMode, PermissionRequest, PlanApproval, TodoItem } from '../runtime/types.ts'
 import {
   apiKeyFor,
   clearContextWindow,
@@ -74,6 +83,8 @@ type ChatEvent =
   | { type: 'turn-stats'; stats: TurnStats }
   | { type: 'turn-end'; turnId: string; text: string; steps: number; toolCalls: number }
   | { type: 'turn-error'; turnId: string; code: string; message: string }
+  | { type: 'subagent.started'; subagent: import('../runtime/subagent/types.ts').SubagentSnapshot }
+  | { type: 'subagent.finished'; subagent: import('../runtime/subagent/types.ts').SubagentSnapshot; text: string }
   | {
       type: 'config'
       model: ModelConfig
@@ -90,6 +101,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity })
   let context: CliContext | null = null
   let messages: ChatMessage[] = []
+  let subagents: SubagentManager | null = null
   let loadedTurns: TurnStats[] = []
   let loadedTodos: TodoItem[] = []
   let sessionId: string | null = null
@@ -306,7 +318,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     loadTodos: async session => await needContext().store.loadTodos(session),
   }
 
-  const startPrompt = (id: string | number | undefined, message: string): void => {
+  const startPrompt = (id: string | number | undefined, message: string, images: readonly string[] = []): void => {
     const ctx = needContext()
     if (message.trim() === '') {
       send({ id, error: { code: 'CONFIG', message: 'prompt.params.message is required' } })
@@ -330,15 +342,37 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
 
     void (async () => {
       let outcome: Awaited<ReturnType<typeof runTurn>>
+      let input: Awaited<ReturnType<typeof promptContent>>
+      try {
+        input = await promptContent(ctx, message, images)
+      } catch (error) {
+        send({ id, error: { code: isRuntimeError(error) ? error.code : 'PROVIDER', message: describeError(error) } })
+        return
+      }
       try {
         outcome = await runTurn({
           context,
-          input: message,
+          input,
           provider: ctx.provider,
           messages,
           tools: () => ctx.toolRuntime.schemas(permission),
           toolRuntime: ctx.toolRuntime,
-          toolContext: { cwd: ctx.cwd, permission, confirm: askTool, approvePlan: askPlan },
+          toolContext: {
+            cwd: ctx.cwd,
+            permission,
+            confirm: askTool,
+            approvePlan: askPlan,
+            sessions: ctx.store,
+            acceptsImages: ctx.config.inputModalities.includes('image'),
+            ...(subagents === null ? {} : {
+              subagent: {
+                depth: 0,
+                maxDepth: ctx.config.subagent.maxDepth,
+                permission: switchMode(ctx.config.subagent.permission),
+                maxConcurrent: ctx.config.subagent.maxConcurrent,
+              },
+            }),
+          },
           signal: controller.signal,
           session: turnSession,
           compaction: {
@@ -391,11 +425,99 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     })()
   }
 
-  /** `shutdown` is graceful: let the active turn finish, then force-abort at 30 s. */
+/** Client-supplied image paths; anything not a string is ignored. */
+function imagePaths(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter((item): item is string => typeof item === 'string' && item !== '')
+}
+
+/**
+ * Turn text plus any attached images into one user content.
+ *
+ * The capability gate lives in the pipeline: a route that did not declare
+ * `image` still gets a placeholder block, never a silent pixel drop.
+ */
+async function promptContent(ctx: CliContext, message: string, paths: readonly string[]): Promise<MessageContent> {
+  if (paths.length === 0) return message
+  const inputs = await Promise.all(paths.map(async path => {
+    if (!isAbsolute(path)) throw new RuntimeError('CONFIG', `image path must be absolute: ${path}`)
+    return { bytes: await readFile(path), name: basename(path) }
+  }))
+  const built = await buildImageBlocks(inputs, {
+    store: new ImageStore(),
+    acceptsImages: ctx.config.inputModalities.includes('image'),
+  })
+  return [{ type: 'text', text: message }, ...built.blocks]
+}
+
+/** `read-only` / `write` are the settings vocabulary; the runtime uses three modes. */
+function switchMode(permission: 'read-only' | 'ask' | 'write'): 'plan' | 'ask' | 'acceptEdits' {
+  if (permission === 'read-only') return 'plan'
+  if (permission === 'write') return 'acceptEdits'
+  return 'ask'
+}
+
+/** `shutdown` is graceful: let the active turn finish, then force-abort at 30 s. */
   const waitIdle = async (): Promise<void> => {
     if (await gate.waitIdle(30_000)) return
     clearPending()
     gate.abort(new RuntimeError('CANCELED', 'shutdown timed out'))
+  }
+
+  /** Wire delegation, memory and cross-session tools once per session. */
+  const installSessionTools = async (ctx: CliContext): Promise<SubagentManager> => {
+    const settings = ctx.config.ui.subagent
+    // `initialize` may run again (desktop restart); drop this session's sources
+    // first or refresh would fail on duplicate tool names.
+    for (const id of ['subagent', 'memory', 'session-reference']) await ctx.toolRuntime.remove(id)
+    const manager = new SubagentManager({
+      maxConcurrent: ctx.config.subagent.maxConcurrent,
+      onEvent: frame => {
+        if (frame.type === 'started') event({ type: 'subagent.started', subagent: frame.snapshot })
+        else event({ type: 'subagent.finished', subagent: frame.snapshot, text: frame.text })
+      },
+    })
+    await ctx.toolRuntime.add(createMemorySource(new MemoryStore({ projectRoot: ctx.cwd })))
+    await ctx.toolRuntime.add(createReferenceSource())
+    if (!ctx.config.subagent.enabled) return manager
+    await ctx.toolRuntime.add(createSubagentSource({
+      manager,
+      maxDepth: ctx.config.subagent.maxDepth,
+      maxSteps: settings.maxSteps,
+      maxTokens: 64_000,
+      ...(settings.toolFilter.length === 0 ? {} : { toolFilter: settings.toolFilter }),
+      buildDeps: childContext => ({
+        provider: needContext().provider,
+        messages,
+        tools: () => needContext().toolRuntime.schemas(permission),
+        toolRuntime: needContext().toolRuntime,
+        model: settings.model === '' ? needContext().config.model.model : settings.model,
+        parentContext: childContext,
+        createSession: async () => {
+          const meta = await needContext().store.create({ cwd: needContext().cwd, model: needContext().config.model.model })
+          return meta.id
+        },
+      }),
+    }))
+    return manager
+  }
+
+  /** Pick the session a fresh client resumes (or start one) and set the mode. */
+  const restoreSession = async (params: Record<string, unknown>): Promise<void> => {
+    permission = typeof params['permission'] === 'string'
+      ? aliasPermission(params['permission']) ?? needContext().config.permission
+      : needContext().config.permission
+    const requested = typeof params['session'] === 'string' && params['session'] !== '' ? params['session'] : null
+    if (requested !== null) {
+      await loadSession(requested)
+      return
+    }
+    if (params['newSession'] === true) {
+      await newSession()
+      return
+    }
+    sessionId = null
+    messages = [await buildSystemPrompt(needContext().cwd, permission)]
   }
 
   const handle = async (request: RpcRequest): Promise<void> => {
@@ -406,17 +528,8 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         case 'initialize': {
           requireIdle('initialize')
           context = await createContext(parsed)
-          permission = typeof params['permission'] === 'string'
-            ? aliasPermission(params['permission']) ?? context.config.permission
-            : context.config.permission
-          const requested = typeof params['session'] === 'string' && params['session'] !== '' ? params['session'] : null
-          const create = params['newSession'] === true
-          if (requested !== null) await loadSession(requested)
-          else if (create) await newSession()
-          else {
-            sessionId = null
-            messages = [await buildSystemPrompt(context.cwd, permission)]
-          }
+          await restoreSession(params)
+          subagents = await installSessionTools(context)
           send({
             id,
             result: {
@@ -449,7 +562,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
           break
         }
         case 'prompt':
-          startPrompt(id, String(params['message'] ?? ''))
+          startPrompt(id, String(params['message'] ?? ''), imagePaths(params['images']))
           break
         case 'permission': {
           const requestId = String(params['requestId'] ?? '')
@@ -495,6 +608,14 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         case 'session.list':
           send({ id, result: await needContext().store.list() })
           break
+        case 'subagent.list':
+          send({ id, result: subagents?.list() ?? [] })
+          break
+        case 'subagent.interrupt': {
+          const accepted = (await subagents?.interrupt(String(params['id'] ?? ''))) === true
+          send({ id, result: { accepted } })
+          break
+        }
         case 'session.delete': {
           requireIdle('delete session')
           const target = String(params['session'] ?? '')
