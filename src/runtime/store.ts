@@ -141,12 +141,7 @@ export class SessionStore implements SessionRepository {
     const resolved = await this.resolve(id)
     const raw = await readFile(this.path(resolved), 'utf8')
     const lines = raw.split('\n').filter(line => line.trim() !== '')
-    let header: HeaderLine | null = null
-    const messages: ChatMessage[] = []
-    const turnStats: TurnStats[] = []
-    let title = ''
-    let checkpoint: CompactionCheckpoint | null = null
-    let todos: TodoItem[] = []
+    const state: LoadState = { header: null, messages: [], turnStats: [], title: '', checkpoint: null, todos: [] }
     for (const line of lines) {
       let parsed: StoredLine
       try {
@@ -154,31 +149,17 @@ export class SessionStore implements SessionRepository {
       } catch {
         continue // torn write: ignore the last partial line
       }
-      if (parsed.type === 'header') header = parsed
-      else if (parsed.type === 'message') messages.push(parsed.message)
-      else if (parsed.type === 'title') title = parsed.title
-      else if (parsed.type === 'todo' && isTodoList(parsed.items)) todos = parsed.items
-      else if (parsed.type === 'turn-stats' && isTurnStats(parsed)) {
-        turnStats.push({ ...parsed, final: true })
-      } else if (parsed.type === 'compact' && isCheckpoint(parsed)) {
-        checkpoint = {
-          summary: parsed.summary,
-          focus: typeof parsed.focus === 'string' ? parsed.focus : '',
-          upto: parsed.upto,
-          at: parsed.at,
-          ...(Array.isArray(parsed.retained) ? { retained: parsed.retained } : {}),
-        }
-      }
+      applyStoredLine(parsed, state)
     }
-    if (header === null) throw new RuntimeError('CONFIG', `session ${id} has no header`)
+    if (state.header === null) throw new RuntimeError('CONFIG', `session ${id} has no header`)
     return {
-      meta: { ...header, title: title === '' ? deriveTitle(messages) : title },
-      messages,
-      checkpoint,
-      todos,
+      meta: { ...state.header, title: state.title === '' ? deriveTitle(state.messages) : state.title },
+      messages: state.messages,
+      checkpoint: state.checkpoint,
+      todos: state.todos,
       // Keep every turn: the trajectory is a ledger of the whole session, and
       // the raw transcript is still stored even when a checkpoint summarizes it.
-      turnStats,
+      turnStats: state.turnStats,
     }
   }
 
@@ -300,6 +281,35 @@ function isCheckpoint(value: unknown): value is CompactionCheckpoint {
     && Number.isInteger(row.upto)
     && (row.upto ?? -1) >= 0
     && typeof row.at === 'string'
+}
+
+interface LoadState {
+  header: HeaderLine | null
+  messages: ChatMessage[]
+  turnStats: TurnStats[]
+  title: string
+  checkpoint: CompactionCheckpoint | null
+  todos: TodoItem[]
+}
+
+/** Fold one valid (or torn) JSONL line into the in-memory session view. */
+function applyStoredLine(parsed: StoredLine, state: LoadState): void {
+  if (parsed.type === 'header') state.header = parsed
+  else if (parsed.type === 'message') state.messages.push(parsed.message)
+  else if (parsed.type === 'title') state.title = parsed.title
+  else if (parsed.type === 'todo' && isTodoList(parsed.items)) state.todos = parsed.items
+  else if (parsed.type === 'turn-stats' && isTurnStats(parsed)) state.turnStats.push({ ...parsed, final: true })
+  else if (parsed.type === 'compact' && isCheckpoint(parsed)) state.checkpoint = toCheckpoint(parsed)
+}
+
+function toCheckpoint(parsed: CompactionCheckpoint): CompactionCheckpoint {
+  return {
+    summary: parsed.summary,
+    focus: typeof parsed.focus === 'string' ? parsed.focus : '',
+    upto: parsed.upto,
+    at: parsed.at,
+    ...(Array.isArray(parsed.retained) ? { retained: parsed.retained } : {}),
+  }
 }
 
 function isTodoList(value: unknown): value is TodoItem[] {

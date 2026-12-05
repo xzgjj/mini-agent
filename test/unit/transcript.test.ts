@@ -30,6 +30,16 @@ test('部分回填时只补缺的那一个', () => {
   assert.equal(messages.at(-1)?.toolCallId, 'c1')
 })
 
+test('已派发/未派发分开回填：OUTCOME_UNKNOWN 与 NOT_STARTED', () => {
+  const messages: ChatMessage[] = [
+    { role: 'assistant', content: null, toolCalls: calls },
+  ]
+  assert.equal(closeOpenToolCalls(messages, 'CANCELED', 'x', new Set(['c1'])), 2)
+  assert.match(messages[1]?.content ?? '', /^ERROR TOOL_OUTCOME_UNKNOWN: .*outcome is unknown/u)
+  assert.match(messages[2]?.content ?? '', /^ERROR TOOL_NOT_STARTED: .*before dispatch/u)
+  assert.deepEqual(messages.map(message => message.toolCallId), [undefined, 'c1', 'c2'])
+})
+
 test('completeness 已满足时不做改动（幂等）', () => {
   const messages: ChatMessage[] = [
     { role: 'assistant', content: null, toolCalls: calls },

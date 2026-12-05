@@ -24,8 +24,9 @@ export function resumeFromCheckpoint(
   if (checkpoint === null) {
     return [system, ...stored.filter(message => message.role !== 'system')]
   }
+  const after = stored.slice(Math.min(Math.max(checkpoint.upto, 0), stored.length)).filter(message => message.role !== 'system')
   const tail = checkpoint.retained === undefined
-    ? stored.slice(Math.min(Math.max(checkpoint.upto, 0), stored.length)).filter(message => message.role !== 'system')
-    : checkpoint.retained.filter(message => message.role !== 'system')
+    ? after
+    : [...checkpoint.retained.filter(message => message.role !== 'system'), ...after]
   return [system, compactionSummaryMessage(checkpoint.summary), ...tail]
 }

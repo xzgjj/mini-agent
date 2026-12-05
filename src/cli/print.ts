@@ -59,6 +59,8 @@ export async function runPrint(parsed: ParsedArgs, prompt: string, json: boolean
           append: async (target, slice) => { await context.store.append(target, slice) },
           appendTurnStats: async (target, stats) => { await context.store.appendTurnStats(target, stats) },
           appendError: async (target, input) => { await context.store.appendError(target, input) },
+          appendTodos: async (target, items) => { await context.store.appendTodos(target, items) },
+          loadTodos: async target => await context.store.loadTodos(target),
         }
     const outcome = await runTurn({
       context: createTurnContext({
@@ -75,10 +77,11 @@ export async function runPrint(parsed: ParsedArgs, prompt: string, json: boolean
       toolRuntime: context.toolRuntime,
       toolContext: { cwd: context.cwd, permission: mode },
       session,
+      spill: context.spill,
       compaction: {
         contextWindow: context.config.contextWindow,
-        persist: async (summary, focus) => {
-          if (sessionId !== null) await context.store.appendCompaction(sessionId, { summary, focus })
+        persist: async (summary, focus, retained) => {
+          if (sessionId !== null) await context.store.appendCompaction(sessionId, { summary, focus, retained })
         },
       },
       hooks: { onEvent },

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { RuntimeError } from '../../src/runtime/errors.ts'
-import type { ChatMessage } from '../../src/runtime/types.ts'
+import type { ChatMessage, TodoItem } from '../../src/runtime/types.ts'
 import { SessionStore } from '../../src/runtime/store.ts'
 import type { CompactionCheckpoint, SessionMeta, SessionRecord, SessionRepository, TurnPersistence } from '../../src/runtime/repository.ts'
 import type { TurnStats } from '../../src/runtime/turn-stats.ts'
@@ -18,7 +18,7 @@ class MemoryRepository implements SessionRepository {
   async create(input: { cwd: string; model: string }): Promise<SessionMeta> {
     const id = `mem${String(this.records.size + 1)}`
     const meta: SessionMeta = { id, createdAt: new Date(0).toISOString(), cwd: input.cwd, model: input.model, title: '' }
-    this.records.set(id, { meta, messages: [], checkpoint: null, turnStats: [] })
+    this.records.set(id, { meta, messages: [], checkpoint: null, todos: [], turnStats: [] })
     return meta
   }
 
@@ -34,10 +34,24 @@ class MemoryRepository implements SessionRepository {
     this.get(id).turnStats.push({ turnId: input.turnId, turnIndex: 0, model: '', startedAt: 0, endedAt: 0, final: true, usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 }, steps: [] })
   }
 
-  async appendCompaction(id: string, input: { summary: string; focus?: string }): Promise<CompactionCheckpoint> {
-    const checkpoint: CompactionCheckpoint = { summary: input.summary, focus: input.focus ?? '', upto: this.get(id).messages.length, at: 'at' }
+  async appendCompaction(id: string, input: { summary: string; focus?: string; retained?: readonly ChatMessage[] }): Promise<CompactionCheckpoint> {
+    const checkpoint: CompactionCheckpoint = {
+      summary: input.summary,
+      focus: input.focus ?? '',
+      upto: this.get(id).messages.length,
+      at: 'at',
+      ...(input.retained === undefined ? {} : { retained: [...input.retained] }),
+    }
     this.get(id).checkpoint = checkpoint
     return checkpoint
+  }
+
+  async appendTodos(id: string, items: readonly TodoItem[]): Promise<void> {
+    this.get(id).todos = [...items]
+  }
+
+  async loadTodos(id: string): Promise<TodoItem[]> {
+    return [...this.get(id).todos]
   }
 
   async retitle(id: string, title: string): Promise<void> {
@@ -69,6 +83,7 @@ function assertPortShape(repository: SessionRepository): void {
   assert.equal(typeof writes.append, 'function')
   assert.equal(typeof writes.appendTurnStats, 'function')
   assert.equal(typeof writes.appendError, 'function')
+  assert.equal(typeof writes.appendTodos, 'function')
   assert.equal(typeof repository.appendCompaction, 'function')
 }
 

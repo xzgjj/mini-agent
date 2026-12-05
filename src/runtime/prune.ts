@@ -14,7 +14,7 @@ import type { ChatMessage } from './types.ts'
 
 export const PRUNE_MARKER = '\n\n[... tool result middle pruned ...]\n\n'
 
-export interface PruneOptions {
+interface PruneOptions {
   thresholdChars?: number
   headChars?: number
   tailChars?: number

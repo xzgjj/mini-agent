@@ -13,6 +13,8 @@ import type { ToolRuntime } from '../runtime/tool-runtime.ts'
 import { SessionStore } from '../runtime/store.ts'
 import type { SessionRepository } from '../runtime/repository.ts'
 import { buildSystemPrompt } from '../runtime/system-prompt.ts'
+import { LocalSpillStore } from '../runtime/spill-local.ts'
+import type { SpillStore } from '../runtime/spill.ts'
 import { loadConfig, type ResolvedConfig } from '../settings/config.ts'
 import type { ChatMessage, PermissionMode } from '../runtime/types.ts'
 import type { ParsedArgs } from './args.ts'
@@ -25,6 +27,8 @@ export interface CliContext {
   config: ResolvedConfig
   provider: ChatProvider
   store: SessionRepository
+  /** Local output-spill backend, shared by every turn in this process. */
+  spill: SpillStore
   cwd: string
   toolRuntime: ToolRuntime
   system: ChatMessage
@@ -61,6 +65,8 @@ export async function createContext(parsed: ParsedArgs): Promise<CliContext> {
   const cwd = resolve(readText(parsed, 'cwd') ?? process.cwd())
   const system = await buildSystemPrompt(cwd, permission ?? config.permission)
   const toolRuntime = await buildToolRuntime(config, cwd)
+  const spill = new LocalSpillStore()
+  await spill.cleanupExpired().catch(() => 0)
   return {
     config,
     provider: createProvider({
@@ -73,6 +79,7 @@ export async function createContext(parsed: ParsedArgs): Promise<CliContext> {
       reasoningEffort: config.reasoningEffort,
     }),
     store: new SessionStore(),
+    spill,
     cwd,
     toolRuntime,
     system,

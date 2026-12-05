@@ -9,7 +9,7 @@ import type { TurnSession } from '../../src/runtime/turn.ts'
 import { createTurnContext } from '../../src/runtime/turn-context.ts'
 import type { OpenAIProvider } from '../../src/runtime/provider.ts'
 import type { TurnStats } from '../../src/runtime/turn-stats.ts'
-import type { ChatMessage, ProviderResult } from '../../src/runtime/types.ts'
+import type { ChatMessage, ProviderResult, TodoItem } from '../../src/runtime/types.ts'
 
 function result(partial: Partial<ProviderResult>): ProviderResult {
   return {
@@ -38,10 +38,11 @@ interface Written {
   appended: ChatMessage[][]
   stats: TurnStats[]
   errors: { turnId: string; code: string; message: string }[]
+  todos: TodoItem[][]
 }
 
 function fakeSession(id: string | null = 'abcd1234'): { session: TurnSession; written: Written } {
-  const written: Written = { appended: [], stats: [], errors: [] }
+  const written: Written = { appended: [], stats: [], errors: [], todos: [] }
   const session = {
     get id() {
       return id
@@ -55,6 +56,9 @@ function fakeSession(id: string | null = 'abcd1234'): { session: TurnSession; wr
     },
     appendError: async (_id: string, input: { turnId: string; code: string; message: string }) => {
       written.errors.push(input)
+    },
+    appendTodos: async (_id: string, items: readonly TodoItem[]) => {
+      written.todos.push([...items])
     },
   } satisfies TurnSession
   return { session, written }
@@ -172,6 +176,7 @@ test('ensure 在压缩之前调用：懒分配的会话能承载检查点', asyn
     },
     appendTurnStats: async () => undefined,
     appendError: async () => undefined,
+    appendTodos: async () => undefined,
   }
   const messages: ChatMessage[] = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'y'.repeat(4000) }]
   await runTurn(options({
@@ -181,6 +186,53 @@ test('ensure 在压缩之前调用：懒分配的会话能承载检查点', asyn
     compaction: { contextWindow: 1000, persist: async () => { order.push('persist') } },
   }))
   assert.deepEqual(order, ['ensure', 'persist', 'append'])
+})
+
+test('上下文溢出：压缩后重试一次，成功后继续本回合', async () => {
+  const messages: ChatMessage[] = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'x'.repeat(4000) }]
+  let calls = 0
+  const provider = {
+    stream: async () => {
+      calls += 1
+      if (calls === 1) throw new RuntimeError('CONTEXT', 'prompt too long')
+      if (calls === 2) return result({ content: 'SUMMARY' })
+      return result({ content: 'recovered' })
+    },
+  } as unknown as OpenAIProvider
+  const persisted: string[] = []
+  const outcome = await runTurn(options({
+    messages,
+    provider,
+    compaction: {
+      contextWindow: 0,
+      persist: async summary => { persisted.push(summary) },
+    },
+  }))
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.ok && outcome.text, 'recovered')
+  assert.deepEqual(persisted, ['SUMMARY'])
+  assert.equal(calls, 3)
+  assert.match(messages[1]?.content ?? '', /会话摘要/u)
+})
+
+test('上下文溢出：只重试一次，第二次 CONTEXT 原样失败', async () => {
+  const messages: ChatMessage[] = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'x'.repeat(4000) }]
+  let calls = 0
+  const provider = {
+    stream: async () => {
+      calls += 1
+      if (calls === 2) return result({ content: 'SUMMARY' })
+      throw new RuntimeError('CONTEXT', 'still too long')
+    },
+  } as unknown as OpenAIProvider
+  const outcome = await runTurn(options({
+    messages,
+    provider,
+    compaction: { contextWindow: 0, persist: async () => undefined },
+  }))
+  assert.equal(outcome.ok, false)
+  assert.equal(!outcome.ok && outcome.error.code, 'CONTEXT')
+  assert.equal(calls, 3)
 })
 
 test('compactTranscript 拒绝空摘要（EMPTY），历史保持不变', async () => {
@@ -209,6 +261,65 @@ test('工具流在循环内回填，不变量检查为 0 违规', async () => {
   assert.equal(outcome.ok, true)
   assert.equal(outcome.repaired, 0)
   assert.deepEqual(findTranscriptViolations(messages), [])
+})
+
+test('spill：工具结果经落盘回调替换，spill.readRoots 注入工具上下文', async () => {
+  const messages: ChatMessage[] = [{ role: 'system', content: 'sys' }]
+  let seenReadRoots: readonly string[] = []
+  const provider = fakeProvider([
+    result({ toolCalls: [{ id: 'c1', name: 'bash', arguments: '{"command":"big"}' }] }),
+    result({ content: 'done' }),
+  ])
+  const runtime = {
+    schemas: () => [],
+    isReadOnly: () => false,
+    execute: async (_call: unknown, context: { readRoots?: readonly string[] }) => {
+      seenReadRoots = context.readRoots ?? []
+      return { content: 'x'.repeat(200_000), isError: false }
+    },
+  }
+  const spill = {
+    readRoots: ['/tmp/spill'],
+    async saveText(input: { content: string }) {
+      return { locator: '/tmp/spill/out.txt', bytes: Buffer.byteLength(input.content) }
+    },
+  }
+  const outcome = await runTurn(options({
+    messages,
+    provider,
+    toolRuntime: runtime as never,
+    spill,
+    toolContext: {
+      cwd: process.cwd(),
+      permission: 'allow',
+      readRoots: ['/tmp/extra'],
+    },
+  }))
+  assert.equal(outcome.ok, true)
+  const toolMessage = messages.find(message => message.role === 'tool')
+  assert.match(toolMessage?.content ?? '', /\[spilled: 200000 bytes omitted; full output: \/tmp\/spill\/out\.txt\]/u)
+  assert.deepEqual(seenReadRoots, ['/tmp/extra', '/tmp/spill'])
+})
+
+test('回合从会话加载 todo 表，再注入每次工具调用', async () => {
+  const { session } = fakeSession()
+  session.loadTodos = async () => [{ content: '已有任务', status: 'pending' }]
+  let seen: readonly TodoItem[] = []
+  const provider = fakeProvider([
+    result({ toolCalls: [{ id: 'c1', name: 'read', arguments: '{"path":"x"}' }] }),
+    result({ content: 'done' }),
+  ])
+  const runtime = {
+    schemas: () => [],
+    isReadOnly: () => true,
+    execute: async (_call: unknown, context: { todos?: { items: readonly TodoItem[] } }) => {
+      seen = context.todos?.items ?? []
+      return { content: 'x', isError: false }
+    },
+  }
+  const outcome = await runTurn(options({ messages: [{ role: 'system', content: 'sys' }], session, provider, toolRuntime: runtime as never }))
+  assert.equal(outcome.ok, true)
+  assert.deepEqual(seen, [{ content: '已有任务', status: 'pending' }])
 })
 
 test('runLoop 直接调用仍保持旧语义（TurnRunner 之外的安全网）', async () => {

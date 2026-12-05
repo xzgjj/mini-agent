@@ -3,7 +3,7 @@
  *
  * Token counting is an estimate on purpose — the provider does not return a
  * live context meter between turns, and the decision only needs to be right
- * near a 90 % threshold. CJK counts as one token per character, ASCII as
+ * near an 80 % threshold. CJK counts as one token per character, ASCII as
  * roughly four characters per token; that over-estimates ASCII slightly, which
  * is the safe direction.
  */
@@ -93,7 +93,7 @@ export function selectRetainedTail(messages: readonly ChatMessage[], budget: num
     const message = messages[index]
     if (message === undefined) continue
     const cost = estimateMessagesTokens([message])
-    if (used + cost > budget && start < messages.length) break
+    if (used + cost > budget) break
     used += cost
     start = index
   }

@@ -18,7 +18,9 @@ import type {
   StreamEvent,
   ToolCall,
   ToolContext,
+  ToolExecution,
   ToolSchema,
+  TodoItem,
   Usage,
 } from './types.ts'
 import type { ChatProvider } from './factory.ts'
@@ -40,6 +42,7 @@ export type LoopEvent =
     }
   | { type: 'tool-start'; call: ToolCall }
   | { type: 'tool-end'; call: ToolCall; content: string; isError: boolean }
+  | { type: 'todo-updated'; todos: readonly TodoItem[] }
   | { type: 'loop-reminder'; level: number; tool: string; count: number; text: string }
   | { type: 'usage'; usage: Usage }
   | { type: 'done'; result: ProviderResult }
@@ -194,33 +197,12 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
 
       let loopBroken: RuntimeError | undefined
       const reminders: RepeatReminder[] = []
+      const callState = { options, controller, repeat, started, emit, repeatStop }
       for (const call of calls) {
         toolCalls += 1
-        const observation = repeat.observe(call)
-        const readOnly = options.isReadOnly?.(call.name) ?? call.name === 'read'
-        emit({ type: 'tool-start', call })
-
-        let execution: { content: string; isError: boolean }
-        if (loopBroken !== undefined) {
-          execution = { content: 'ERROR LOOP: turn aborted after a repeated call', isError: true }
-        } else if (observation.count >= repeatStop && !readOnly) {
-          execution = { content: repeatStopMessage(call.name, observation.count, 'side-effect'), isError: true }
-          loopBroken = new RuntimeError('TOOL', execution.content)
-        } else {
-          started.add(call.id)
-          execution = await runTool(call, { ...options.toolContext, signal: controller.signal }, options.toolRuntime)
-          if (options.spill !== undefined) execution = await options.spill(execution, call)
-          if (readOnly && repeat.noteResult(execution.content) && observation.count >= repeatStop) {
-            execution = { content: repeatStopMessage(call.name, observation.count, 'same-result'), isError: true }
-            loopBroken = new RuntimeError('TOOL', execution.content)
-          }
-        }
-
-        // Always answer every tool_call: an orphaned call makes the next request a 400.
-        options.messages.push({ role: 'tool', content: execution.content, toolCallId: call.id })
-        emit({ type: 'tool-end', call, content: execution.content, isError: execution.isError })
-        started.delete(call.id)
-        if (observation.reminder !== undefined) reminders.push(observation.reminder)
+        const outcome = await executeOneCall(call, callState, loopBroken !== undefined)
+        if (outcome.broken !== undefined) loopBroken = outcome.broken
+        if (outcome.observation.reminder !== undefined) reminders.push(outcome.observation.reminder)
       }
 
       if (reminders.length > 0) {
@@ -249,6 +231,78 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
 function resolveTools(tools: LoopOptions['tools']): readonly ToolSchema[] {
   if (typeof tools === 'function') return tools()
   return tools ?? []
+}
+
+interface CallState {
+  options: LoopOptions
+  controller: AbortController
+  repeat: RepeatGuard
+  started: Set<string>
+  emit: (event: LoopEvent) => void
+  repeatStop: number
+}
+
+type Observation = ReturnType<RepeatGuard['observe']>
+
+/** Run or refuse one tool call, always answering its `tool_call`. */
+async function executeOneCall(
+  call: ToolCall,
+  state: CallState,
+  alreadyBroken: boolean,
+): Promise<{ observation: Observation; broken?: RuntimeError }> {
+  const { options, emit } = state
+  const observation = state.repeat.observe(call)
+  const readOnly = options.isReadOnly?.(call.name) ?? call.name === 'read'
+  emit({ type: 'tool-start', call })
+
+  let execution: ToolExecution
+  let broken: RuntimeError | undefined
+  if (alreadyBroken) {
+    execution = { content: 'ERROR LOOP: turn aborted after a repeated call', isError: true }
+  } else if (observation.count >= state.repeatStop && !readOnly) {
+    execution = { content: repeatStopMessage(call.name, observation.count, 'side-effect'), isError: true }
+    broken = new RuntimeError('TOOL', execution.content)
+  } else {
+    const dispatched = await dispatchCall(call, state, observation, readOnly)
+    execution = dispatched.execution
+    broken = dispatched.broken
+  }
+
+  // Always answer every tool_call: an orphaned call makes the next request a 400.
+  options.messages.push({ role: 'tool', content: execution.content, toolCallId: call.id })
+  emit({ type: 'tool-end', call, content: execution.content, isError: execution.isError })
+  emitTodoUpdate(call, execution, options.toolContext, emit)
+  state.started.delete(call.id)
+  return { observation, ...(broken === undefined ? {} : { broken }) }
+}
+
+/** Execute on the runtime, apply spill, and stop an 8th identical read-only result. */
+async function dispatchCall(
+  call: ToolCall,
+  state: CallState,
+  observation: Observation,
+  readOnly: boolean,
+): Promise<{ execution: ToolExecution; broken?: RuntimeError }> {
+  const { options, controller, repeat } = state
+  state.started.add(call.id)
+  let execution = await runTool(call, { ...options.toolContext, signal: controller.signal }, options.toolRuntime)
+  if (options.spill !== undefined) execution = await options.spill(execution, call)
+  if (readOnly && repeat.noteResult(execution.content) && observation.count >= state.repeatStop) {
+    const content = repeatStopMessage(call.name, observation.count, 'same-result')
+    return { execution: { content, isError: true }, broken: new RuntimeError('TOOL', content) }
+  }
+  return { execution }
+}
+
+function emitTodoUpdate(
+  call: ToolCall,
+  execution: ToolExecution,
+  context: ToolContext,
+  emit: (event: LoopEvent) => void,
+): void {
+  if (call.name === 'todo_write' && !execution.isError && context.todos !== undefined) {
+    emit({ type: 'todo-updated', todos: context.todos.items })
+  }
 }
 
 /** Execute one call, converting every failure into a tool result the model can read. */

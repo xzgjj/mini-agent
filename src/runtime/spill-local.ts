@@ -15,7 +15,7 @@ import { join } from 'node:path'
 
 import type { SpillSaveInput, SpillSaveResult, SpillStore } from './spill.ts'
 
-export interface LocalSpillOptions {
+interface LocalSpillOptions {
   /** Defaults to `$DSH_MIN_HOME/spill` (or `~/.dsh-min/spill`). */
   root?: string
   /** Files older than this are removed by `cleanupExpired`; 0 disables. */
@@ -60,26 +60,34 @@ export class LocalSpillStore implements SpillStore {
     let removed = 0
     for (const entry of await readdir(this.root, { withFileTypes: true }).catch(() => [])) {
       if (!entry.isDirectory() || entry.isSymbolicLink() || !entry.name.startsWith('session-')) continue
-      const directory = join(this.root, entry.name)
-      let empty = true
-      for (const child of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
-        if (!child.isFile() || child.isSymbolicLink()) {
-          empty = false
-          continue
-        }
-        const file = join(directory, child.name)
-        const info = await stat(file).catch(() => null)
-        if (info !== null && info.mtimeMs < cutoff) {
-          await rm(file, { force: true }).catch(() => undefined)
-          removed += 1
-        } else {
-          empty = false
-        }
-      }
-      if (empty) await rm(directory, { recursive: true, force: true }).catch(() => undefined)
+      removed += await cleanupDirectory(join(this.root, entry.name), cutoff)
     }
     return removed
   }
+}
+
+/** Delete files older than `cutoff`, then the directory if it became empty. */
+async function cleanupDirectory(directory: string, cutoff: number): Promise<number> {
+  const children = await readdir(directory, { withFileTypes: true }).catch(() => null)
+  if (children === null) return 0
+  let removed = 0
+  let empty = true
+  for (const child of children) {
+    if (!child.isFile() || child.isSymbolicLink()) {
+      empty = false
+      continue
+    }
+    const file = join(directory, child.name)
+    const info = await stat(file).catch(() => null)
+    if (info !== null && info.mtimeMs < cutoff) {
+      await rm(file, { force: true }).catch(() => undefined)
+      removed += 1
+    } else {
+      empty = false
+    }
+  }
+  if (empty) await rm(directory, { recursive: true, force: true }).catch(() => undefined)
+  return removed
 }
 
 /** Stable directory name for one session; also used by `SessionStore.remove`. */
@@ -90,7 +98,7 @@ export function sessionDirectory(sessionId: string | null | undefined): string {
 
 /** Keep one path segment, drop separators and control characters. */
 export function safeName(value: string): string {
-  const clean = value.replaceAll(/[^A-Za-z0-9._-]/gu, '_').replaceAll(/^\.+/u, '').slice(0, 40)
+  const clean = value.replace(/[^A-Za-z0-9._-]/gu, '_').replace(/^\.+/u, '').slice(0, 40)
   return clean === '' ? 'tool' : clean
 }
 

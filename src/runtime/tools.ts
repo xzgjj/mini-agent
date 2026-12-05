@@ -165,28 +165,32 @@ export async function executeTool(name: string, rawArguments: string, ctx: ToolC
     throw new RuntimeError('TOOL', `arguments are not valid JSON: ${rawArguments.slice(0, 200)}`)
   }
   try {
-    switch (name) {
-      case 'read':
-        return await readTool(args, ctx)
-      case 'write':
-        await requirePermission(ctx, 'write', String(args['path']), summarize(args['content']))
-        return await writeTool(args, ctx)
-      case 'edit':
-        await requirePermission(ctx, 'edit', String(args['path']), 'replace text')
-        return await editTool(args, ctx)
-      case 'bash':
-        await requirePermission(ctx, 'bash', String(args['command']), 'shell command')
-        return await bashTool(args, ctx)
-      case 'todo_write':
-        return await todoTool(args, ctx)
-      case 'exit_plan_mode':
-        return await exitPlanTool(args, ctx)
-      default:
-        throw new RuntimeError('TOOL', `unknown tool: ${name}`)
-    }
+    return await dispatchTool(name, args, ctx)
   } catch (error) {
     if (error instanceof RuntimeError) throw error
     throw new RuntimeError('TOOL', error instanceof Error ? error.message : String(error), error)
+  }
+}
+
+async function dispatchTool(name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<ToolExecution> {
+  switch (name) {
+    case 'read':
+      return await readTool(args, ctx)
+    case 'write':
+      await requirePermission(ctx, 'write', String(args['path']), summarize(args['content']))
+      return await writeTool(args, ctx)
+    case 'edit':
+      await requirePermission(ctx, 'edit', String(args['path']), 'replace text')
+      return await editTool(args, ctx)
+    case 'bash':
+      await requirePermission(ctx, 'bash', String(args['command']), 'shell command')
+      return await bashTool(args, ctx)
+    case 'todo_write':
+      return await todoTool(args, ctx)
+    case 'exit_plan_mode':
+      return await exitPlanTool(args, ctx)
+    default:
+      throw new RuntimeError('TOOL', `unknown tool: ${name}`)
   }
 }
 
@@ -256,7 +260,9 @@ async function readTool(args: Record<string, unknown>, ctx: ToolContext): Promis
       if (total < offset || picked.length >= limit || capped) continue
       const clipped = line.length > READ_MAX_LINE_CHARS
       if (clipped) truncatedLine = true
-      const body = clipped ? `${line.slice(0, READ_MAX_LINE_CHARS)}… (line truncated to ${String(READ_MAX_LINE_CHARS)} chars)` : line
+      const body = clipped
+        ? `${Array.from(line).slice(0, READ_MAX_LINE_CHARS).join('')}… (line truncated to ${String(READ_MAX_LINE_CHARS)} chars)`
+        : line
       const rendered = `${String(total).padStart(5, ' ')}\t${body}`
       const bytes = Buffer.byteLength(`${rendered}\n`, 'utf8')
       if (usedBytes + bytes > READ_MAX_BYTES) {
@@ -325,32 +331,41 @@ async function editTool(args: Record<string, unknown>, ctx: ToolContext): Promis
 }
 
 async function todoTool(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolExecution> {
-  const raw = args['todos']
+  const items = parseTodoItems(args['todos'])
+  if (ctx.todos === undefined) throw new RuntimeError('TOOL', 'todo store is unavailable in this mode')
+  await ctx.todos.replace(items)
+  const done = items.filter(item => item.status === 'completed').length
+  return { content: `Updated ${String(items.length)} tasks (${String(done)} completed).`, isError: false }
+}
+
+function parseTodoItems(raw: unknown): TodoItem[] {
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > TODO_MAX_ITEMS) {
     throw new RuntimeError('TOOL', `todos must be an array with 1-${String(TODO_MAX_ITEMS)} items`)
   }
   const items: TodoItem[] = []
   const contents = new Set<string>()
-  let inProgress = 0
   for (const value of raw) {
-    if (value === null || typeof value !== 'object') throw new RuntimeError('TOOL', 'each todo must be an object')
-    const row = value as Record<string, unknown>
-    const content = typeof row['content'] === 'string' ? row['content'].trim() : ''
-    if (content === '') throw new RuntimeError('TOOL', 'todo content must be a non-empty string')
-    if (contents.has(content)) throw new RuntimeError('TOOL', `duplicate todo content: ${content}`)
-    contents.add(content)
-    const status = row['status']
-    if (status !== 'pending' && status !== 'in_progress' && status !== 'completed') {
-      throw new RuntimeError('TOOL', `todo status must be pending|in_progress|completed; got ${String(status)}`)
-    }
-    if (status === 'in_progress') inProgress += 1
-    items.push({ content, status })
+    const item = parseTodoItem(value)
+    if (contents.has(item.content)) throw new RuntimeError('TOOL', `duplicate todo content: ${item.content}`)
+    contents.add(item.content)
+    items.push(item)
   }
-  if (inProgress > 1) throw new RuntimeError('TOOL', 'at most one todo may be in_progress')
-  if (ctx.todos === undefined) throw new RuntimeError('TOOL', 'todo store is unavailable in this mode')
-  await ctx.todos.replace(items)
-  const done = items.filter(item => item.status === 'completed').length
-  return { content: `Updated ${String(items.length)} tasks (${String(done)} completed).`, isError: false }
+  if (items.filter(item => item.status === 'in_progress').length > 1) {
+    throw new RuntimeError('TOOL', 'at most one todo may be in_progress')
+  }
+  return items
+}
+
+function parseTodoItem(value: unknown): TodoItem {
+  if (value === null || typeof value !== 'object') throw new RuntimeError('TOOL', 'each todo must be an object')
+  const row = value as Record<string, unknown>
+  const content = typeof row['content'] === 'string' ? row['content'].trim() : ''
+  if (content === '') throw new RuntimeError('TOOL', 'todo content must be a non-empty string')
+  const status = row['status']
+  if (status !== 'pending' && status !== 'in_progress' && status !== 'completed') {
+    throw new RuntimeError('TOOL', `todo status must be pending|in_progress|completed; got ${String(status)}`)
+  }
+  return { content, status }
 }
 
 async function bashTool(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolExecution> {
@@ -380,11 +395,10 @@ async function bashTool(args: Record<string, unknown>, ctx: ToolContext): Promis
     }
     const append = (chunk: Buffer): string => {
       if (captured >= BASH_MAX_OUTPUT_BYTES) return ''
-      const text = chunk.toString('utf8')
       const room = BASH_MAX_OUTPUT_BYTES - captured
-      const kept = text.length <= room ? text : text.slice(0, room)
+      const kept = chunk.length <= room ? chunk : chunk.subarray(0, room)
       captured += kept.length
-      return kept
+      return kept.toString('utf8')
     }
     const onAbort = (): void => {
       aborted = true

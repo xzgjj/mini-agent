@@ -24,10 +24,10 @@ import { createHash } from 'node:crypto'
 import { toolSignature } from './canonical.ts'
 import type { ToolCall } from './types.ts'
 
-export const REPEAT_REMINDER_LEVELS = [3, 5] as const
+const REPEAT_REMINDER_LEVELS = [3, 5] as const
 export const REPEAT_STOP_COUNT = 8
 
-export type RepeatReminderLevel = (typeof REPEAT_REMINDER_LEVELS)[number]
+type RepeatReminderLevel = (typeof REPEAT_REMINDER_LEVELS)[number]
 
 export interface RepeatReminder {
   level: RepeatReminderLevel
@@ -36,7 +36,7 @@ export interface RepeatReminder {
   text: string
 }
 
-export interface RepeatObservation {
+interface RepeatObservation {
   signature: string
   canonical: string
   count: number

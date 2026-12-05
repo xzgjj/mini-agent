@@ -29,6 +29,7 @@ import { pruneToolResults } from './prune.ts'
 import { enforceTurnInvariants } from './transcript.ts'
 import type { TurnPersistence } from './repository.ts'
 import type { SpillStore } from './spill.ts'
+import { applySpill } from './spill.ts'
 import { createTurnRecorder, type TurnRecorder, type TurnStats } from './turn-stats.ts'
 import type { ToolRuntime } from './tool-runtime.ts'
 import type { ChatMessage, TodoItem, TodoState, ToolContext, ToolSchema, Usage } from './types.ts'
@@ -143,6 +144,8 @@ export async function compactTranscript(request: {
   signal?: AbortSignal
   persist?: (summary: string, focus: string, retained: readonly ChatMessage[]) => Promise<void>
   onStart?: (reason: string) => void
+  /** Manual compaction may add framing to a tiny transcript; overflow retries may not. */
+  requireReduction?: boolean
 }): Promise<{ summary: string; retained: ChatMessage[] }> {
   const { messages } = request
   if (messages.length <= 1) return { summary: '', retained: [] }
@@ -156,7 +159,7 @@ export async function compactTranscript(request: {
   if (summary === '') throw new RuntimeError('EMPTY', 'compaction produced an empty summary')
   const retained = selectRetainedTail(messages, retainTokens)
   const next = compactedMessages(messages[0]!, summary, retained)
-  if (estimateMessagesTokens(next) >= before) {
+  if (estimateMessagesTokens(next) >= before && request.requireReduction !== false) {
     throw new RuntimeError('CONTEXT', 'compaction did not reduce the transcript')
   }
   if (request.persist !== undefined) await request.persist(summary, focus, retained)
@@ -242,21 +245,35 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
   let before = messages.length
   let started = false
   try {
-    await options.session?.ensure?.(options.input)
-    await compactIfNeeded(options)
-    // The persisted slice starts after compaction: the summary already lives in
-    // the checkpoint line and must not be appended a second time.
-    before = messages.length
+    before = await prepareTurn(options)
     started = true
     options.hooks?.onStart?.(options.context)
     messages.push({ role: 'user', content: options.input })
+
+    const todos = await createTodoState(options)
+    const toolContext = toolContextFor(options, todos)
+
     const result = await runLoop({
       provider: options.provider,
       messages,
       tools: options.tools,
       toolRuntime: options.toolRuntime,
-      toolContext: options.toolContext,
+      toolContext,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(options.compaction === undefined ? {} : { contextWindow: options.compaction.contextWindow }),
+      onContextOverflow: async () => {
+        const changed = await compactForOverflow(options)
+        if (changed) before = messages.length
+        return changed
+      },
+      ...(options.spill === undefined ? {} : {
+        spill: async (execution, call) => await applySpill(execution, {
+          store: options.spill!,
+          toolName: call.name,
+          ...(options.session?.id === null || options.session?.id === undefined ? {} : { sessionId: options.session.id }),
+        }),
+      }),
+      isReadOnly: name => options.toolRuntime.isReadOnly?.(name) ?? name === 'read',
       intercept: createEventPipe(options.hooks?.stages ?? []),
       onEvent: event => { observe(recorder, options.hooks, event) },
     })
@@ -276,5 +293,68 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
       ? await persistFailure(options.session, messages.slice(before), stats, runtimeError)
       : false
     return { ok: false, turn, error: runtimeError, stats, started, persisted, repaired }
+  }
+}
+
+/** Ensure the session exists, compact if needed, and return the persist boundary. */
+async function prepareTurn(options: TurnOptions): Promise<number> {
+  await options.session?.ensure?.(options.input)
+  try {
+    await compactIfNeeded(options)
+  } catch (error) {
+    const runtimeError = toRuntimeError(error)
+    if (runtimeError.code === 'CANCELED' || runtimeError.code === 'TIMEOUT') throw runtimeError
+    // Compaction is an optimisation, not the user's task: keep the turn alive.
+    options.hooks?.onCompactionError?.(runtimeError)
+  }
+  // The persisted slice starts after compaction: the summary and retained tail
+  // are already in the checkpoint and must not be appended a second time.
+  return options.messages.length
+}
+
+/** Add the session task list and every spill root allowed for `read`. */
+function toolContextFor(options: TurnOptions, todos: TodoState): ToolContext {
+  const readRoots = [...(options.toolContext.readRoots ?? []), ...(options.spill?.readRoots ?? [])]
+  return {
+    ...options.toolContext,
+    todos,
+    ...(readRoots.length === 0 ? {} : { readRoots }),
+  }
+}
+
+/** Compact once after a provider `CONTEXT`; failures are reported but not fatal. */
+async function compactForOverflow(options: TurnOptions): Promise<boolean> {
+  const config = options.compaction
+  if (config === undefined) return false
+  try {
+    const compacted = await compactTranscript({
+      provider: options.provider,
+      messages: options.messages,
+      contextWindow: config.contextWindow,
+      reason: '上下文溢出，压缩后重试',
+      ...(config.persist === undefined ? {} : { persist: config.persist }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(options.hooks?.onCompacting === undefined ? {} : { onStart: options.hooks.onCompacting }),
+    })
+    return compacted.summary !== ''
+  } catch (error) {
+    options.hooks?.onCompactionError?.(toRuntimeError(error))
+    return false
+  }
+}
+
+/** Session-owned task list; a read failure degrades to an empty list. */
+async function createTodoState(options: TurnOptions): Promise<TodoState> {
+  const session = options.session
+  let current: readonly TodoItem[] = options.todos ?? []
+  if (options.todos === undefined && session?.id !== null && session?.id !== undefined && session.loadTodos !== undefined) {
+    current = await session.loadTodos(session.id).catch(() => [])
+  }
+  return {
+    get items() { return current },
+    async replace(items): Promise<void> {
+      if (session?.id !== null && session?.id !== undefined) await session.appendTodos(session.id, items)
+      current = [...items]
+    },
   }
 }

@@ -37,6 +37,8 @@ export async function raceApproval<T>(
       settle(() => { reject(abortReason(signal, code)) })
     }
     signal.addEventListener('abort', onAbort, { once: true })
+    // Abort may have fired between the early check and `addEventListener`.
+    if (signal.aborted) onAbort()
     // `then` also catches a callback that throws synchronously; a bare
     // `work()` would leave the abort listener attached until the signal fires.
     void Promise.resolve()

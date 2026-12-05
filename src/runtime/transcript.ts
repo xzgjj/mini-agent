@@ -104,16 +104,23 @@ export function closeOpenToolCalls(
   let appended = 0
   for (const call of calls) {
     if (answered.has(call.id)) continue
-    const outcome = started === undefined
-      ? { code, detail }
-      : started.has(call.id)
-        ? { code: 'TOOL_OUTCOME_UNKNOWN', detail: OUTCOME_UNKNOWN_DETAIL }
-        : { code: 'TOOL_NOT_STARTED', detail: NOT_STARTED_DETAIL }
+    const outcome = repairOutcome(call.id, started, code, detail)
     messages.push({ role: 'tool', content: repairContent(outcome.code, outcome.detail), toolCallId: call.id })
     answered.add(call.id)
     appended += 1
   }
   return appended
+}
+
+function repairOutcome(
+  callId: string,
+  started: ReadonlySet<string> | undefined,
+  code: string,
+  detail: string,
+): { code: string; detail: string } {
+  if (started === undefined) return { code, detail }
+  if (started.has(callId)) return { code: 'TOOL_OUTCOME_UNKNOWN', detail: OUTCOME_UNKNOWN_DETAIL }
+  return { code: 'TOOL_NOT_STARTED', detail: NOT_STARTED_DETAIL }
 }
 
 const OUTCOME_UNKNOWN_DETAIL = 'The tool call was interrupted after dispatch; its outcome is unknown. Retry only if the operation is read-only or idempotent; if it may have side effects, verify external state or ask the user. Do not retry blindly.'

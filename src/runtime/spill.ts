@@ -28,7 +28,7 @@ export interface SpillStore {
   saveText(input: SpillSaveInput): Promise<SpillSaveResult>
 }
 
-export interface SpillPolicyOptions {
+interface SpillPolicyOptions {
   store: SpillStore
   toolName: string
   sessionId?: string

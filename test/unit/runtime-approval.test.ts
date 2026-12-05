@@ -20,6 +20,13 @@ test('raceApproval：signal 已中止时不发起回调，沿用 signal 的 Runt
   assert.equal(called, false)
 })
 
+test('raceApproval：回答回调同步抛错也走 Promise 拒绝路径', async () => {
+  await assert.rejects(
+    raceApproval(() => { throw new RuntimeError('TOOL', 'card handler failed') }, undefined),
+    (error: unknown) => error instanceof RuntimeError && error.message === 'card handler failed',
+  )
+})
+
 test('raceApproval：等待中中止立即拒绝，迟到回答不再结算', async () => {
   const controller = new AbortController()
   let answer: ((value: boolean) => void) | undefined
