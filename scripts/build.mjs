@@ -7,7 +7,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { cp, mkdir, readFile, rm } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -17,7 +17,10 @@ const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'))
 const version = String(pkg.version)
 
 await rm(DIST, { recursive: true, force: true })
-await rm(RELEASE, { recursive: true, force: true })
+// Keep the desktop installers: release/ also hosts electron-builder output.
+for (const entry of readdirSync(RELEASE, { withFileTypes: true, throwIfNoEntry: false }) ?? []) {
+  if (/^dsh-min-.*\.zip$/u.test(entry.name)) await rm(join(RELEASE, entry.name), { force: true })
+}
 await mkdir(join(DIST, 'bin'), { recursive: true })
 await mkdir(join(DIST, 'scripts'), { recursive: true })
 await mkdir(RELEASE, { recursive: true })
