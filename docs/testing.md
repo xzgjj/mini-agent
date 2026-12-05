@@ -268,4 +268,11 @@ node --test test/integration/
 | 真实分层 | `npm run check:imports` | ci | 全仓 `src/` 无越层 import |
 | 真实复杂度 | `npm run check:complexity` | ci | 873 个函数，51 条历史基线只降不升 |
 
+## P18 事件拦截管道（P2）
 
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 阶段组合 | `test/unit/event-pipe.test.ts` | unit | 左到右依次改写；`null` 短路且后续阶段不执行；空管道同引用透传 |
+| 脱敏 | 同上 | unit | 文本/推理增量、工具参数、工具输出、`done` 里的 provider 结果都替换密钥，非文本帧原样 |
+| 唯一出口 | 同上 | unit | `runLoop` 的 `onEvent` 只看到拦截后的帧，而返回的 `text` 与用量保持原值（脱敏只作用于展示面） |
+| 桌面消费 | `src/cli/rpc.ts` 的 `hooks.stages` | 集成 | RPC 帧在离开进程前已脱敏，桌面无需各自实现 |

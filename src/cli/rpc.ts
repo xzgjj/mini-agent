@@ -15,6 +15,7 @@ import { createInterface } from 'node:readline'
 import { resumeFromCheckpoint } from '../runtime/checkpoint.ts'
 import { estimateMessagesTokens } from '../runtime/compact.ts'
 import { RuntimeError, describeError, isRuntimeError } from '../runtime/errors.ts'
+import { redactSecrets } from '../runtime/event-pipe.ts'
 import type { LoopEvent } from '../runtime/loop.ts'
 import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
 import { createProvider } from '../runtime/factory.ts'
@@ -316,6 +317,9 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
           },
         },
         hooks: {
+          // The desktop renders frames verbatim; mask anything key-shaped the
+          // model echoed before a frame leaves this process.
+          stages: [redactSecrets()],
           onStart: () => { event({ type: 'turn-start', turnId: turn.id }) },
           onEvent: frame => { event(frame) },
           // The pills move while the turn runs; only the closed turn is written

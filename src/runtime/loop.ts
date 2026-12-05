@@ -54,6 +54,12 @@ interface LoopOptions {
   maxSteps?: number
   /** Consecutive identical tool calls tolerated before aborting the turn. */
   repeatLimit?: number
+  /**
+   * Interception seam: rewrites every frame before `onEvent` sees it, `null`
+   * drops it. Used for masking, filtering and frame accounting (see
+   * `event-pipe.ts`); it cannot delay or reorder the turn.
+   */
+  intercept?: (event: LoopEvent) => LoopEvent | null
   onEvent?: (event: LoopEvent) => void
 }
 
@@ -87,13 +93,19 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS
   const repeatLimit = options.repeatLimit ?? DEFAULT_REPEAT_LIMIT
 
+  /** The one place a frame leaves the loop: intercept, then the consumer. */
+  const emit = (event: LoopEvent): void => {
+    const next = options.intercept === undefined ? event : options.intercept(event)
+    if (next !== null) options.onEvent?.(next)
+  }
+
   try {
     for (;;) {
       if (steps >= maxSteps) throw new RuntimeError('TOOL', `step limit ${String(maxSteps)} exceeded`)
       steps += 1
       const stepStartedAt = Date.now()
       let firstTokenAt: number | null = null
-      options.onEvent?.({ type: 'step', step: steps, at: stepStartedAt })
+      emit({ type: 'step', step: steps, at: stepStartedAt })
       const result = await options.provider.stream(
         options.messages,
         resolveTools(options.tools),
@@ -101,7 +113,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
           onEvent: (event: StreamEvent) => {
             if (event.type === 'text-delta' || event.type === 'reasoning-delta') {
               if (firstTokenAt === null) firstTokenAt = Date.now()
-              options.onEvent?.(event)
+              emit(event)
             }
           },
         },
@@ -110,7 +122,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       accumulate(usage, result.usage)
       // Per-step usage and timing are what the stats/trajectory views fold; the
       // turn total stays on `usage` below for the existing consumers.
-      options.onEvent?.({
+      emit({
         type: 'step-end',
         step: steps,
         at: Date.now(),
@@ -130,8 +142,8 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       })
 
       if (calls.length === 0) {
-        options.onEvent?.({ type: 'usage', usage })
-        options.onEvent?.({ type: 'done', result })
+        emit({ type: 'usage', usage })
+        emit({ type: 'done', result })
         if (result.content.trim() === '') throw new RuntimeError('EMPTY', 'model returned an empty reply')
         return { messages: options.messages, text, steps, toolCalls, usage }
       }
@@ -149,13 +161,13 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
         if (overLimit && loopBroken === undefined) {
           loopBroken = new RuntimeError('TOOL', `repeated identical tool call ${String(call.name)} ${String(repeatLimit)} times`)
         }
-        options.onEvent?.({ type: 'tool-start', call })
+        emit({ type: 'tool-start', call })
         const execution = repeated > 1 || loopBroken !== undefined
           ? { content: 'ERROR LOOP: repeated identical tool call; change strategy or arguments', isError: true }
           : await runTool(call, { ...options.toolContext, signal: controller.signal }, options.toolRuntime)
         // Always answer every tool_call: an orphaned call makes the next request a 400.
         options.messages.push({ role: 'tool', content: execution.content, toolCallId: call.id })
-        options.onEvent?.({ type: 'tool-end', call, content: execution.content, isError: execution.isError })
+        emit({ type: 'tool-end', call, content: execution.content, isError: execution.isError })
       }
       if (loopBroken !== undefined) throw loopBroken
     }

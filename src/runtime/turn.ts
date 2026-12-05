@@ -22,6 +22,7 @@
  */
 import { buildCompactionMessages, compactedMessages, estimateMessagesTokens, shouldCompact } from './compact.ts'
 import { RuntimeError, toRuntimeError } from './errors.ts'
+import { createEventPipe, type EventStage } from './event-pipe.ts'
 import type { ChatProvider } from './factory.ts'
 import { runLoop, type LoopEvent } from './loop.ts'
 import { enforceTurnInvariants } from './transcript.ts'
@@ -75,7 +76,12 @@ interface TurnCompaction {
 interface TurnHooks {
   /** Fired after compaction, right before the user message enters the transcript. */
   onStart?(turn: Turn): void
-  /** Every loop frame, in order. */
+  /**
+   * Interception stages applied to every frame before `onEvent`, left to right
+   * (masking, filtering). A stage returning `null` drops the frame.
+   */
+  stages?: readonly EventStage[]
+  /** Every loop frame, in order, after `stages`. */
   onEvent?(event: LoopEvent): void
   /** Partial snapshots (after each step) and the final one. */
   onStats?(stats: TurnStats): void
@@ -250,6 +256,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
       toolRuntime: options.toolRuntime,
       toolContext: options.toolContext,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
+      intercept: createEventPipe(options.hooks?.stages ?? []),
       onEvent: event => { observe(recorder, options.hooks, event) },
     })
     const repaired = enforceTurnInvariants(messages, 'INTERNAL', 'turn closed with an unanswered tool call')
