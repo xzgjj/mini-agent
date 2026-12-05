@@ -290,6 +290,7 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       // 设置是居中弹窗，不是侧边抽屉；一次只显示一页，导航五页固定。
       assert.equal(settings.modal, true)
       assert.deepEqual(settings.pages, ['general', 'models', 'account', 'web', 'permission'])
+      assert.equal(settings.pagesAtOpen, 'general', '打开时落在通用页')
       assert.deepEqual(settings.visiblePages, ['general'])
       assert.equal(settings.activeSection, 'general')
       assert.deepEqual(settings.navLabels, ['通用', '模型', '登录', '联网', '权限'])

@@ -243,6 +243,7 @@ async function smokeStopTurn() {
   if (smokeValue('DESKTOP_SMOKE_STOP') !== '1' || win === null) return
   await typePrompt('慢问')
   await delay(1200)
+  await captureShot(process.env.DESKTOP_SMOKE_SHOT_BUSY)
   await win.webContents.executeJavaScript(`document.getElementById('stop').click()`)
   await delay(1500)
 }
@@ -251,22 +252,29 @@ async function smokeSettings() {
   if (smokeValue('DESKTOP_SMOKE_SETTINGS') !== '1' || win === null) return
   await win.webContents.executeJavaScript(`document.getElementById('open-settings').click()`)
   await delay(900)
-  // 分页切换走真实点击路径：点「模型」→ 只显示模型页，再回到通用。
+  // 分页切换走真实点击路径：先记下打开时的可见页，再点「模型」验证只显示一页；
+  // 截图后可回到通用页，保证 finish 状态与未指定停留页时一致。
+  const stay = smokeValue('DESKTOP_SMOKE_SETTINGS_PAGE')
   await win.webContents.executeJavaScript(`(() => {
-    const nav = document.getElementById('settings-nav')
-    nav.querySelector('[data-section="models"]').click()
+    const pages = [...document.querySelectorAll('.settings-page')].filter(node => !node.hidden).map(node => node.dataset.page)
+    document.body.dataset.smokeSettingsPagesOpen = pages.join(',')
+    document.getElementById('settings-nav').querySelector('[data-section="models"]').click()
   })()`)
   await delay(200)
   await win.webContents.executeJavaScript(`(() => {
     const pages = [...document.querySelectorAll('.settings-page')].filter(node => !node.hidden).map(node => node.dataset.page)
     document.body.dataset.smokeSettingsNav = pages.join(',')
-    document.getElementById('settings-nav').querySelector('[data-section="general"]').click()
+    const stay = ${JSON.stringify(stay)}
+    document.getElementById('settings-nav').querySelector('[data-section="' + (stay || 'general') + '"]').click()
   })()`)
   if (smokeValue('DESKTOP_SMOKE_ADD_PROVIDER') === '1') {
     await win.webContents.executeJavaScript(`document.getElementById('open-provider').click()`)
     await delay(400)
   }
   await captureSettingsSmoke()
+  if (stay !== '') {
+    await win.webContents.executeJavaScript(`document.getElementById('settings-nav').querySelector('[data-section="general"]').click()`)
+  }
 }
 
 /** Fill the composer and submit one prompt through the real UI path. */
@@ -279,15 +287,19 @@ async function typePrompt(text) {
   })()`)
 }
 
-/** Screenshot while the drawer/modal is actually on screen (finish-time is too late). */
-async function captureSettingsSmoke() {
-  const target = process.env.DESKTOP_SMOKE_SHOT_SETTINGS
+/** Screenshot the window to `target` (no-op when unset or no window). */
+async function captureShot(target) {
   if (target === undefined || target === '' || win === null) return
   win.showInactive()
   await delay(400)
   const image = await win.webContents.capturePage()
   await mkdir(dirname(target), { recursive: true })
   await writeFile(target, image.toPNG())
+}
+
+/** Screenshot while the settings modal is actually on screen (finish-time is too late). */
+async function captureSettingsSmoke() {
+  await captureShot(process.env.DESKTOP_SMOKE_SHOT_SETTINGS)
 }
 
 function delay(ms) {
@@ -362,6 +374,7 @@ async function probeUi() {
       activeSection: document.querySelector('#settings-nav .is-active')?.dataset.section ?? '',
       navLabels: [...document.querySelectorAll('#settings-nav button')].map(node => node.textContent),
       navClick: document.body.dataset.smokeSettingsNav ?? '',
+      pagesAtOpen: document.body.dataset.smokeSettingsPagesOpen ?? '',
       current: document.getElementById('model-current').textContent,
       context: document.getElementById('context-state').textContent,
       providers: [...document.querySelectorAll('.provider-row')].map(node => ({
