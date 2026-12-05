@@ -67,7 +67,8 @@
       if (safe === '') return alt
       return `<img src="${escapeHtml(safe)}" alt="${alt}" loading="lazy" decoding="async">`
     })
-    text = text.replace(LINK, (whole, label, url) => {      const safe = safeUrl(url)
+    text = text.replace(LINK, (whole, label, url) => {
+      const safe = safeUrl(url)
       if (safe === '') return label
       const target = safe.startsWith('mailto:') ? '' : ' target="_blank" rel="noopener noreferrer"'
       return `<a href="${escapeHtml(safe)}"${target}>${label}</a>`
@@ -578,7 +579,7 @@
 
         for (let index = 0; index < blocks.length; index += 1) {
           const block = blocks[index]
-          const signature = JSON.stringify(block)
+          const unstable = index >= frozen
           let entry = cache.get(block.key)
           if (entry !== undefined && entry.kind !== block.kind) {
             cache.delete(block.key)
@@ -586,13 +587,17 @@
             changed = true
           }
           if (entry === undefined) {
-            entry = { node: buildBlock(block, streaming, write), signature, kind: block.kind }
+            entry = { node: buildBlock(block, streaming, write), signature: JSON.stringify(block), kind: block.kind }
             cache.set(block.key, entry)
             changed = true
-          } else if (index >= frozen && entry.signature !== signature) {
-            entry.node = buildBlock(block, streaming, write)
-            entry.signature = signature
-            changed = true
+          } else if (unstable) {
+            // 只有尾部块还会变；已冻结的块不参与逐帧比对，避免每帧 JSON 化整篇。
+            const signature = JSON.stringify(block)
+            if (entry.signature !== signature) {
+              entry.node = buildBlock(block, streaming, write)
+              entry.signature = signature
+              changed = true
+            }
           }
           nodes.push(entry.node)
         }

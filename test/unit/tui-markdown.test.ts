@@ -12,6 +12,11 @@ test('纯文本走 wrap 原路，行为不变', () => {
   assert.deepEqual(formatMarkdown(text, 12), wrap(text, 12))
 })
 
+test('词里的连字符与下划线不算标记，仍按纯文本折行', () => {
+  const text = 'state-of-the-art 的 file_name 与 snake_case 都不该被当成 Markdown。'
+  assert.deepEqual(formatMarkdown(text, 20), wrap(text, 20))
+})
+
 test('标题去掉井号并加粗', () => {
   const [line] = formatMarkdown('## 成都天气', 40)
   assert.equal(strip(line), '成都天气')

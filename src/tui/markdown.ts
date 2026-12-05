@@ -35,6 +35,8 @@ const ORDERED = /^(\s*)(\d{1,9}[.)])\s+(.*)$/
 const TASK = /^\[([ xX])\]\s+(.*)$/
 const TABLE_ROW = /^\s*\|.*\|\s*$/
 const TABLE_DELIM = /^\s*\|?(?:\s*:?-{1,}:?\s*\|)+\s*:?-{1,}:?\s*\|?\s*$/
+/** 只有真出现标记才走渲染：普通散文（含 `-`/`_` 的词）仍走原来的 `wrap`。 */
+const MARKER = /(?:^|\n)\s{0,3}(?:#{1,6}\s|[-*+]\s|\d{1,9}[.)]\s|>|\||```|~~~|---)|\*\*|__|~~|`/m
 
 /** 行内语法 → 带样式的分段，按出现顺序拼回原文。 */
 function parseInline(line: string): Segment[] {
@@ -164,7 +166,7 @@ function formatTableRow(line: string, width: number, header: boolean): string[] 
  * @param width - 可用列宽。
  */
 export function formatMarkdown(text: string, width: number): string[] {
-  if (!/[#>*`|_-]/.test(text)) return wrap(text, width)
+  if (!MARKER.test(text)) return wrap(text, width)
   const source = text.replace(/\r\n?/g, '\n').split('\n')
   const lines: string[] = []
   for (let index = 0; index < source.length; index += 1) {
