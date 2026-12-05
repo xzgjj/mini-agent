@@ -3,7 +3,9 @@
  * run. This catches "works in the repo, broken after `npm pack`" drift.
  */
 import { spawnSync } from 'node:child_process'
-import { resolve } from 'node:path'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -34,5 +36,19 @@ for (const required of ['bin/dsh-min.mjs', 'src/cli/main.ts', 'LICENSE']) {
 const help = run(process.execPath, ['bin/dsh-min.mjs', 'help'], { shell: false })
 if (help.status !== 0 || !help.stdout.includes('dsh-min')) {
   throw new Error(`bin help failed: ${help.stderr.trim()}`)
+}
+
+// New surfaces must also run from the packed tree, not only from the repo.
+const home = mkdtempSync(join(tmpdir(), 'dsh-min-pack-'))
+try {
+  const env = { ...process.env, DSH_MIN_HOME: home, DSH_HOME: home }
+  const model = run(process.execPath, ['bin/dsh-min.mjs', 'model', 'list', '--json'], { shell: false, env })
+  if (model.status !== 0 || !model.stdout.includes('"deepseek"')) throw new Error(`model list failed: ${model.stderr.trim()}`)
+  const web = run(process.execPath, ['bin/dsh-min.mjs', 'web', 'status', '--json'], { shell: false, env })
+  if (web.status !== 0 || !web.stdout.includes('"searchProvider"')) throw new Error(`web status failed: ${web.stderr.trim()}`)
+  const provider = run(process.execPath, ['bin/dsh-min.mjs', 'model', 'provider', 'set', '--id', 'smoke', '--base-url', 'https://api.smoke.test/v1', '--model', 'm1'], { shell: false, env })
+  if (provider.status !== 0 || !provider.stdout.includes('smoke')) throw new Error(`model provider set failed: ${provider.stderr.trim()}`)
+} finally {
+  rmSync(home, { recursive: true, force: true })
 }
 console.log(`package: ${String(files.size)} files, bin ok`)
