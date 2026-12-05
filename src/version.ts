@@ -1,2 +1,5 @@
-/** One version string for CLI, RPC handshake and `version` command. */
-export const VERSION = '0.5.0'
+/**
+ * Version of the running build, re-exported from the runtime layer so the CLI,
+ * the MCP handshake and the HTTP user agents all read one literal.
+ */
+export { VERSION } from './runtime/version.ts'

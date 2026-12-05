@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline'
 import { createHash } from 'node:crypto'
 
 import { RuntimeError } from '../runtime/errors.ts'
+import { VERSION } from '../runtime/version.ts'
 import type { McpServerConfig } from '../settings/config.ts'
 
 const PROTOCOL_VERSION = '2024-11-05'
@@ -72,7 +73,7 @@ export class McpStdioClient {
     await this.request('initialize', {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: {},
-      clientInfo: { name: 'mini-agent', version: '0.4.0' },
+      clientInfo: { name: 'mini-agent', version: VERSION },
     }, STARTUP_TIMEOUT_MS)
     this.notify('notifications/initialized', {})
   }

@@ -1086,6 +1086,7 @@ function applyDoctorView(doctor, account) {
   $('rail-key').textContent = signedIn ? `账号 · ${account.source || 'file'}` : '账号 · 未登录'
   $('model-current').textContent = `${doctor.provider || '—'}/${doctor.model || '—'}`
   $('drawer-version').textContent = `mini-agent ${doctor.version || ''}`.trim()
+  $('settings-foot-note').textContent = `desktop · ${doctor.version || 'unknown'}`
 }
 
 /** 登录页只有一个账号，且与模型/厂商完全解耦；不登录也能用。 */

@@ -39,6 +39,7 @@ import {
   type RetryPolicy,
 } from '../legacy.ts'
 import { MIN_AGENT_ERROR_CODES } from '../errors.ts'
+import { VERSION } from '../runtime/version.ts'
 
 const EXIT_CODES: Readonly<Record<MinAgentErrorCode, number>> = {
   UNAVAILABLE: 3,
@@ -132,7 +133,7 @@ class UsageError extends Error {
 function contract(flags: Flags): number {
   const payload = {
     name: 'dsh-min-agent',
-    version: '0.2.0',
+    version: VERSION,
     errorCodes: [...MIN_AGENT_ERROR_CODES],
     events: [...KNOWN_EVENT_TYPES],
     requiredEvents: [...REQUIRED_EVENT_TYPES],

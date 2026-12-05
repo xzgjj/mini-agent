@@ -9,6 +9,7 @@ import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 
 import { RuntimeError } from '../runtime/errors.ts'
+import { VERSION } from '../runtime/version.ts'
 
 const MAX_BYTES = 300_000
 const MAX_CHARS = 20_000
@@ -134,7 +135,7 @@ async function request(url: URL, signal: AbortSignal): Promise<Response> {
       signal,
       headers: {
         accept: 'text/html, text/plain, application/json, application/xml;q=0.9, */*;q=0.5',
-        'user-agent': 'mini-agent/0.4.0',
+        'user-agent': `mini-agent/${VERSION}`,
       },
     })
   } catch (error) {

@@ -9,6 +9,7 @@
  * rather than a silent empty answer.
  */
 import { RuntimeError } from '../runtime/errors.ts'
+import { VERSION } from '../runtime/version.ts'
 import type { ProviderSearchResult, WebSearchProvider } from './seam.ts'
 
 const DEEPSEEK_SEARCH_BASE_URL = 'https://api.deepseek.com/anthropic/v1'
@@ -17,7 +18,7 @@ const DEEPSEEK_OFFICIAL_PROVIDER_ID = 'deepseek-official'
 const DEEPSEEK_SEARCH_API_VERSION = '2023-06-01'
 const SEARCH_MAX_TOKENS = 4_096
 const SEARCH_MAX_USES = 5
-const USER_AGENT = 'mini-agent/0.4.0'
+const USER_AGENT = `mini-agent/${VERSION}`
 
 interface Source {
   url: string

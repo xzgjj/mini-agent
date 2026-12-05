@@ -47,8 +47,8 @@ npm run dist:dir      # 只出 release/win-unpacked
 产物：
 
 - `release/win-unpacked/mini-agent.exe`
-- `release/mini-agent-0.4.0-x64-setup.exe`
-- `release/mini-agent-0.4.0-x64-portable.exe`
+- `release/mini-agent-0.5.0-x64-setup.exe`
+- `release/mini-agent-0.5.0-x64-portable.exe`
 
 安装包未签名；首次运行 SmartScreen 会提示。图标在 `assets/icon.png`。
 

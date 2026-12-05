@@ -293,3 +293,10 @@ node --test test/integration/
 | 空闲断言 | 同上 | unit | `assertIdle` 沿用调用方措辞；`waitIdle` 超时返回 false、释放后立即 true |
 | 单测穿针 | `test/unit/runtime-turn.test.ts` | unit | `runTurn` 只认 `context`，`onStart` 收到完整快照 |
 | 行为不回归 | `test/integration/rpc-chat.test.ts` | integration | RPC 的 BUSY 拒绝、取消、shutdown 等待与以前一致 |
+## P21 版本单一来源（0.5.0）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 三处清单一致 | `test/unit/version.test.ts` | unit | `VERSION` == `package.json` == `package-lock.json`（含 `packages['']`）== `desktop/package.json` == `desktop/package-lock.json` |
+| 无版本副本 | 同上 | unit | MCP 握手、HTTP user-agent、桥契约不写死 `x.y.z`，一律读 `runtime/version.ts` |
+| 产物自检 | `scripts/build.mjs` | build | `dist` 的 `version` 输出必须等于清单版本，`help` 必须能加载整条 CLI 链 |
