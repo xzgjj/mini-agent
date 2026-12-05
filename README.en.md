@@ -148,6 +148,7 @@ TUI and desktop share the same input rules: type `@` at line start or after whit
 | `model [show\|list\|set]` | model, endpoint, output and reasoning |
 | `context [show\|set\|reset]` | manual context limit |
 | `tools [--json]` | tool sources, health and permission projection |
+| `balance [--json]` | balances: query vendor billing APIs with the configured key |
 | `login / logout / whoami` | credentials (shared with DSH) |
 | `doctor [--json]` | Node, config, credential source, session count, git |
 | `update [--check]` | upgrade guidance |

@@ -185,6 +185,25 @@
             </div>
           </section>
 
+          <section class="settings-page" data-page="balance" hidden>
+            <h3>余额</h3>
+            <div class="balance-hero">
+              <div class="balance-hero-main">
+                <span class="balance-label">当前模型额度</span>
+                <strong class="balance-amount" id="balance-primary">—</strong>
+                <span class="muted" id="balance-caption">尚未查询</span>
+              </div>
+              <div class="balance-hero-side">
+                <span class="muted" id="balance-updated">尚未查询</span>
+                <button class="secondary-btn balance-refresh" id="refresh-balance" type="button">刷新</button>
+              </div>
+            </div>
+            <div class="balance-list" id="balance-list" aria-label="各提供商余额"></div>
+            <p class="hint" id="balance-empty" hidden>还没有可查询的提供商：先在「模型」页写入 API key。</p>
+            <p class="hint danger" id="balance-error" hidden></p>
+            <p class="hint">只按 API 凭据查询：置顶厂商走官方 <code>/user/balance</code>，OpenRouter 走 credits，Kimi 走余额接口；其它厂商或套餐没有公开接口时显示「不支持」。Harness 的账号余额走 Platform 登录（<code>x-dsh-auth-token</code>），和这里的 API key 不是同一条链路，不能复用。</p>
+          </section>
+
           <section class="settings-page" data-page="account" hidden>
             <h3>登录</h3>
             <div class="account-card">
@@ -307,6 +326,7 @@
   <script src="composer-model.cjs"></script>
   <script src="settings-nav.cjs"></script>
   <script src="settings-model.cjs"></script>
+  <script src="balance-model.cjs"></script>
   <script src="attachment-model.cjs"></script>
   <script src="attachment-ui.cjs"></script>
   <script src="stats-model.cjs"></script>

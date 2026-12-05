@@ -166,6 +166,11 @@ dsh-min web fetch https://api-docs.deepseek.com/zh-cn/guides/search/
 dsh-min web set --search-provider deepseek-search-api --count 5
 dsh-min web search "今天的汇率" --json
 
+# 余额（只按已配置的 API 凭据查厂商账单接口）
+dsh-min balance
+dsh-min balance --json
+dsh-min balance --provider deepseek --json
+
 # 凭据
 echo "sk-..." | dsh-min login --provider deepseek
 dsh-min whoami --json
@@ -216,3 +221,16 @@ Windows 上 `ls -la`、`rm -rf` 这类 POSIX 写法本来就不成立；换成 P
 3. 下一轮 `prompt` 直接在修复后的历史上继续，不再出现 `An assistant message with 'tool_calls' must be followed by tool messages` 的 400。
 
 定位历史故障：`grep '"type":"turn-error"' ~/.dsh-min/sessions/*.jsonl`。
+
+## 12 余额查询（balance）
+
+`balance` 只读厂商账单接口，凭据走与模型相同的解析链（env → `$DSH_HOME/.credentials.yaml` → `.env`），请求头 `Authorization: Bearer`，输出里不出现 key。
+
+| 厂商 | 端点 | 说明 |
+| --- | --- | --- |
+| DeepSeek | `GET /user/balance` | 充值余额 + 赠金余额 |
+| OpenRouter | `GET /api/v1/credits` | 需要 Management key；剩余 = total_credits − total_usage |
+| Kimi | `GET /v1/users/me/balance` | available / voucher / cash |
+| SiliconFlow | `GET /v1/user/info` | totalBalance / chargeBalance |
+
+其它厂商或套餐没有公开接口时返回 `unsupported`，不伪造 0 余额。桌面「设置 → 余额」读同一份 `balance --json`；DSH 的账号余额走 Platform 登录（`x-dsh-auth-token`），与 API key 不是同一条链路，不能复用。

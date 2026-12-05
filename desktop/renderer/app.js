@@ -17,6 +17,7 @@ const MiniMarkdown = window.MiniMarkdown
 const ComposerModel = window.ComposerModel
 const SettingsNav = window.SettingsNav
 const SettingsModel = window.SettingsModel
+const BalanceModel = window.BalanceModel
 const AttachmentModel = window.AttachmentModel
 const AttachmentUI = window.AttachmentUI
 const StatsModel = window.StatsModel
@@ -29,6 +30,10 @@ let state = Chat.emptyState()
 let sessions = []
 let workspaces = []
 let settings = null
+/** 余额快照独立于设置整包：打开余额页才拉，失败不拖慢其它页。 */
+let balance = null
+let balanceFetchedAt = 0
+let balanceLoading = false
 let dialogProvider = null
 let workspace = ''
 let frame = null
@@ -236,6 +241,7 @@ function afterEvent(event) {
     void refreshSessions()
   }
   if (event.type === 'turn-end' || event.type === 'turn-error') refreshRail()
+  touchBalanceAfter(event)
   if (event.type === 'session' || event.type === 'turn-end' || event.type === 'turn-error') void refreshSessions()
   if (event.type === 'turn-end' && traceVisible) void refreshTrace()
   if (event.type === 'permission-changed') markPermission()
@@ -243,8 +249,14 @@ function afterEvent(event) {
   if (event.type === 'agent-exit') setLive('offline')
 }
 
-function applyConfigEvent(event) {
-  if (event.model !== undefined) $('status-model').textContent = String(event.model.model ?? event.model)
+/** 一回合结束后余额可能已变：标脏，余额页开着就立刻重查。 */
+function touchBalanceAfter(event) {
+  if (event.type !== 'turn-end') return
+  balanceFetchedAt = 0
+  if (!$('settings').hidden && settingsPage === 'balance') void refreshBalance({ force: true })
+}
+
+function applyConfigEvent(event) {  if (event.model !== undefined) $('status-model').textContent = String(event.model.model ?? event.model)
   $('chat-sub').textContent = modelLine()
 }
 
@@ -1060,6 +1072,7 @@ function renderSettings(data) {
   const account = data.account ?? { configured: false, source: 'missing' }
   applyDoctorView(doctor, account)
   renderModelSettings(data.model)
+  renderBalance()
   renderAccount(account)
   renderWebSettings(data.web)
   if (state.permission === 'ask' && typeof doctor.permission === 'string') state.permission = doctor.permission
@@ -1215,6 +1228,78 @@ function describeWebProvider(providers, id, label) {
   const provider = (Array.isArray(providers) ? providers : []).find(item => item.id === id)
   if (provider === undefined) return `${label}：未知`
   return provider.available ? `${label}：ready` : `${label}：不可用（${provider.detail ?? '未配置'}）`
+}
+
+/** 10 秒内复用同一份快照，避免切页/重开设置时连打厂商接口。 */
+async function refreshBalance({ force = false } = {}) {
+  if (balanceLoading) return
+  if (!force && balanceFetchedAt > 0 && Date.now() - balanceFetchedAt < 10_000) return
+  balanceLoading = true
+  const button = $('refresh-balance')
+  button.disabled = true
+  button.textContent = '查询中…'
+  renderBalance()
+  try {
+    balance = await api.app.balance()
+  } catch (error) {
+    balance = { checkedAt: new Date().toISOString(), currentProvider: '', providers: [], error: `余额读取失败：${errorText(error)}` }
+  } finally {
+    balanceFetchedAt = Date.now()
+    balanceLoading = false
+    button.disabled = false
+    button.textContent = '刷新'
+    renderBalance()
+  }
+}
+
+function balanceRows() {
+  return Array.isArray(balance?.providers) ? balance.providers : []
+}
+
+function balanceError() {
+  return typeof balance?.error === 'string' ? balance.error : ''
+}
+
+function renderBalance() {
+  const view = BalanceModel.primary(balance)
+  const rows = balanceRows()
+  const error = balanceError()
+  const loading = balanceLoading && balance === null
+  $('balance-primary').textContent = view.value
+  $('balance-caption').textContent = loading ? '正在读取余额…' : view.caption
+  $('balance-updated').textContent = error === '' ? BalanceModel.freshness(balance?.checkedAt) : '查询失败'
+  $('balance-list').replaceChildren(...rows.map(balanceRow))
+  $('balance-empty').hidden = rows.length > 0 || balance === null || error !== ''
+  $('balance-error').hidden = error === ''
+  $('balance-error').textContent = error
+}
+
+function balanceRow(row) {
+  const element = document.createElement('div')
+  element.className = 'balance-row'
+  element.dataset.provider = row.id
+  element.dataset.status = row.status
+  const dot = document.createElement('span')
+  dot.className = `status-dot${row.status === 'ok' ? '' : ' is-missing'}`
+  dot.title = BalanceModel.statusLabel(row)
+  const text = document.createElement('div')
+  text.className = 'balance-text'
+  const name = document.createElement('strong')
+  name.textContent = row.label
+  const meta = document.createElement('span')
+  meta.className = 'muted'
+  meta.textContent = BalanceModel.detail(row)
+  text.append(name, meta)
+  const value = document.createElement('div')
+  value.className = 'balance-value'
+  const amount = document.createElement('strong')
+  amount.textContent = BalanceModel.amount(row)
+  const status = document.createElement('span')
+  status.className = 'balance-status'
+  status.textContent = BalanceModel.statusLabel(row)
+  value.append(amount, status)
+  element.append(dot, text, value)
+  return element
 }
 
 function openProviderDialog(provider) {
@@ -1621,6 +1706,12 @@ function bindSettings() {
   })
   $('save-model').addEventListener('click', () => void saveModel())
   $('save-web').addEventListener('click', () => void saveWeb())
+  $('refresh-balance').addEventListener('click', () => void refreshBalance({ force: true }))
+  // 余额页停留时每分钟刷一次；页面隐藏或切走就停，离开设置不产生后台请求。
+  setInterval(() => {
+    if ($('settings').hidden || settingsPage !== 'balance') return
+    void refreshBalance({ force: true })
+  }, 60_000)
   $('open-provider').addEventListener('click', () => openProviderDialog())
   $('provider-form').addEventListener('submit', event => void submitProvider(event))
   $('provider-cancel').addEventListener('click', closeProviderDialog)
@@ -1671,6 +1762,7 @@ function showSettingsPage(id, { focus = true } = {}) {
   for (const page of $('settings').querySelectorAll('[data-page]')) {
     page.hidden = page.dataset.page !== settingsPage
   }
+  if (settingsPage === 'balance' && !$('settings').hidden) void refreshBalance()
 }
 
 async function openSettings(page = null) {
@@ -1680,6 +1772,7 @@ async function openSettings(page = null) {
   showSettingsPage(settingsPage, { focus: false })
   $('settings-nav').querySelector('.is-active')?.focus()
   await refreshSettings()
+  if (settingsPage === 'balance') void refreshBalance()
 }
 
 function closeSettings() {
@@ -1710,7 +1803,7 @@ function updateTheme() {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  const missing = ['ChatState', 'WorkspaceState', 'TurnRail', 'TurnRailUI', 'ComposerModel', 'SettingsNav']
+  const missing = ['ChatState', 'WorkspaceState', 'TurnRail', 'TurnRailUI', 'ComposerModel', 'SettingsNav', 'BalanceModel']
     .filter(name => window[name] === undefined)
   if (missing.length > 0) {
     toast(`renderer 模块缺失：${missing.join('、')}，无法启动`, true)

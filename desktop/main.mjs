@@ -294,6 +294,8 @@ async function smokeSettings() {
     await win.webContents.executeJavaScript(`document.getElementById('open-provider').click()`)
     await delay(400)
   }
+  // 余额页要等一次 CLI 查询回来再截图，否则只能拍到「查询中…」；打包后冷启动更慢。
+  if (stay === 'balance') await delay(2500)
   await captureSettingsSmoke()
   if (stay !== '') {
     await win.webContents.executeJavaScript(`document.getElementById('settings-nav').querySelector('[data-section="general"]').click()`)
@@ -496,6 +498,12 @@ async function probeUi() {
       webHint: document.getElementById('web-hint').textContent,
       webSearch: document.getElementById('web-search-provider').value,
       webFetch: document.getElementById('web-fetch-provider').value,
+      balance: {
+        page: Boolean(document.querySelector('.settings-page[data-page="balance"]')),
+        nav: document.querySelector('#settings-nav [data-section="balance"]')?.textContent ?? '',
+        hero: Boolean(document.querySelector('.settings-page[data-page="balance"] .balance-hero')),
+        refresh: document.getElementById('refresh-balance') !== null
+      },
       dialog: {
         visible: !document.getElementById('provider-dialog').hidden,
         title: document.getElementById('provider-title').textContent,
@@ -593,6 +601,7 @@ function registerIpc() {
   handle(CHANNELS.cliLogin, async payload => await cli.login(String(payload?.provider ?? ''), String(payload?.key ?? '')))
   handle(CHANNELS.appState, async () => await appState())
   handle(CHANNELS.appSettings, async () => await settingsState())
+  handle(CHANNELS.appBalance, async () => await balanceState())
   handle(CHANNELS.appSessions, async () => await listSessions())
   handle(CHANNELS.appSetModel, async payload => await cli.run('model', ['set', String(payload?.value ?? '')]))
   handle(CHANNELS.appWorkspace, async () => await chooseWorkspace())
@@ -694,9 +703,25 @@ async function settingsState() {
   }
 }
 
+/**
+ * 余额查询是独立 IPC：设置页打开时再拉，不拖慢启动，也不用把网络失败
+ * 混进 settingsState 的整包结果。CLI 已做超时与错误码映射，这里只兜底。
+ */
+async function balanceState() {
+  const result = await cli.run('balance', ['--json'])
+  const fallback = { checkedAt: new Date().toISOString(), currentProvider: '', providers: [], error: '余额查询失败' }
+  if (result.code !== 0) {
+    return { ...fallback, error: String(result.stderr || fallback.error).trim().slice(0, 300) }
+  }
+  const payload = parseJson(result.stdout)
+  if (payload === null || typeof payload !== 'object' || !Array.isArray(payload.providers)) {
+    return { ...fallback, error: '余额返回格式无法识别' }
+  }
+  return payload
+}
+
 /** `MINI_AGENT_ACCOUNT: configured（来源 file，只读）` → redacted state. */
-function parseAccountStatus(text) {
-  const line = String(text ?? '')
+function parseAccountStatus(text) {  const line = String(text ?? '')
   const configured = /:\s*configured/u.test(line)
   const source = /来源\s*([a-z-]+)/u.exec(line)?.[1] ?? (configured ? 'file' : 'missing')
   return { configured, source }

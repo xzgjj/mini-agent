@@ -6,7 +6,7 @@
  */
 import { UsageError, intFlag, parseArgv, textFlag } from './args.ts'
 import { authCommand } from './auth.ts'
-import { contextCommand, doctorCommand, modelCommand, sessionsCommand, toolsCommand, updateCommand, webCommand, whoamiCommand } from './commands.ts'
+import { contextCommand, doctorCommand, modelCommand, sessionsCommand, toolsCommand, updateCommand, webCommand, whoamiCommand, balanceCommand } from './commands.ts'
 import { runPrint } from './print.ts'
 import { runRepl } from './repl.ts'
 import { runRpc } from './rpc.ts'
@@ -45,6 +45,7 @@ const HELP = `dsh-min — 零依赖终端 Agent（不装 DSH 也能跑）
   context [show|set|reset]      手动上下文上限
   tools [--json]                工具源、健康状态与各权限可见工具
   web [status|search|fetch|set] 联网：提供方、来源数、DeepSeek Search API
+  balance [--json]              余额：按 API 凭据查 DeepSeek / OpenRouter / Kimi 等
   login | logout | whoami       凭据（复用 DSH 凭据文件）
   doctor [--json]               环境诊断
   update [--check]              升级指引
@@ -90,6 +91,8 @@ export async function main(argv: readonly string[]): Promise<number> {
         return await toolsCommand(parsed)
       case 'web':
         return await webCommand(parsed)
+      case 'balance':
+        return await balanceCommand(parsed)
       case 'doctor':
         return await doctorCommand(parsed)
       case 'update':

@@ -37,6 +37,8 @@ describe('桌面 IPC 契约', () => {
     assertCliRun('model', ['list'])
     assertCliRun('model', ['list', '--json'])
     assertCliRun('doctor', ['--json'])
+    assertCliRun('balance', ['--json'])
+    assert.throws(() => assertCliRun('balance', ['--json', '--provider', 'deepseek']), /not allowed/)
     assertCliRun('tools', [])
     assertCliRun('update', ['--check'])
     assert.throws(() => assertCliRun('bash', ['-c', 'whoami']), /not allowed/)

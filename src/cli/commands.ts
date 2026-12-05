@@ -25,6 +25,7 @@ import {
   saveWebConfig,
 } from '../settings/config.ts'
 import { mergeProviders } from '../settings/catalog.ts'
+import { collectBalances, formatBalanceText } from '../settings/balance.ts'
 import { describeModelState } from '../settings/model-state.ts'
 import type { ReasoningEffort } from '../settings/config.ts'
 import { resolveWebConfig } from '../settings/web.ts'
@@ -458,3 +459,18 @@ export async function whoamiCommand(parsed: ParsedArgs): Promise<number> {
   return 0
 }
 
+/**
+ * `balance [--json] [--provider <id>]` — 按 API 凭据查厂商余额。
+ * 单家失败只体现在该行，不让整次查询非零退出（设置页要一次画完所有行）。
+ */
+export async function balanceCommand(parsed: ParsedArgs): Promise<number> {
+  const config = await loadConfig()
+  const providerId = textFlag(parsed, 'provider')
+  const snapshot = await collectBalances(config, { providerId })
+  if (parsed.flags.has('json')) {
+    process.stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`)
+    return 0
+  }
+  process.stdout.write(`${formatBalanceText(snapshot)}\n`)
+  return 0
+}

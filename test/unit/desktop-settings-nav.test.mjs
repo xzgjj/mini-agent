@@ -8,7 +8,7 @@ const Nav = require('../../desktop/renderer/settings-nav.cjs')
 
 describe('设置分页', () => {
   it('顺序固定：通用在最前，权限在最后', () => {
-    assert.deepEqual(Nav.SECTIONS.map(section => section.id), ['general', 'models', 'account', 'web', 'permission'])
+    assert.deepEqual(Nav.SECTIONS.map(section => section.id), ['general', 'models', 'balance', 'account', 'web', 'permission'])
     assert.equal(Nav.SECTIONS[0].label, '通用')
   })
 
@@ -18,8 +18,9 @@ describe('设置分页', () => {
     assert.equal(Nav.resolve('nope'), 'general')
   })
 
-  it('合法 id 原样返回，模型页和权限页都能直达', () => {
+  it('合法 id 原样返回，模型页、余额页和权限页都能直达', () => {
     assert.equal(Nav.resolve('models'), 'models')
+    assert.equal(Nav.resolve('balance'), 'balance')
     assert.equal(Nav.resolve('permission'), 'permission')
   })
 
@@ -27,7 +28,7 @@ describe('设置分页', () => {
     assert.equal(Nav.step('general', 1), 'models')
     assert.equal(Nav.step('permission', 1), 'general')
     assert.equal(Nav.step('general', -1), 'permission')
-    assert.equal(Nav.step('account', -1), 'models')
+    assert.equal(Nav.step('account', -1), 'balance')
   })
 
   it('当前页无效时从通用起步', () => {

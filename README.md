@@ -171,6 +171,7 @@ TUI 与桌面端共用同一套输入规则：行首或空白后输入 `@` 打�
 | `model [show\|list\|set]` | 模型/端点/输出/推理 |
 | `context [show\|set\|reset]` | 手动上下文上限 |
 | `tools [--json]` | 工具源、健康状态与权限投影 |
+| `balance [--json]` | 余额：按 API 凭据查 DeepSeek / OpenRouter / Kimi |
 | `login / logout / whoami` | 凭据（DSH 共用） |
 | `doctor [--json]` | Node、配置、凭据来源、会话数、git |
 | `update [--check]` | 升级指引 |

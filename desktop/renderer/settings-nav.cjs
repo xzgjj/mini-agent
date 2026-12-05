@@ -14,6 +14,7 @@
   const SECTIONS = [
     { id: 'general', label: '通用' },
     { id: 'models', label: '模型' },
+    { id: 'balance', label: '余额' },
     { id: 'account', label: '登录' },
     { id: 'web', label: '联网' },
     { id: 'permission', label: '权限' }

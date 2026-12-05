@@ -42,6 +42,7 @@ export const CHANNELS = Object.freeze({
   appWorkspaceReveal: 'desktop:workspace:reveal',
   appSettings: 'desktop:app:settings',
   appSessions: 'desktop:app:sessions',
+  appBalance: 'desktop:app:balance',
   appSetModel: 'desktop:app:model',
   appTheme: 'desktop:app:theme',
   appTrace: 'desktop:app:trace',
@@ -139,7 +140,8 @@ const READ_COMMANDS = Object.freeze([
   ['tools'],
   ['update', '--check'],
   ['model', 'list', '--json'],
-  ['web', 'status', '--json']
+  ['web', 'status', '--json'],
+  ['balance', '--json']
 ])
 
 const PROVIDER = /^[a-z][a-z0-9-]{1,30}$/

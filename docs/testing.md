@@ -124,8 +124,10 @@ node --test test/integration/
 | 配置解析路由 | `test/unit/model-catalog.test.ts` | unit | `providers.<id>` 决定 baseUrl/contextWindow，`loadConfig` 读入 merged 目录 |
 | 检测状态 | `test/unit/model-catalog.test.ts` | unit | 凭据 configured/source、current 打标唯一、模型行 current |
 | `model provider` CLI | `test/e2e/cli.test.ts` | e2e | `list --json` 结构与 `current`、自定义 provider 增删回读、内置拒绝删除（退出码 2） |
-| 桌面 IPC 契约 | `test/unit/desktop-contracts.test.mjs` | unit | `model provider set/rm`、`web status/set` 白名单、URL/provider/整数校验、argv 禁密钥 |
-| 桌面设置页 | `test/e2e/desktop-smoke.test.mjs` | e2e | provider 行与缺 key 标记、当前模型/上下文行、联网选择与提示、添加提供商弹窗默认 tab；默认跳过，`DESKTOP_E2E=1` 启动 GUI |
+| 桌面 IPC 契约 | `test/unit/desktop-contracts.test.mjs` | unit | `model provider set/rm`、`web status/set`、`balance --json` 白名单、URL/provider/整数校验、argv 禁密钥 |
+| 桌面设置页 | `test/e2e/desktop-smoke.test.mjs` | e2e | provider 行与缺 key 标记、当前模型/上下文行、联网选择与提示、余额页结构、添加提供商弹窗默认 tab；默认跳过，`DESKTOP_E2E=1` 启动 GUI |
+| 余额查询 | `test/unit/settings-balance.test.ts` | unit | DeepSeek/OpenRouter/Kimi/SiliconFlow 解析、未配置/不支持、401/403/404/429/500/超时/网络/协议错误码、输出脱敏 |
+| 余额展示 | `test/unit/desktop-balance-model.test.mjs` | unit | 币种/负数、状态词、钱包与 credits 明细、主卡回退、刷新时间 |
 
 新增测试必须先落进上表 Scope；本表只登记 Scope，不逐文件复制。
 
@@ -194,7 +196,7 @@ node --test test/integration/
 | 终端渲染 | `test/unit/tui-markdown.test.ts` | unit | 纯文本走 `wrap` 原路、标题去井号加粗、`- `→`•`、`[x]`→`☑`、代码块语言条与竖线正文且不解析行内、行内粗体/行内码上色不留标记、表格拼竖线丢分隔行、CJK 折行不超宽、引用与分隔线形态 |
 | 输入区高度 | `test/unit/desktop-composer.test.mjs` | unit | 空内容落最小高度、多行长高、到顶夹住、小数取整 |
 | 输入区主按钮 | 同上 | unit | 空闲只有发送、生成中换成停止且占同一位置、非布尔按空闲 |
-| 设置分页 | `test/unit/desktop-settings-nav.test.mjs` | unit | 五页固定顺序、未知页回退通用、上下键两端循环 |
+| 设置分页 | `test/unit/desktop-settings-nav.test.mjs` | unit | 六页固定顺序、未知页回退通用、上下键两端循环 |
 | 输入区装配 | `test/e2e/desktop-smoke.test.mjs` | e2e | 卡片高度 ≥140、输入区 ≥96、工具行在卡片内、停止与发送同在主按钮位 |
 | 设置弹窗 | 同上 | e2e | `modal` 容器、五页面板、一次只显一页、导航五项顺序、默认落通用 |
 
