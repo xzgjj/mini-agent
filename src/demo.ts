@@ -10,7 +10,7 @@
 
 import { fileURLToPath } from 'node:url'
 
-import { runTurn, type AgentFactoryLike, type AgentHandleLike, type AgentSetupContext } from './index.ts'
+import { runTurn, type AgentFactoryLike, type AgentHandleLike, type AgentSetupContext } from './legacy.ts'
 
 const reply = '最小 Agent 已连通：本回合验证 create / followup / turn 边界 / 用量投影。'
 

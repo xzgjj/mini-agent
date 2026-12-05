@@ -12,7 +12,7 @@ import {
   ASK_USER_TOOL_NAME,
   QUESTION_ERROR_CODES,
   parseRecommendedLabel,
-} from '../src/index.ts'
+} from '../src/legacy.ts'
 
 assert.equal(ASK_USER_TOOL_NAME, 'ask_user_question')
 assert.match(ASK_USER_DESCRIPTION, /Ask the user a concise question/)

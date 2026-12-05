@@ -30,7 +30,7 @@ import type { ToolRuntime } from './tool-runtime.ts'
 import type { ChatMessage, ToolContext, ToolSchema, Usage } from './types.ts'
 
 /** Identity of one turn; `id` is what the UI pairs stats and frames with. */
-interface Turn {
+export interface Turn {
   readonly id: string
   /** 1-based ordinal inside the session (survives compaction and reload). */
   readonly index: number

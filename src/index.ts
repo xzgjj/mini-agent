@@ -1,99 +1,58 @@
 /**
- * Public surface of the minimal agent bridge.
+ * Public surface of the standalone runtime.
  *
- * Import from here; never from a sibling module directly, so the internal
- * module layout can move without breaking consumers.
+ * One import path, one turn model: everything exported here belongs to the
+ * zero-dependency terminal agent (`runtime/`). The DeepSeek Harness bridge —
+ * `runTurn`/`GenericAgent`/question cards — lives in `legacy.ts`; keeping it
+ * out of this file is what makes "there is exactly one agent loop" true.
+ *
+ * Import from here or from a sibling module directly; never re-export these
+ * names through `legacy.ts`, so the two turn failure models stay separate.
  */
 
+export { TURN_TIMEOUT_MS, MAX_TOKENS } from './runtime/limits.ts'
+export { RuntimeError, describeError, errorExitCode, isRuntimeError, toRuntimeError, type RuntimeErrorCode } from './runtime/errors.ts'
+export { runLoop, type LoopEvent } from './runtime/loop.ts'
 export {
-  cancelTurn,
-  disposeSessions,
+  compactTranscript,
+  createTurn,
   runTurn,
-  MinAgentError,
-  type MinAgentErrorCode,
-} from './agent.ts'
+  type Turn,
+  type TurnSession,
+} from './runtime/turn.ts'
+export { enforceTurnInvariants, findTranscriptViolations } from './runtime/transcript.ts'
+export { SessionStore, type CompactionCheckpoint } from './runtime/store.ts'
+export { CliToolSource, type CliToolSpec } from './runtime/cli-source.ts'
+export { createTurnRecorder, type TurnRecorder, type TurnStats } from './runtime/turn-stats.ts'
+export {
+  COMPACT_RATIO,
+  buildCompactionMessages,
+  compactedMessages,
+  estimateMessagesTokens,
+  estimateTokens,
+  formatTokens,
+  shouldCompact,
+} from './runtime/compact.ts'
+export { resumeFromCheckpoint } from './runtime/checkpoint.ts'
+export {
+  aliasPermission,
+  isReadOnly,
+  nextPermission,
+  permissionHelp,
+  permissionLabel,
+} from './runtime/permissions.ts'
 export type {
-  AgentErrorPayload,
-  AgentFactoryLike,
-  AgentHandleLike,
-  AgentLike,
-  AgentMessageLike,
-  AgentSetupContext,
-  RunInput,
-  RunOutput,
-  RunUsage,
-} from './contract.ts'
-export { MAX_TOKENS, SYSTEM_PROMPT, TURN_TIMEOUT_MS } from './contract.ts'
-export {
-  KNOWN_EVENT_TYPES,
-  REQUIRED_EVENT_TYPES,
-  decodeEvent,
-  type DecodedEvent,
-  type TurnReason,
-  type TurnReasonKind,
-  type UsageDelta,
-} from './events.ts'
-export { CONTEXT_WINDOW_FALLBACK, TurnAccumulator, type TokenUsage } from './projection.ts'
-export {
-  DEFAULT_RETRY_POLICY,
-  RETRYABLE_CODES,
-  backoffDelay,
-  isRetryableFailure,
-  resolveRetryPolicy,
-  withRetry,
-  type RetryPolicy,
-} from './retry.ts'
-export { isMissingSession } from './session.ts'
-export { MIN_AGENT_ERROR_CODES, isMinAgentError, toMinAgentError } from './errors.ts'
-export {
-  QUESTION_ERROR_CODES,
-  QuestionError,
-  QuestionService,
-  isQuestionError,
-  parseRecommendedLabel,
-  renderAnswer,
-  validateAnswerBatch,
-  type AskUserQuestionAnswer,
-  type AskUserQuestionAnswerItem,
-  type AskUserQuestionIntent,
-  type AskUserQuestionItem,
-  type AskUserQuestionOption,
-  type AskUserQuestionRequest,
-  type QuestionErrorCode,
-  type UserQuestionProvider,
-} from './questions.ts'
-export {
-  QuestionBroker,
-  type QuestionBrokerOptions,
-  type QuestionFrame,
-  type QuestionOutcome,
-  type QuestionReceipt,
-  type QuestionResponse,
-} from './question-broker.ts'
-export {
-  ASK_USER_DESCRIPTION,
-  ASK_USER_OUTPUT_SCHEMA,
-  ASK_USER_PARAMETERS,
-  ASK_USER_TOOL_NAME,
-  createAskUserTool,
-  executeAskUser,
-  parseAskUserArgs,
-  type AskUserExecution,
-  type AskUserToolDefinition,
-  type AskUserToolResult,
-} from './ask-user.ts'
-export {
-  GenericAgent,
-  AgentError,
-  DEFAULT_SETTINGS,
-  DEFAULT_TIMEOUT_MS,
-  MAX_OUTPUT_TOKENS,
-  type AgentErrorCode,
-  type AgentSettings,
-  type GenericMessage,
-  type ModelReply,
-  type ModelRequest,
-  type ModelRoute,
-  type ModelUsage,
-  type TurnResult,
-} from './generic.ts'
+  ChatMessage,
+  ChatRole,
+  PermissionMode,
+  PermissionRequest,
+  PlanApproval,
+  ProviderConfig,
+  ProviderResult,
+  StreamEvent,
+  ToolCall,
+  ToolContext,
+  ToolExecution,
+  ToolSchema,
+  Usage,
+} from './runtime/types.ts'

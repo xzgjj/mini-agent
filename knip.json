@@ -7,6 +7,7 @@
     "test/**/*.test.mjs",
     "test/**/*.test.ts",
     "src/index.ts",
+    "src/legacy.ts",
     "src/cli.ts",
     "desktop/main.mjs",
     "desktop/preload.cjs",

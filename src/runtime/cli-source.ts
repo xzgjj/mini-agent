@@ -11,19 +11,33 @@ import { resolve } from 'node:path'
 
 import { RuntimeError } from './errors.ts'
 import { resolveInside } from './tools.ts'
-import type { CliToolConfig } from '../settings/config.ts'
 import type { ToolContext, ToolExecution, ToolSchema } from './types.ts'
 import type { ToolDescriptor, ToolSource } from './tool-runtime.ts'
 
 const TIMEOUT_MS = 60_000
 const MAX_OUTPUT = 20_000
 
+/**
+ * Structural view of one configured program — a consumer-owned port.
+ *
+ * `settings/config.ts → CliToolConfig` is structurally identical and is what the
+ * composition root passes in; the kernel never imports the config module. The
+ * contract test `test/unit/tool-wiring.test.ts` keeps the two shapes aligned.
+ */
+export interface CliToolSpec {
+  command: string
+  args: string[]
+  description: string
+  readOnly: boolean
+  cwd?: string
+}
+
 export class CliToolSource implements ToolSource {
   readonly id = 'cli'
   readonly kind = 'cli' as const
-  private readonly tools: Readonly<Record<string, CliToolConfig>>
+  private readonly tools: Readonly<Record<string, CliToolSpec>>
 
-  constructor(tools: Readonly<Record<string, CliToolConfig>>) {
+  constructor(tools: Readonly<Record<string, CliToolSpec>>) {
     this.tools = tools
   }
 
@@ -57,7 +71,7 @@ export class CliToolSource implements ToolSource {
   async dispose(): Promise<void> {}
 }
 
-function cliSchema(name: string, config: CliToolConfig): ToolSchema {
+function cliSchema(name: string, config: CliToolSpec): ToolSchema {
   return {
     type: 'function',
     function: {

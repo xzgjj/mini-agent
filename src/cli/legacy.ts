@@ -37,7 +37,7 @@ import {
   type MinAgentErrorCode,
   type QuestionFrame,
   type RetryPolicy,
-} from '../index.ts'
+} from '../legacy.ts'
 import { MIN_AGENT_ERROR_CODES } from '../errors.ts'
 
 const EXIT_CODES: Readonly<Record<MinAgentErrorCode, number>> = {
