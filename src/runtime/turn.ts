@@ -132,8 +132,9 @@ type TurnOutcome = TurnSuccess | TurnFailure
  * Order matters: the checkpoint is written **before** the in-memory history is
  * replaced, so a failed write leaves the uncompacted transcript intact.
  *
- * @throws {RuntimeError} `EMPTY` when the model returns no summary; provider and
- *         transport errors propagate unchanged.
+ * @throws {RuntimeError} `EMPTY` when the model returns no summary; `CONTEXT`
+ *         when the summary would not shrink the transcript (automatic paths);
+ *         provider/transport errors and a failed `persist` propagate unchanged.
  */
 export async function compactTranscript(request: {
   provider: ChatProvider

@@ -518,7 +518,7 @@ test('回合前自动压缩：摘要只进检查点，不重复写进转录', as
   const sessionEvent = await client.waitEvent(event => event.type === 'session' && event.session !== null)
   const sessionId = String(sessionEvent.session)
 
-  // 第二回合开始前已超过 8000 token 的 90%，自动压缩一次。
+  // 第二回合开始前已超过 8000 token 的 80%，自动压缩一次。
   await client.request('prompt', { message: '第二轮' })
   const compacting = await client.waitEvent(event => event.type === 'compacting')
   assert.match(String(compacting.reason), /自动压缩/)

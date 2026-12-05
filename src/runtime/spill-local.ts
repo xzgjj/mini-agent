@@ -33,6 +33,12 @@ export class LocalSpillStore implements SpillStore {
     this.cleanupDays = options.cleanupDays ?? 30
   }
 
+  /**
+   * Write one tool body and return its absolute path.
+   *
+   * @throws Node filesystem errors (`EACCES`, `ENOSPC`, …) to the policy layer,
+   *         which keeps the original inline body instead of failing the tool.
+   */
   async saveText(input: SpillSaveInput): Promise<SpillSaveResult> {
     const directory = join(this.root, sessionDirectory(input.sessionId))
     await mkdir(directory, { recursive: true, mode: 0o700 })

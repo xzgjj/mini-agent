@@ -2,8 +2,8 @@
  * The four built-in tools: read / write / edit / bash.
  *
  * Numeric limits are inherited from DSH, not guessed:
- * - read: 2000 lines, 2000 chars/line, 50 KiB/response
- * - bash: 120_000 ms default, 600_000 ms ceiling, 50 KiB output
+ * - read: 2,000 lines, 2,000 chars/line, 51,200 bytes/response
+ * - bash: 120_000 ms default, 600_000 ms ceiling, 4 MiB captured output
  * Paths are confined to the session cwd; escaping `..` is a hard error.
  */
 import { spawn } from 'node:child_process'
