@@ -32,13 +32,20 @@ function parse(output) {
   return JSON.parse(line)
 }
 
-async function providerServer() {
-  const server = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'text/event-stream' })
-    response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '收到' } }] })}\n\n`)
-    response.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`)
-    response.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 } })}\n\n`)
-    response.end('data: [DONE]\n\n')
+async function providerServer(slowFirst = false) {
+  const server = createServer((request, response) => {
+    let body = ''
+    request.on('data', chunk => { body += chunk })
+    request.on('end', () => {
+      const slow = slowFirst && (body.includes('慢问') || body.includes('\\u6162\\u95ee') || body.includes('慢'))
+      setTimeout(() => {
+        response.writeHead(200, { 'content-type': 'text/event-stream' })
+        response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '收到' } }] })}\n\n`)
+        response.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`)
+        response.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 } })}\n\n`)
+        response.end('data: [DONE]\n\n')
+      }, slow ? 6000 : 0)
+    })
   })
   await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
   const address = server.address()
@@ -120,6 +127,62 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.equal(result.ui.rail.active, '1')
       assert.equal(result.ui.rail.preview.visible, true)
       assert.equal(result.ui.rail.preview.prompt, '第一问')
+      assert.equal(result.ui.error, '')
+    } finally {
+      server.close()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('生成中可切到另一会话并跑完，再切回仍在生成的会话', async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-switch-'))
+    const { server, baseUrl } = await providerServer(true)
+    try {
+      const result = parse(await smoke({
+        DESKTOP_SMOKE_SWITCH: '1',
+        DSH_MIN_HOME: home,
+        DSH_HOME: home,
+        DSH_MIN_BASE_URL: baseUrl,
+        DSH_MIN_PROVIDER: 'deepseek',
+        DSH_MIN_MODEL: 'test-model',
+        DSH_MIN_PERMISSION: 'ask'
+      }))
+      assert.equal(result.ui.backgroundReply, '收到', JSON.stringify(result.ui))
+      assert.equal(result.ui.switchFound, 'true', JSON.stringify(result.ui))
+      assert.equal(result.ui.switchBusy, 'true', JSON.stringify(result.ui))
+      assert.equal(result.ui.switchSendHidden, 'true')
+      assert.equal(result.ui.running, 0)
+      assert.equal(result.ui.busy, false)
+      assert.equal(result.ui.stopVisible, false)
+      assert.equal(result.ui.sendVisible, true)
+      assert.equal(result.ui.sessionRows, 2)
+      assert.equal(result.ui.users, 1)
+      assert.equal(result.ui.error, '')
+    } finally {
+      server.close()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('生成中点击 Stop 中止回合并恢复发送按钮', async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-stop-'))
+    const { server, baseUrl } = await providerServer(true)
+    try {
+      const result = parse(await smoke({
+        DESKTOP_SMOKE_STOP: '1',
+        DSH_MIN_HOME: home,
+        DSH_HOME: home,
+        DSH_MIN_BASE_URL: baseUrl,
+        DSH_MIN_PROVIDER: 'deepseek',
+        DSH_MIN_MODEL: 'test-model',
+        DSH_MIN_PERMISSION: 'ask'
+      }))
+      assert.equal(result.ui.users, 1)
+      assert.equal(result.ui.busy, false)
+      assert.equal(result.ui.stopVisible, false)
+      assert.equal(result.ui.sendVisible, true)
       assert.equal(result.ui.error, '')
     } finally {
       server.close()

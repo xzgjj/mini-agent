@@ -151,3 +151,6 @@ node --test test/integration/
 | 阅读线与几何 | `test/unit/desktop-turn-rail.test.mjs` | unit | 阅读线二分、首轮之前/末尾兜底、10px 窗口 overscan、中线目标夹紧、两端遮罩 |
 | 样式契约 | `test/unit/desktop-turn-rail.test.mjs` | unit | 28px 宽、10px 定距、420px 上限、≤900px 隐藏、减动效 |
 | 刻度交互 | `test/e2e/desktop-smoke.test.mjs` | e2e | 两轮后刻度出现、预览文案、点击首轮高亮；默认跳过 |
+| 会话池 | `test/unit/desktop-session-pool.test.mjs` | unit | 每会话独立子进程、事件带 `sessionId`、空白会话句柄到首个 prompt 才分配 id、运行中重启被拒、后台回合不阻塞新会话 |
+| 生成中切换 | `test/e2e/desktop-smoke.test.mjs` | e2e | 慢回合生成中新建会话并跑完快回合，再切回仍在生成的会话 Stop 可见，最后回到已完成会话；默认跳过 |
+| 生成中停止 | `test/e2e/desktop-smoke.test.mjs` | e2e | 慢回合时 Send 隐藏、Stop 占主按钮位，点击后回合并发结束且发送按钮恢复；默认跳过 |

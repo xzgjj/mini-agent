@@ -19,6 +19,7 @@ import { AgentClient } from './lib/agent-client.mjs'
 import { CliBridge } from './lib/cli-bridge.mjs'
 import { authorizeDirectory } from './lib/paths.mjs'
 import { PtyManager } from './lib/pty-manager.mjs'
+import { SessionPool } from './lib/session-pool.mjs'
 import { normalizeDoctor, normalizeSessions } from './lib/sessions.mjs'
 import { WorkspaceRegistry, samePath } from './lib/workspaces.mjs'
 
@@ -30,7 +31,7 @@ const MIN_BOUNDS = { width: 960, height: 600 }
 let win = null
 let pty = null
 let cli = null
-let agent = null
+let pool = null
 let workspaceRegistry = null
 let runtimeRoot = ''
 let workspace = ''
@@ -68,7 +69,10 @@ async function start() {
   }
   allowedRoots = unique([app.getPath('home'), workspace, resolve(DESKTOP_ROOT, '..'), runtimeRoot, ...extraRoots])
   cli = new CliBridge({ nodePath: nodeBinary(), binPath: binPath(), cwd: workspace, env: childEnv() })
-  agent = newAgentClient()
+  pool = new SessionPool({
+    createClient: cwd => newAgentClient(cwd),
+    onEvent: (sessionId, payload) => send(CHANNELS.agentEvent, payload)
+  })
   pty = new PtyManager({
     nodePath: nodeBinary(),
     binPath: binPath(),
@@ -144,6 +148,8 @@ async function runSmoke() {
   await smokeRailPreview()
   await smokeRailClick()
   await smokeSettings()
+  await smokeSwitchSessions()
+  await smokeStopTurn()
   await finishSmoke()
 }
 
@@ -182,6 +188,47 @@ async function smokeRailClick() {
   if (smokeValue('DESKTOP_SMOKE_RAIL_CLICK') !== '1' || win === null) return
   await win.webContents.executeJavaScript(`document.querySelector('.turn-rail-mark')?.click()`)
   await delay(900)
+}
+
+/**
+ * Prove a running turn does not block another conversation: start a slow turn,
+ * open a new session, finish a fast turn there, jump back to the slow one while
+ * it is still generating, then return to the finished one.
+ */
+async function smokeSwitchSessions() {
+  if (smokeValue('DESKTOP_SMOKE_SWITCH') !== '1' || win === null) return
+  await typePrompt('慢问')
+  await delay(1200)
+  await win.webContents.executeJavaScript(`document.getElementById('new-session').click()`)
+  await delay(1200)
+  await typePrompt('快问')
+  await delay(2600)
+  await win.webContents.executeJavaScript(`(() => {
+    document.body.dataset.smokeBackgroundReply = document.querySelector('.bubble.assistant')?.textContent ?? ''
+    document.body.dataset.smokeSwitchFound = String(Boolean([...document.querySelectorAll('.session-item')].find(node => node.textContent.includes('慢问'))))
+    const slow = [...document.querySelectorAll('.session-item')].find(node => node.textContent.includes('慢问'))
+    slow?.querySelector('.session-open')?.click()
+  })()`)
+  await delay(900)
+  await win.webContents.executeJavaScript(`(() => {
+    document.body.dataset.smokeSwitchBusy = String(document.getElementById('stop').hidden === false)
+    document.body.dataset.smokeSwitchSendHidden = String(document.getElementById('send').hidden === true)
+  })()`)
+  await delay(3000)
+  await win.webContents.executeJavaScript(`(() => {
+    const fast = [...document.querySelectorAll('.session-item')].find(node => node.textContent.includes('快问'))
+    fast?.querySelector('.session-open')?.click()
+  })()`)
+  await delay(900)
+}
+
+/** Busy composer must expose one primary Stop where Send was, and clicking it ends the turn. */
+async function smokeStopTurn() {
+  if (smokeValue('DESKTOP_SMOKE_STOP') !== '1' || win === null) return
+  await typePrompt('慢问')
+  await delay(1200)
+  await win.webContents.executeJavaScript(`document.getElementById('stop').click()`)
+  await delay(1500)
 }
 
 async function smokeSettings() {
@@ -231,6 +278,15 @@ async function probeUi() {
     trace: !document.getElementById('trace-view').hidden,
     live: document.getElementById('live-label').textContent,
     session: document.getElementById('chat-title').textContent,
+    busy: document.getElementById('stop').hidden === false,
+    stopVisible: document.getElementById('stop').hidden === false,
+    sendVisible: document.getElementById('send').hidden === false,
+    running: document.querySelectorAll('.session-title.is-running').length,
+    sessionRows: document.querySelectorAll('.session-item').length,
+    backgroundReply: document.body.dataset.smokeBackgroundReply ?? '',
+    switchBusy: document.body.dataset.smokeSwitchBusy ?? '',
+    switchFound: document.body.dataset.smokeSwitchFound ?? '',
+    switchSendHidden: document.body.dataset.smokeSwitchSendHidden ?? '',
     error: document.querySelector('.system-row.is-danger')?.textContent ?? '',
     rail: {
       hidden: document.querySelector('.turn-rail-frame')?.hidden ?? true,
@@ -312,23 +368,38 @@ function registerIpc() {
   handle(CHANNELS.ptyResize, payload => pty.resize(String(payload?.id ?? ''), payload?.cols, payload?.rows))
   handle(CHANNELS.ptyKill, payload => pty.kill(String(payload?.id ?? '')))
   handle(CHANNELS.agentStart, async payload => await startAgent(payload))
-  handle(CHANNELS.agentPrompt, async payload => await requireAgent().request('prompt', { message: assertPrompt(payload?.message) }))
-  handle(CHANNELS.agentCancel, async () => await requireAgent().request('cancel'))
+  handle(CHANNELS.agentPrompt, async payload => await pool.request(requireSession(payload), 'prompt', { message: assertPrompt(payload?.message) }))
+  handle(CHANNELS.agentCancel, async payload => await pool.request(requireSession(payload), 'cancel'))
   handle(CHANNELS.agentRespond, async payload => {
     const approval = assertApproval(payload)
-    return await requireAgent().respond(approval.requestId, approval.allow, approval.feedback)
+    const client = pool.require(requireSession(payload)).client
+    return await client.respond(approval.requestId, approval.allow, approval.feedback)
   })
-  handle(CHANNELS.agentCompact, async payload => await requireAgent().request('compact', { focus: String(payload?.focus ?? '').slice(0, 2000) }))
-  handle(CHANNELS.agentPermissionSet, async payload => await requireAgent().request('permission.set', { mode: assertPermissionMode(payload?.mode) }))
-  handle(CHANNELS.agentModelSet, async payload => await requireAgent().request('model.set', { value: assertModelValue(payload?.value) }))
-  handle(CHANNELS.agentSessionNew, async () => await requireAgent().request('session.new'))
-  handle(CHANNELS.agentSessionLoad, async payload => await requireAgent().request('session.load', { session: assertSessionId(payload?.session) }))
-  handle(CHANNELS.agentSessionDelete, async payload => await requireAgent().request('session.delete', { session: assertSessionId(payload?.session) }))
-  handle(CHANNELS.agentSessionRename, async payload => await requireAgent().request('session.rename', {
+  handle(CHANNELS.agentCompact, async payload => await pool.request(requireSession(payload), 'compact', { focus: String(payload?.focus ?? '').slice(0, 2000) }))
+  handle(CHANNELS.agentPermissionSet, async payload => await pool.request(requireSession(payload), 'permission.set', { mode: assertPermissionMode(payload?.mode) }))
+  handle(CHANNELS.agentModelSet, async payload => await pool.request(requireSession(payload), 'model.set', { value: assertModelValue(payload?.value) }))
+  handle(CHANNELS.agentSessionNew, async payload => await pool.open({
+    newSession: true,
+    cwd: workspace,
+    permission: payload?.permission === undefined ? 'ask' : assertPermissionMode(payload.permission)
+  }))
+  handle(CHANNELS.agentSessionLoad, async payload => await pool.open({
+    session: assertSessionId(payload?.session),
+    cwd: workspace,
+    permission: payload?.permission === undefined ? 'ask' : assertPermissionMode(payload.permission)
+  }))
+  handle(CHANNELS.agentSessionDelete, async payload => {
+    const session = assertSessionId(payload?.session)
+    if (pool.isRunning(session)) throw new Error('当前回合还在运行，先停止再删除会话')
+    const result = await pool.requestIdle('session.delete', { session })
+    pool.close(session)
+    return result
+  })
+  handle(CHANNELS.agentSessionRename, async payload => await pool.requestIdle('session.rename', {
     session: assertSessionId(payload?.session),
     title: assertTitle(payload?.title)
   }))
-  handle(CHANNELS.agentTrace, async payload => await requireAgent().request('session.trace', {
+  handle(CHANNELS.agentTrace, async payload => await pool.requestAny('session.trace', {
     session: payload?.session === undefined ? undefined : assertSessionId(payload.session)
   }))
   handle(CHANNELS.cliRun, async payload => await cli.run(payload?.command, payload?.args ?? []))
@@ -363,32 +434,36 @@ function handle(channel, fn) {
   })
 }
 
-function newAgentClient() {
+function newAgentClient(cwd) {
   const client = new AgentClient({
     nodePath: nodeBinary(),
     binPath: binPath(),
-    cwd: workspace,
+    cwd,
     env: childEnv()
   })
-  client.onEvent(payload => send(CHANNELS.agentEvent, payload))
-  client.onExit(code => send(CHANNELS.agentEvent, { type: 'agent-exit', code }))
   return client
 }
 
 async function startAgent(payload) {
-  if (agent === null) agent = newAgentClient()
-  if (agent.cwd !== workspace) {
-    agent.close()
-    agent = newAgentClient()
-  }
-  const session = payload?.session === undefined || payload?.session === null ? null : assertSessionId(payload.session)
-  const permission = payload?.permission === undefined ? 'ask' : assertPermissionMode(payload.permission)
-  return await agent.start({ session, permission, newSession: payload?.newSession !== false })
+  const options = agentStartOptions(payload)
+  if (options.restart) return await pool.restart({ ...options, cwd: workspace })
+  return await pool.open({ ...options, cwd: workspace })
 }
 
-function requireAgent() {
-  if (agent === null || !agent.running) throw new Error('agent is not running; call agent.start first')
-  return agent
+function agentStartOptions(payload) {
+  const session = payload?.session === undefined || payload?.session === null ? null : assertSessionId(payload.session)
+  const permission = payload?.permission === undefined ? 'ask' : assertPermissionMode(payload.permission)
+  return {
+    session,
+    permission,
+    restart: payload?.restart === true,
+    newSession: payload?.newSession !== false
+  }
+}
+
+function requireSession(payload) {
+  if (payload?.session === undefined || payload.session === null) return null
+  return assertSessionId(payload.session)
 }
 
 function assertSender(event) {
@@ -445,8 +520,6 @@ async function chooseWorkspace() {
   allowedRoots = unique([...allowedRoots, workspace])
   await workspaceRegistry.ensure(workspace)
   pty.dispose()
-  agent?.close()
-  agent = newAgentClient()
   await saveWindowState()
   return { ok: true, workspace }
 }
@@ -514,8 +587,6 @@ async function workspaceActivate(payload) {
   workspace = path
   allowedRoots = unique([...allowedRoots, path])
   pty?.dispose()
-  agent?.close()
-  agent = newAgentClient()
   await saveWindowState()
   return { ok: true, workspace, changed: true }
 }
@@ -621,7 +692,7 @@ function unique(values) {
 }
 
 app.on('before-quit', () => {
-  agent?.close()
+  pool?.closeAll()
   pty?.dispose()
   if (saveTimer !== null) clearTimeout(saveTimer)
 })

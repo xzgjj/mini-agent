@@ -1,0 +1,37 @@
+/* Running marker for conversations that still have a turn in flight. */.session-title.is-running {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.session-title.is-running::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-ink, #2f6fed);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-ink, #2f6fed) 16%, transparent);
+  animation: session-running 1.6s ease-in-out infinite;
+}
+
+@keyframes session-running {
+  0%, 100% { opacity: 0.45; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-title.is-running::before { animation: none; }
+}
+
+/* Busy composer: Stop takes the primary slot and reads as an interrupt. */
+.composer-actions #stop {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 38%, var(--btn-border));
+  background: color-mix(in srgb, var(--danger) 7%, var(--btn-bg));
+}
+
+.composer-actions #stop:hover {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 13%, var(--btn-bg));
+}

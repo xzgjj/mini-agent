@@ -323,6 +323,45 @@ test('prompt 进行中拒绝会话改写与压缩，结束后恢复', async () =
   await client.request('shutdown')
 })
 
+test('cancel 中止进行中的回合，会话仍可继续下一轮', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-cancel-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-cancel-cwd-'))
+  dirs.push(home, workspace)
+  const baseUrl = await serve((request, res) => {
+    if (request === 1) slowSse(res, '慢回复')
+    else sse(res, textTurn('恢复'))
+  })
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'deepseek',
+      DSH_MIN_MODEL: 'test-model',
+      DSH_MIN_BASE_URL: baseUrl,
+      DSH_MIN_PERMISSION: 'ask'
+    },
+    stdio: ['pipe', 'pipe', 'pipe']
+  })
+  children.push(child)
+  const client = new Client(child)
+  await client.request('initialize', { permission: 'ask', newSession: true })
+
+  const turn = client.request('prompt', { message: '慢慢说' })
+  await client.waitEvent(event => event.type === 'text-delta' && event.text === '慢回复')
+  const stopped = await client.request('cancel')
+  assert.equal(stopped.canceled, true)
+  const failure = await client.waitEvent(event => event.type === 'turn-error')
+  assert.equal(failure.code, 'CANCELED')
+  await assert.rejects(turn, /CANCELED|canceled/i)
+
+  const next = await client.request('prompt', { message: '继续' })
+  assert.equal(next.text, '恢复')
+  await client.request('shutdown')
+})
+
 test('回合中途失败：留痕落盘、转录补齐、下一轮可继续；权限写入配置', async () => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-fail-'))
   const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-fail-cwd-'))

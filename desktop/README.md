@@ -58,16 +58,18 @@ npm run dist:dir      # 只出 release/win-unpacked
 main.mjs              app/window/单实例/生命周期/IPC 路由
 preload.cjs           contextBridge；sandbox 下 CJS
 lib/contracts.mjs     通道常量、CLI allowlist、参数校验
+lib/session-pool.mjs  每会话一个 RPC 子进程；事件带 sessionId，切视图不杀回合
 lib/pty-manager.mjs   node-pty spawn/write/resize/kill
 lib/cli-bridge.mjs    固定命令 execFile；登录走 stdin
 lib/paths.mjs         workspace realpath 授权
 lib/sessions.mjs      sessions/doctor 输出整形
 renderer/index.html   结构
-renderer/app.js       状态机；无框架、无 Node
+renderer/app.js       状态机；无框架、无 Node；多会话视图缓存
 renderer/chat-state.cjs   事件→视图模型
 renderer/turn-rail.cjs    回合导航纯几何与预览预算
 renderer/turn-rail-ui.cjs 刻度 DOM、滚动跟随、悬停/聚焦预览
 renderer/theme.css    design tokens、玻璃、浅/深主题
+renderer/session-running.css 侧栏后台会话运行点
 ```
 
 ## 安全边界

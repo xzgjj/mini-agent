@@ -25,6 +25,10 @@ let completion = null
 let completionSeq = 0
 let rail = null
 let railPending = false
+/** Per-session view cache: background turns keep folding into their own state. */
+const sessionStates = new Map()
+/** Sessions with a turn in flight, including ones not on screen. */
+const runningSessions = new Set()
 
 function toast(message, isError = false) {
   const node = $('toast')
@@ -82,10 +86,10 @@ async function start() {
   await startAgent({ newSession: true })
 }
 
-async function startAgent({ session = null, newSession = false } = {}) {
+async function startAgent({ session = null, newSession = false, restart = false } = {}) {
   const permission = state.permission || 'ask'
   try {
-    const init = await api.agent.start({ session, permission, newSession: session === null && newSession })
+    const init = await api.agent.start({ session, permission, newSession: session === null && newSession, restart })
     applyInit(init, permission)
     render()
     await refreshSessions()
@@ -97,33 +101,87 @@ async function startAgent({ session = null, newSession = false } = {}) {
   }
 }
 
-function applyInit(init, permission) {
-  state.session = init.session ?? null
-  state.permission = init.permission ?? permission
-  state.model = typeof init.model === 'object' && init.model !== null
+function initState(init, permission) {
+  const next = Chat.emptyState()
+  next.session = init.session ?? null
+  next.handle = init.handle ?? null
+  next.permission = init.permission ?? permission
+  next.model = typeof init.model === 'object' && init.model !== null
     ? `${String(init.model.provider ?? '')}/${String(init.model.model ?? '')}`
-    : state.model
-  state.contextWindow = Number(init.contextWindow ?? 0)
-  state.contextLimit = Number(init.contextWindowLimit ?? state.contextWindow)
-  state.messages = Chat.fromHistory(init.messages ?? [])
-  state.busy = false
-  state.streamingId = null
-  state.pending = null
-  state.tokens = 0
-  state.lastError = null
+    : next.model
+  next.contextWindow = Number(init.contextWindow ?? 0)
+  next.contextLimit = Number(init.contextWindowLimit ?? next.contextWindow)
+  next.messages = Chat.fromHistory(init.messages ?? [])
+  return next
+}
+
+function applyInit(init, permission) {
+  state = initState(init, permission)
+  const key = activeKey()
+  if (key !== null) sessionStates.set(key, state)
   setLive('live')
   rail?.resetView()
   refreshRail()
 }
 
+function activeKey() {
+  return state.session ?? state.handle ?? null
+}
+
+function cacheActive() {
+  const key = activeKey()
+  if (key === null) return
+  sessionStates.set(key, state)
+}
+
+function isTurnEnd(event) {
+  return event.type === 'turn-end' || event.type === 'turn-error' || event.type === 'agent-exit'
+}
+
 function onAgentEvent(event) {
   if (!event || typeof event.type !== 'string') return
+  const key = activeKey()
+  const sessionId = typeof event.sessionId === 'string' ? event.sessionId : null
+  if (sessionId !== null && sessionId !== key) {
+    applyBackgroundEvent(sessionId, event)
+    return
+  }
+  const previousKey = key
   state = Chat.applyEvent(state, event)
+  if (event.type === 'session' && state.session !== null) {
+    // A blank conversation got its real id on the first prompt: move its view
+    // cache from the provisional handle to the id before later frames arrive.
+    sessionStates.delete(previousKey)
+    sessionStates.set(state.session, state)
+    state.handle = null
+  }
+  if (event.type === 'turn-start' && state.session !== null) runningSessions.add(state.session)
+  if (isTurnEnd(event) && state.session !== null) runningSessions.delete(state.session)
   afterEvent(event)
   scheduleRender()
 }
 
+/** Fold a frame for a session that is not on screen; never touch the active view. */
+function applyBackgroundEvent(sessionId, event) {
+  if (event.type === 'turn-start') runningSessions.add(sessionId)
+  if (isTurnEnd(event)) runningSessions.delete(sessionId)
+  const cached = sessionStates.get(sessionId)
+  if (cached !== undefined) sessionStates.set(sessionId, Chat.applyEvent(cached, event))
+  if (event.type === 'turn-start' || isTurnEnd(event)) {
+    renderWorkspaceList()
+    void refreshSessions()
+  }
+  if (event.type === 'agent-exit') {
+    toast('后台会话的 Agent 已退出', true)
+    void refreshSessions()
+  }
+}
+
 function afterEvent(event) {
+  if (event.type === 'turn-start') {
+    renderWorkspaceList()
+    void refreshSessions()
+  }
   if (event.type === 'turn-end' || event.type === 'turn-error') refreshRail()
   if (event.type === 'session' || event.type === 'turn-end' || event.type === 'turn-error') void refreshSessions()
   if (event.type === 'turn-end' && traceVisible) void refreshTrace()
@@ -166,8 +224,11 @@ function renderHeader() {
   const title = state.title || (hasSession ? `对话 ${state.session}` : '新对话')
   $('chat-title').textContent = title
   $('chat-sub').textContent = modelLine()
-  $('send').disabled = state.busy
+  // One primary slot: while a turn runs Stop replaces Send in place, so the
+  // click target does not move and there is no small ghost button to miss.
   $('stop').hidden = !state.busy
+  $('send').hidden = state.busy
+  $('send').disabled = state.busy
   $('composer-hint').textContent = state.busy ? '生成中 · Esc 停止 · 审批会在这里弹出' : 'Shift+Enter 换行 · Esc 停止'
 }
 
@@ -322,7 +383,7 @@ async function sendPrompt() {
   refreshRail()
   render()
   try {
-    await api.agent.prompt(text)
+    await api.agent.prompt(text, state.session)
   } catch (error) {
     state.busy = false
     if (state.lastError === null) pushSystem(`发送失败：${errorText(error)}`, 'danger')
@@ -465,7 +526,7 @@ async function showTools() {
 async function cancelTurn() {
   if (!state.busy) return
   try {
-    await api.agent.cancel()
+    await api.agent.cancel(state.session)
   } catch (error) {
     toast(`停止失败：${errorText(error)}`, true)
   }
@@ -475,7 +536,7 @@ async function respond(allow) {
   const pending = state.pending
   if (pending === null || pending === undefined) return
   try {
-    await api.agent.respond(pending.requestId, allow)
+    await api.agent.respond(pending.requestId, allow, '', state.session)
     state.pending = null
     renderApproval()
     toast(allow ? '已允许' : '已拒绝')
@@ -595,11 +656,12 @@ function renderSessionRow(item) {
   const card = document.createElement('div')
   card.className = `session-item${item.id === state.session ? ' is-active' : ''}`
   card.setAttribute('role', 'listitem')
+  card.dataset.sessionId = item.id
   const open = document.createElement('button')
   open.type = 'button'
   open.className = 'session-open'
   const title = document.createElement('span')
-  title.className = 'session-title'
+  title.className = `session-title${runningSessions.has(item.id) ? ' is-running' : ''}`
   title.textContent = item.title || '(新对话)'
   const meta = document.createElement('span')
   meta.className = 'session-meta'
@@ -637,47 +699,46 @@ async function switchWorkspace(payload, { newSession = false } = {}) {
   const changed = result.changed === true
   if (changed) {
     workspace = result.workspace
-    await startAgent({ session: null, newSession })
     await refreshWorkspaces()
+    if (newSession) await newSession()
   }
   return changed
 }
 
 async function switchSession(item) {
   if (item.id === state.session) return
-  if (!guardIdle('切换对话')) return
+  cacheActive()
+  const cached = sessionStates.get(item.id)
   try {
     if (!Workspaces.samePath(item.cwd, workspace)) await switchWorkspace({ session: item.id }, { newSession: false })
-    const result = await api.agent.loadSession(item.id)
-    state.session = result.session ?? item.id
-    state.messages = Chat.fromHistory(result.messages ?? [])
-    state.busy = false
-    state.streamingId = null
-    state.pending = null
-    state.tokens = 0
-    state.lastError = null
-    state.title = item.title || ''
+    if (cached !== undefined) {
+      state = cached
+      state.title = item.title || state.title
+    } else {
+      const result = await api.agent.loadSession(item.id, state.permission || 'ask')
+      state = initState({ ...result, session: result.session ?? item.id }, state.permission || 'ask')
+      state.title = item.title || ''
+      sessionStates.set(state.session, state)
+    }
     rail?.resetView()
     refreshRail()
     render()
     await refreshSessions()
     if (traceVisible) void refreshTrace()
+    $('prompt').focus()
   } catch (error) {
     toast(`打开对话失败：${errorText(error)}`, true)
   }
 }
 
 async function newSession() {
-  if (!guardIdle('新建对话')) return
+  const permission = state.permission || 'ask'
   try {
-    const result = await api.agent.newSession()
-    state.session = result.session ?? null
-    state.messages = Chat.fromHistory(result.messages ?? [])
-    state.title = ''
-    state.busy = false
-    state.pending = null
-    state.tokens = 0
-    state.lastError = null
+    const result = await api.agent.newSession(permission)
+    cacheActive()
+    state = initState(result, permission)
+    const key = activeKey()
+    if (key !== null) sessionStates.set(key, state)
     rail?.resetView()
     refreshRail()
     render()
@@ -690,13 +751,17 @@ async function newSession() {
 }
 
 async function deleteSession(item) {
-  if (!guardIdle('删除对话')) return
+  if (item.id === state.session && !guardIdle('删除对话')) return
   if (!window.confirm(`删除对话「${item.title || item.id}」？该操作不可撤销。`)) return
   try {
     await api.agent.deleteSession(item.id)
     sessions = sessions.filter(row => row.id !== item.id)
-    if (state.session === item.id) await newSession()
-    else renderWorkspaceList()
+    sessionStates.delete(item.id)
+    runningSessions.delete(item.id)
+    if (state.session === item.id) {
+      state = Chat.emptyState()
+      await newSession()
+    } else renderWorkspaceList()
     toast('已删除')
   } catch (error) {
     toast(`删除失败：${errorText(error)}`, true)
@@ -704,7 +769,7 @@ async function deleteSession(item) {
 }
 
 async function renameSession(item) {
-  if (!guardIdle('重命名对话')) return
+  if (item.id === state.session && !guardIdle('重命名对话')) return
   const title = window.prompt('对话标题', item.title || '')
   if (title === null || title.trim() === '') return
   try {
@@ -724,7 +789,6 @@ async function newSessionIn(group) {
     toast('未分组对话没有登记目录；先把它加入工作区再新建', true)
     return
   }
-  if (!guardIdle('在此工作区新建对话')) return
   if (!Workspaces.samePath(group.path, workspace)) {
     try {
       await switchWorkspace({ id: group.id }, { newSession: true })
@@ -738,7 +802,6 @@ async function newSessionIn(group) {
 }
 
 async function addWorkspace() {
-  if (!guardIdle('添加工作区')) return
   try {
     const result = await api.workspace.add()
     if (result?.ok !== true) return
@@ -753,7 +816,6 @@ async function addWorkspace() {
 }
 
 async function renameWorkspace(group) {
-  if (!guardIdle('重命名工作区')) return
   const title = window.prompt('工作区名称', group.title || '')
   if (title === null) return
   const clean = title.trim()
@@ -772,7 +834,6 @@ async function renameWorkspace(group) {
 }
 
 async function removeWorkspace(group) {
-  if (!guardIdle('移除工作区')) return
   if (!window.confirm(`从工作区列表移除「${group.title}」？\n文件夹和全部对话都会保留，对话归入“未分组”。`)) return
   try {
     const result = await api.workspace.remove(group.id)
@@ -796,8 +857,9 @@ async function revealWorkspace(group) {
 
 async function compact(focus = '') {
   if (!guardIdle('压缩上下文')) return
+  if (state.session === null) return
   try {
-    const result = await api.agent.compact(focus)
+    const result = await api.agent.compact(focus, state.session)
     if (result.ok !== true) toast('没有可压缩的对话')
     else toast(`已压缩：${Chat.formatTokens(result.tokens)}`)
     await refreshSessions()
@@ -1074,7 +1136,7 @@ async function submitProvider(event) {
     closeProviderDialog()
     toast('模型提供商已更新')
     await refreshSettings()
-    await startAgent({ session: state.session, newSession: false })
+    await startAgent({ session: state.session, newSession: false, restart: true })
   } catch (error) {
     toast(`模型提供商：${errorText(error)}`, true)
   }
@@ -1103,7 +1165,7 @@ async function removeProvider(id) {
     if (result.code !== 0) throw new Error(result.stderr || '删除失败')
     toast(`已删除 ${id}`)
     await refreshSettings()
-    await startAgent({ session: state.session, newSession: false })
+    await startAgent({ session: state.session, newSession: false, restart: true })
   } catch (error) {
     toast(`删除失败：${errorText(error)}`, true)
   }
@@ -1136,7 +1198,7 @@ async function saveKey() {
     $('api-key').value = ''
     toast('已写入共享凭据')
     await refreshSettings()
-    await startAgent({ session: state.session, newSession: false })
+    await startAgent({ session: state.session, newSession: false, restart: true })
   } catch (error) {
     toast(`登录失败：${errorText(error)}`, true)
   } finally {
@@ -1163,7 +1225,7 @@ async function saveWeb() {
     if (result.code !== 0) throw new Error(result.stderr || '保存失败')
     toast('联网设置已保存')
     await refreshSettings()
-    await startAgent({ session: state.session, newSession: false })
+    await startAgent({ session: state.session, newSession: false, restart: true })
   } catch (error) {
     toast(`联网设置：${errorText(error)}`, true)
   } finally {
@@ -1176,7 +1238,7 @@ async function saveModel() {
   const value = $('model-select').value
   if (value === '') return
   try {
-    await api.agent.setModel(value)
+    await api.agent.setModel(value, state.session)
     state.model = value
     toast(`模型已切换：${value}`)
     render()
@@ -1189,7 +1251,7 @@ async function saveModel() {
 async function applyPermission(mode) {
   if (!['ask', 'acceptEdits', 'plan', 'allow'].includes(mode)) return
   try {
-    await api.agent.setPermission(mode)
+    await api.agent.setPermission(mode, state.session)
     state.permission = mode
     markPermission()
     render()
