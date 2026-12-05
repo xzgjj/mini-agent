@@ -8,6 +8,7 @@ import { RepeatGuard, REPEAT_STOP_COUNT, repeatReminderMessage } from '../../src
 import type { ChatProvider } from '../../src/runtime/factory.ts'
 import type { LoopEvent } from '../../src/runtime/loop.ts'
 import type { ChatMessage, ProviderResult, ToolCall } from '../../src/runtime/types.ts'
+import { textOf } from '../../src/runtime/types.ts'
 
 function result(partial: Partial<ProviderResult>): ProviderResult {
   return {
@@ -83,7 +84,7 @@ test('循环：第 3/5 次注入一条合成 user 提醒，工具结果仍在', 
   const reminders = events.filter((event): event is Extract<LoopEvent, { type: 'loop-reminder' }> => event.type === 'loop-reminder')
   assert.deepEqual(reminders.map(event => event.level), [3, 5])
   assert.equal(messages.filter(message => message.role === 'user').length, 3)
-  assert.equal(messages.filter(message => (message.content ?? '').startsWith('[repeat-reminder]')).length, 2)
+  assert.equal(messages.filter(message => textOf(message.content).startsWith('[repeat-reminder]')).length, 2)
 })
 
 test('循环：todo_write 成功后发 todo-updated，事件与持久状态一致', async () => {
@@ -151,6 +152,6 @@ test('循环：第 8 次副作用调用不执行，回填 ERROR LOOP 并中止',
     /repeated identical tool call write 8 times/u,
   )
   assert.equal(executed, 7)
-  assert.equal(messages.filter(message => (message.content ?? '').startsWith('ERROR LOOP')).length, 1)
+  assert.equal(messages.filter(message => textOf(message.content).startsWith('ERROR LOOP')).length, 1)
   assert.equal(messages.filter(message => message.role === 'tool').length, 8)
 })

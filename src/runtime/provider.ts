@@ -4,7 +4,8 @@
  */
 import { RuntimeError, isRuntimeError } from './errors.ts'
 import { applyChunk, createStreamState, finalizeStream, parseDataLine } from './sse.ts'
-import type { ChatMessage, ProviderConfig, ProviderResult, StreamCallbacks, ToolSchema } from './types.ts'
+import type { ChatMessage, ContentBlock, ProviderConfig, ProviderResult, StreamCallbacks, ToolSchema } from './types.ts'
+import { textOf } from './types.ts'
 import { MAX_TOKENS } from './limits.ts'
 
 /** Upstream silence budget. Source: DSH stream-idle watchdog (300_000 ms). */
@@ -27,11 +28,16 @@ export function chatEndpoint(baseUrl: string): string {
 
 interface WireMessage {
   role: string
-  content: string | null
+  content: string | WireContentBlock[] | null
   reasoning_content?: string
   tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[]
   tool_call_id?: string
 }
+
+/** OpenAI-compatible block form; images carry a `data:` URL. */
+type WireContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string; detail: 'auto' } }
 
 /** Provider calls one model step; the loop owns tool execution and history. */
 export class OpenAIProvider {
@@ -167,7 +173,7 @@ function wasAborted(signal?: AbortSignal): boolean {
 
 /** ChatMessage → wire message (tool calls are snake_case upstream). */
 function toWire(message: ChatMessage): WireMessage {
-  const wire: WireMessage = { role: message.role, content: message.content }
+  const wire: WireMessage = { role: message.role, content: toWireContent(message.content) }
   // Older session rows may carry `toolCalls: null`; treat it as "no calls"
   // instead of crashing the request build with a bare TypeError.
   const calls = Array.isArray(message.toolCalls) ? message.toolCalls : []
@@ -183,4 +189,28 @@ function toWire(message: ChatMessage): WireMessage {
   }
   if (typeof message.toolCallId === 'string') wire.tool_call_id = message.toolCallId
   return wire
+}
+
+/**
+ * Content blocks → OpenAI's `image_url` form.
+ *
+ * A `data:` prefix belongs only in `image_url.url`; the source's `data` stays
+ * bare base64. Unknown block kinds are skipped, never stringified.
+ */
+function toWireContent(content: ChatMessage['content']): string | WireContentBlock[] | null {
+  if (content === null || typeof content === 'string') return content
+  const blocks: WireContentBlock[] = []
+  for (const block of content as readonly ContentBlock[]) {
+    if (block.type === 'text') {
+      blocks.push({ type: 'text', text: block.text })
+      continue
+    }
+    if (block.source.type === 'base64') {
+      blocks.push({ type: 'image_url', image_url: { url: `data:${block.source.mediaType};base64,${block.source.data}`, detail: 'auto' } })
+    } else {
+      blocks.push({ type: 'text', text: `[image file ${block.source.fileId}]` })
+    }
+  }
+  // Some gateways reject an empty block array; a single text block is equivalent.
+  return blocks.length === 0 ? textOf(content) : blocks
 }

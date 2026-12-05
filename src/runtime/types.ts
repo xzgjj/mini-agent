@@ -11,14 +11,43 @@ export interface ToolCall {
   arguments: string
 }
 
+/** Pixel payload; `file` is the Files-API form used for large or many images. */
+export type ImageSource =
+  | { type: 'base64'; mediaType: string; data: string }
+  | { type: 'file'; fileId: string }
+
+/** One structured content block. Text-only providers keep receiving strings. */
+export type ContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; source: ImageSource }
+
+/** Legacy rows are plain strings; image turns carry blocks. */
+export type MessageContent = string | ContentBlock[] | null
+
 export interface ChatMessage {
   role: ChatRole
   /** `null` is legal for an assistant message that only carries tool calls. */
-  content: string | null
+  content: MessageContent
   toolCalls?: ToolCall[]
   toolCallId?: string
   /** DeepSeek V4 requires this back on tool-call assistant turns only. */
   reasoningContent?: string
+}
+
+/**
+ * Text carried by a message, ignoring image blocks.
+ *
+ * Every consumer that predates content blocks (titles, compaction, logs) needs
+ * exactly this projection; keeping it here prevents each call site from
+ * inventing its own block handling.
+ */
+export function textOf(content: MessageContent | undefined): string {
+  if (content === null || content === undefined) return ''
+  if (typeof content === 'string') return content
+  return content
+    .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
+    .map(block => block.text)
+    .join('\n')
 }
 
 export interface ToolSchema {
@@ -90,6 +119,27 @@ export interface ToolContext {
   approvePlan?: (plan: string) => Promise<PlanApproval>
   /** Session task list; absent means the in-memory direct-tool path has none. */
   todos?: TodoState
+  /**
+   * Whether the active route declared `inputModalities: ['image']`. Absent is
+   * treated as text-only: `read_image` then degrades to a placeholder instead
+   * of silently sending pixels the model cannot read.
+   */
+  acceptsImages?: boolean
+  /** One-shot child delegation; absent means the `subagent` tool is unavailable. */
+  subagent?: SubagentToolContext
+  /** Session repository, used by the read-only cross-session reference tool. */
+  sessions?: import('./repository.ts').SessionRepository
+}
+
+/** Lineage and budget of the delegation tool, frozen when the parent starts. */
+export interface SubagentToolContext {
+  readonly depth: number
+  readonly maxDepth: number
+  readonly permission: 'plan' | 'ask' | 'acceptEdits'
+  readonly toolFilter?: readonly string[]
+  readonly maxConcurrent: number
+  /** Runs one child to completion; supplied by the composition root. */
+  readonly run?: (request: import('./subagent/types.ts').SubagentRequest) => Promise<import('./subagent/types.ts').SubagentResult>
 }
 
 /** Mutable task list shared by the loop and the `todo_write` tool. */
@@ -126,6 +176,9 @@ export interface PermissionRequest {
 }
 
 export interface ToolExecution {
+  /** Text form for logs/events; empty when the result is blocks-only. */
   content: string
+  /** Structured blocks (`read_image` returns one image block here). */
+  blocks?: ContentBlock[]
   isError: boolean
 }

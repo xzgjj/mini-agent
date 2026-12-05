@@ -8,7 +8,8 @@
  */
 import { RuntimeError, isRuntimeError } from './errors.ts'
 import { applyAnthropicEvent, createAnthropicState, finalizeAnthropic, parseSseLine } from './anthropic-sse.ts'
-import type { ChatMessage, ProviderConfig, ProviderResult, StreamCallbacks, ToolSchema } from './types.ts'
+import type { ChatMessage, ContentBlock, ProviderConfig, ProviderResult, StreamCallbacks, ToolSchema } from './types.ts'
+import { textOf } from './types.ts'
 
 /** Upstream silence budget; same as the OpenAI route (DSH stream-idle watchdog). */
 const STREAM_IDLE_TIMEOUT_MS = 300_000
@@ -24,6 +25,11 @@ interface TextBlock {
   text: string
 }
 
+interface ImageBlock {
+  type: 'image'
+  source: { type: 'base64'; media_type: string; data: string } | { type: 'file'; file_id: string }
+}
+
 interface ToolUseBlock {
   type: 'tool_use'
   id: string
@@ -34,10 +40,10 @@ interface ToolUseBlock {
 interface ToolResultBlock {
   type: 'tool_result'
   tool_use_id: string
-  content: string
+  content: string | Array<TextBlock | ImageBlock>
 }
 
-type WireBlock = TextBlock | ToolUseBlock | ToolResultBlock
+type WireBlock = TextBlock | ImageBlock | ToolUseBlock | ToolResultBlock
 
 interface WireMessage {
   role: 'user' | 'assistant'
@@ -153,7 +159,8 @@ export class AnthropicProvider {
     const wire: WireMessage[] = []
     for (const message of messages) {
       if (message.role === 'system') {
-        if (message.content !== null && message.content !== '') system.push(message.content)
+        const systemText = textOf(message.content)
+        if (systemText !== '') system.push(systemText)
         continue
       }
       const blocks = toBlocks(message)
@@ -189,16 +196,44 @@ function toRole(message: ChatMessage): 'user' | 'assistant' {
   return message.role === 'assistant' ? 'assistant' : 'user'
 }
 
-/** One history row → content blocks (text, tool_use, tool_result). */
+/** One history row → content blocks (text, image, tool_use, tool_result). */
 function toBlocks(message: ChatMessage): WireBlock[] {
-  if (message.role === 'tool') {
-    const content = message.content ?? ''
-    if (content === '') return []
-    return [{ type: 'tool_result', tool_use_id: message.toolCallId ?? '', content }]
-  }
+  if (message.role === 'tool') return toolResultBlocks(message)
   const blocks: WireBlock[] = []
-  if (message.content !== null && message.content !== '') blocks.push({ type: 'text', text: message.content })
+  blocks.push(...toContentBlocks(message.content ?? ''))
   for (const call of message.toolCalls ?? []) blocks.push({ type: 'tool_use', id: call.id, name: call.name, input: parseArguments(call.arguments) })
+  return blocks
+}
+
+/** A tool message carries either text or blocks; empty either way emits nothing. */
+function toolResultBlocks(message: ChatMessage): WireBlock[] {
+  const content = message.content ?? ''
+  if (content === '') return []
+  const id = message.toolCallId ?? ''
+  if (typeof content === 'string') return [{ type: 'tool_result', tool_use_id: id, content }]
+  const blocks = toContentBlocks(content)
+  return blocks.length === 0 ? [] : [{ type: 'tool_result', tool_use_id: id, content: blocks }]
+}
+
+/**
+ * Our blocks → Anthropic blocks.
+ *
+ * Base64 stays bare (`data` has no `data:` prefix and no newlines); the file
+ * form is only used when the caller already uploaded through the Files API.
+ */
+function toContentBlocks(content: ChatMessage['content']): Array<TextBlock | ImageBlock> {
+  if (content === null) return []
+  if (typeof content === 'string') return content === '' ? [] : [{ type: 'text', text: content }]
+  const blocks: Array<TextBlock | ImageBlock> = []
+  for (const block of content as readonly ContentBlock[]) {
+    if (block.type === 'text') {
+      blocks.push({ type: 'text', text: block.text })
+    } else if (block.source.type === 'base64') {
+      blocks.push({ type: 'image', source: { type: 'base64', media_type: block.source.mediaType, data: block.source.data } })
+    } else {
+      blocks.push({ type: 'image', source: { type: 'file', file_id: block.source.fileId } })
+    }
+  }
   return blocks
 }
 

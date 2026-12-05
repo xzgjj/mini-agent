@@ -141,9 +141,9 @@ test('win32 优先 PowerShell 7，缺失时回落 powershell.exe', () => {
 })
 
 test('toolsForPermission：plan 多给 exit_plan_mode，deny 只给 read', () => {
-  assert.deepEqual(toolsForPermission('plan').map(tool => tool.function.name), ['read', 'exit_plan_mode'])
-  assert.deepEqual(toolsForPermission('deny').map(tool => tool.function.name), ['read'])
-  assert.deepEqual(toolsForPermission('ask').map(tool => tool.function.name), ['read', 'write', 'edit', 'todo_write', 'bash'])
+  assert.deepEqual(toolsForPermission('plan').map(tool => tool.function.name), ['read', 'read_image', 'exit_plan_mode'])
+  assert.deepEqual(toolsForPermission('deny').map(tool => tool.function.name), ['read', 'read_image'])
+  assert.deepEqual(toolsForPermission('ask').map(tool => tool.function.name), ['read', 'write', 'edit', 'todo_write', 'bash', 'read_image'])
 })
 
 test('exit_plan_mode：无 UI 报 PERMISSION，批准/拒绝由 hook 决定且不落盘', async () => {

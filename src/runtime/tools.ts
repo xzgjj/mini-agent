@@ -10,13 +10,17 @@ import { spawn } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import { mkdir, open, readFile, writeFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
-import { dirname, isAbsolute, relative, resolve } from 'node:path'
+import { dirname } from 'node:path'
 
 import { RuntimeError } from './errors.ts'
 import { raceApproval } from './approval.ts'
 import { decidePermission, isReadOnly } from './permissions.ts'
+import { resolveInside } from './paths.ts'
+import { READ_IMAGE_TOOL, executeReadImage } from './read-image.ts'
 import { shellSpec } from './shell.ts'
 import type { PermissionMode, TodoItem, ToolContext, ToolExecution, ToolSchema } from './types.ts'
+
+export { resolveInside } from './paths.ts'
 
 const READ_MAX_LINES = 2000
 const READ_MAX_LINE_CHARS = 2000
@@ -117,6 +121,7 @@ export const DEFAULT_TOOLS: readonly ToolSchema[] = [
       },
     },
   },
+  READ_IMAGE_TOOL,
 ]
 
 /**
@@ -140,20 +145,10 @@ export const EXIT_PLAN_TOOL: ToolSchema = {
 
 /** Tool set exposed to the model for one permission mode. */
 export function toolsForPermission(mode: PermissionMode): readonly ToolSchema[] {
-  const readOnly = [DEFAULT_TOOLS[0]!]
+  const readOnly = DEFAULT_TOOLS.filter(tool => tool.function.name === 'read' || tool.function.name === 'read_image')
   if (mode === 'plan') return [...readOnly, EXIT_PLAN_TOOL]
   if (isReadOnly(mode)) return readOnly
   return DEFAULT_TOOLS
-}
-
-/** Resolve a workspace-relative path and refuse anything outside the allowed roots. */
-export function resolveInside(cwd: string, path: string, readRoots: readonly string[] = []): string {
-  const absolute = isAbsolute(path) ? resolve(path) : resolve(cwd, path)
-  for (const root of [cwd, ...readRoots]) {
-    const rel = relative(root, absolute)
-    if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) return absolute
-  }
-  throw new RuntimeError('PERMISSION', `path escapes workspace: ${path}`)
 }
 
 /** Execute one tool call; all failures become RuntimeError. */
@@ -187,6 +182,8 @@ async function dispatchTool(name: string, args: Record<string, unknown>, ctx: To
       return await bashTool(args, ctx)
     case 'todo_write':
       return await todoTool(args, ctx)
+    case 'read_image':
+      return await executeReadImage(args, ctx)
     case 'exit_plan_mode':
       return await exitPlanTool(args, ctx)
     default:

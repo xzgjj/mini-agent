@@ -9,6 +9,7 @@
  */
 import { pruneToolResults } from './prune.ts'
 import type { ChatMessage } from './types.ts'
+import { textOf } from './types.ts'
 
 /** Compact when the estimate reaches this share of the window. */
 export const COMPACT_RATIO = 0.8
@@ -35,7 +36,7 @@ export function estimateTokens(text: string): number {
 export function estimateMessagesTokens(messages: readonly ChatMessage[]): number {
   let total = 0
   for (const message of messages) {
-    total += MESSAGE_OVERHEAD_TOKENS + estimateTokens(message.content ?? '')
+    total += MESSAGE_OVERHEAD_TOKENS + estimateTokens(textOf(message.content))
     // `toolCalls` can be `null` in hand-edited or legacy session rows.
     for (const call of Array.isArray(message.toolCalls) ? message.toolCalls : []) {
       total += MESSAGE_OVERHEAD_TOKENS + estimateTokens(call.arguments)
@@ -130,7 +131,7 @@ function renderTranscript(messages: readonly ChatMessage[]): string {
   for (const message of messages) {
     if (message.role === 'system') continue
     const label = message.role === 'tool' ? `tool(${message.toolCallId ?? '?'})` : message.role
-    const body = clip((message.content ?? '').trim(), CLIP_PER_MESSAGE_CHARS)
+    const body = clip(textOf(message.content).trim(), CLIP_PER_MESSAGE_CHARS)
     const calls = (Array.isArray(message.toolCalls) ? message.toolCalls : [])
       .map(call => `  → ${call.name} ${clip(call.arguments, 300)}`)
       .join('\n')

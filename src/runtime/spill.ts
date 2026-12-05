@@ -47,12 +47,13 @@ const PREVIEW_MARKER = '\n\n[... middle omitted; read the full output file ...]\
  */
 export async function applySpill(execution: ToolExecution, options: SpillPolicyOptions): Promise<ToolExecution> {
   if (execution.isError || options.toolName === 'read') return execution
+  const body = execution.content
   const budget = options.maxInlineTokens ?? DEFAULT_MAX_INLINE_TOKENS
-  if (estimateTokens(execution.content) <= budget) return execution
+  if (estimateTokens(body) <= budget) return execution
 
   try {
     const saved = await options.store.saveText({
-      content: execution.content,
+      content: body,
       toolName: options.toolName,
       ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
     })
@@ -60,8 +61,8 @@ export async function applySpill(execution: ToolExecution, options: SpillPolicyO
     const previewBudget = budget - estimateTokens(notice) - estimateTokens(PREVIEW_MARKER) - 8
     if (previewBudget <= 0) return { content: notice, isError: false }
     const half = Math.floor(previewBudget / 2)
-    const head = takeStart(execution.content, half)
-    const tail = takeEnd(execution.content, previewBudget - half)
+    const head = takeStart(body, half)
+    const tail = takeEnd(body, previewBudget - half)
     return { content: `${notice}\n${head}${PREVIEW_MARKER}${tail}`, isError: false }
   } catch (error) {
     options.onWarn?.(`spill failed for ${options.toolName}: ${error instanceof Error ? error.message : String(error)}`)

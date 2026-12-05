@@ -20,6 +20,7 @@ export type RuntimeErrorCode =
   | 'PERMISSION'
   | 'EMPTY'
   | 'INTERNAL'
+  | 'IMAGE_UNSUPPORTED_FORMAT'
 
 /** Exit codes owned by the CLI; kept identical to the bridge contract. */
 const EXIT: Readonly<Record<RuntimeErrorCode, number>> = {
@@ -37,6 +38,7 @@ const EXIT: Readonly<Record<RuntimeErrorCode, number>> = {
   PERMISSION: 9,
   EMPTY: 5,
   INTERNAL: 9,
+  IMAGE_UNSUPPORTED_FORMAT: 9,
 }
 
 /** The only error shape the runtime throws intentionally. */

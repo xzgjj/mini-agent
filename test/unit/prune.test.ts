@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 
 import { PRUNE_MARKER, pruneToolResults, takeEnd, takeStart } from '../../src/runtime/prune.ts'
 import type { ChatMessage } from '../../src/runtime/types.ts'
+import { textOf } from '../../src/runtime/types.ts'
 
 test('低于阈值与非 tool 消息原样返回', () => {
   const messages: ChatMessage[] = [
@@ -20,10 +21,11 @@ test('超阈值 tool 结果保留头尾并插入固定标记，源数组不被�
   const pruned = pruneToolResults(messages)
   assert.notEqual(pruned[0], messages[0])
   assert.equal(messages[0]?.content, content)
-  assert.ok((pruned[0]?.content ?? '').includes(PRUNE_MARKER))
-  assert.ok((pruned[0]?.content ?? '').length < content.length)
-  assert.ok((pruned[0]?.content ?? '').startsWith('头'))
-  assert.ok((pruned[0]?.content ?? '').endsWith('尾'))
+  const prunedBody = textOf(pruned[0]?.content)
+  assert.ok(prunedBody.includes(PRUNE_MARKER))
+  assert.ok(prunedBody.length < content.length)
+  assert.ok(prunedBody.startsWith('头'))
+  assert.ok(prunedBody.endsWith('尾'))
 })
 
 test('takeStart/takeEnd 按码点切片，不劈开代理对', () => {

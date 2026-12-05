@@ -12,17 +12,7 @@ import { pruneToolResults } from './prune.ts'
 import { RepeatGuard, repeatReminderMessage, repeatStopMessage, type RepeatReminder } from './repeat-guard.ts'
 import { executeTool } from './tools.ts'
 import type { ToolRuntime } from './tool-runtime.ts'
-import type {
-  ChatMessage,
-  ProviderResult,
-  StreamEvent,
-  ToolCall,
-  ToolContext,
-  ToolExecution,
-  ToolSchema,
-  TodoItem,
-  Usage,
-} from './types.ts'
+import type { ChatMessage, ContentBlock, ProviderResult, StreamEvent, ToolCall, ToolContext, ToolExecution, ToolSchema, TodoItem, Usage } from './types.ts'
 import type { ChatProvider } from './factory.ts'
 import { closeOpenToolCalls } from './transcript.ts'
 import { addUsage } from './usage.ts'
@@ -69,7 +59,7 @@ interface LoopOptions {
    */
   onContextOverflow?: () => Promise<boolean>
   /** Apply the spill policy to one finished tool result. */
-  spill?: (execution: { content: string; isError: boolean }, call: ToolCall) => Promise<{ content: string; isError: boolean }>
+  spill?: (execution: ToolExecution, call: ToolCall) => Promise<ToolExecution>
   /** Read-only lookup; defaults to the built-in `read` only. */
   isReadOnly?: (name: string) => boolean
   /**
@@ -99,8 +89,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   const timer = setTimeout(() => {
     controller.abort(new RuntimeError('TIMEOUT', `turn exceeded ${String(timeoutMs)} ms`))
   }, timeoutMs)
-  const onAbort = (): void => controller.abort(new RuntimeError('CANCELED', 'canceled'))
-  options.signal?.addEventListener('abort', onAbort, { once: true })
+  const unlinkAbort = linkAbort(options.signal, controller)
 
   const usage: Usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 }
   let text = ''
@@ -223,8 +212,25 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     throw runtimeError
   } finally {
     clearTimeout(timer)
-    options.signal?.removeEventListener('abort', onAbort)
+    unlinkAbort?.()
   }
+}
+
+/**
+ * Bridge a caller signal into the turn controller.
+ *
+ * An abort that arrives before the listener is attached must not be lost:
+ * `addEventListener` on an already-aborted signal never fires.
+ */
+function linkAbort(signal: AbortSignal | undefined, controller: AbortController): (() => void) | null {
+  if (signal === undefined) return null
+  const onAbort = (): void => controller.abort(new RuntimeError('CANCELED', 'canceled'))
+  if (signal.aborted) {
+    onAbort()
+    return null
+  }
+  signal.addEventListener('abort', onAbort, { once: true })
+  return () => signal.removeEventListener('abort', onAbort)
 }
 
 /** Re-read the tool list every step, so a mid-turn mode switch takes effect. */
@@ -269,7 +275,7 @@ async function executeOneCall(
   }
 
   // Always answer every tool_call: an orphaned call makes the next request a 400.
-  options.messages.push({ role: 'tool', content: execution.content, toolCallId: call.id })
+  options.messages.push({ role: 'tool', content: toolMessageContent(execution), toolCallId: call.id })
   emit({ type: 'tool-end', call, content: execution.content, isError: execution.isError })
   emitTodoUpdate(call, execution, options.toolContext, emit)
   state.started.delete(call.id)
@@ -305,8 +311,17 @@ function emitTodoUpdate(
   }
 }
 
+/** Tool result → tool message content: text plus optional structured blocks. */
+function toolMessageContent(execution: ToolExecution): ChatMessage['content'] {
+  if (execution.blocks === undefined) return execution.content
+  const blocks: ContentBlock[] = execution.content === ''
+    ? [...execution.blocks]
+    : [{ type: 'text', text: execution.content }, ...execution.blocks]
+  return blocks
+}
+
 /** Execute one call, converting every failure into a tool result the model can read. */
-async function runTool(call: ToolCall, context: ToolContext, runtime?: ToolRuntime): Promise<{ content: string; isError: boolean }> {
+async function runTool(call: ToolCall, context: ToolContext, runtime?: ToolRuntime): Promise<ToolExecution> {
   try {
     return runtime === undefined
       ? await executeTool(call.name, call.arguments, context)

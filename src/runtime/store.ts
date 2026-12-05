@@ -14,6 +14,7 @@ import { RuntimeError } from './errors.ts'
 import type { CompactionCheckpoint, SessionMeta, SessionRecord, SessionRepository } from './repository.ts'
 import { sessionDirectory } from './spill-local.ts'
 import type { ChatMessage, TodoItem } from './types.ts'
+import { textOf } from './types.ts'
 import { isTurnStats, type TurnStats } from './turn-stats.ts'
 
 
@@ -263,8 +264,8 @@ export class SessionStore implements SessionRepository {
 
 /** First user line, clipped for list output. */
 export function deriveTitle(messages: readonly ChatMessage[]): string {
-  const first = messages.find(message => message.role === 'user' && message.content !== null)
-  const text = first?.content?.trim().replaceAll(/\s+/g, ' ') ?? ''
+  const first = messages.find(message => message.role === 'user' && textOf(message.content).trim() !== '')
+  const text = textOf(first?.content ?? '').trim().replaceAll(/\s+/g, ' ')
   return text.length > 40 ? `${text.slice(0, 37)}...` : text
 }
 

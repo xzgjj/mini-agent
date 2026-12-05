@@ -32,7 +32,8 @@ import type { SpillStore } from './spill.ts'
 import { applySpill } from './spill.ts'
 import { createTurnRecorder, type TurnRecorder, type TurnStats } from './turn-stats.ts'
 import type { ToolRuntime } from './tool-runtime.ts'
-import type { ChatMessage, TodoItem, TodoState, ToolContext, ToolSchema, Usage } from './types.ts'
+import type { ChatMessage, MessageContent, TodoItem, TodoState, ToolContext, ToolSchema, Usage } from './types.ts'
+import { textOf } from './types.ts'
 
 /** Turn identity lives with the rest of the turn state; re-exported for callers. */
 export { createTurn } from './turn-context.ts'
@@ -79,8 +80,8 @@ interface TurnHooks {
 interface TurnOptions {
   /** Identity and ambient facts of this turn, built once by the orchestrator. */
   context: TurnContext
-  /** User text for this turn, appended as a `user` message. */
-  input: string
+  /** User content for this turn, appended as a `user` message. */
+  input: MessageContent
   provider: ChatProvider
   /** Live transcript; mutated in place, including by compaction. */
   messages: ChatMessage[]
@@ -95,6 +96,8 @@ interface TurnOptions {
   spill?: SpillStore
   /** Initial task list; when omitted it is loaded from the session. */
   todos?: readonly TodoItem[]
+  /** Per-turn step ceiling (child agents get a smaller budget than the parent). */
+  maxSteps?: number
   hooks?: TurnHooks
   now?: () => number
 }
@@ -299,7 +302,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
 
 /** Ensure the session exists, compact if needed, and return the persist boundary. */
 async function prepareTurn(options: TurnOptions): Promise<number> {
-  await options.session?.ensure?.(options.input)
+  await options.session?.ensure?.(textOf(options.input))
   try {
     await compactIfNeeded(options)
   } catch (error) {

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 
 import { closeOpenToolCalls, enforceTurnInvariants, findTranscriptViolations, repairTranscript, sanitizeMessages } from '../../src/runtime/transcript.ts'
 import type { ChatMessage } from '../../src/runtime/types.ts'
+import { textOf } from '../../src/runtime/types.ts'
 
 const calls = [
   { id: 'c1', name: 'read', arguments: '{"path":"a"}' },
@@ -18,7 +19,7 @@ test('未回填的 tool_call 全部补 ERROR 工具消息，顺序与 id 一致'
   const appended = closeOpenToolCalls(messages, 'PROVIDER', 'HTTP 500')
   assert.equal(appended, 2)
   assert.deepEqual(messages.slice(2).map(message => message.toolCallId), ['c1', 'c2'])
-  assert.match(messages[2]?.content ?? '', /^ERROR PROVIDER: HTTP 500$/u)
+  assert.match(textOf(messages[2]?.content), /^ERROR PROVIDER: HTTP 500$/u)
 })
 
 test('部分回填时只补缺的那一个', () => {
@@ -35,8 +36,8 @@ test('已派发/未派发分开回填：OUTCOME_UNKNOWN 与 NOT_STARTED', () => 
     { role: 'assistant', content: null, toolCalls: calls },
   ]
   assert.equal(closeOpenToolCalls(messages, 'CANCELED', 'x', new Set(['c1'])), 2)
-  assert.match(messages[1]?.content ?? '', /^ERROR TOOL_OUTCOME_UNKNOWN: .*outcome is unknown/u)
-  assert.match(messages[2]?.content ?? '', /^ERROR TOOL_NOT_STARTED: .*before dispatch/u)
+  assert.match(textOf(messages[1]?.content), /^ERROR TOOL_OUTCOME_UNKNOWN: .*outcome is unknown/u)
+  assert.match(textOf(messages[2]?.content), /^ERROR TOOL_NOT_STARTED: .*before dispatch/u)
   assert.deepEqual(messages.map(message => message.toolCallId), [undefined, 'c1', 'c2'])
 })
 

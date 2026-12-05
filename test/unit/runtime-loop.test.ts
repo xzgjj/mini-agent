@@ -9,6 +9,7 @@ import { runLoop } from '../../src/runtime/loop.ts'
 import { RuntimeError } from '../../src/runtime/errors.ts'
 import type { OpenAIProvider } from '../../src/runtime/provider.ts'
 import type { ChatMessage, ProviderResult } from '../../src/runtime/types.ts'
+import { textOf } from '../../src/runtime/types.ts'
 
 function result(partial: Partial<ProviderResult>): ProviderResult {
   return {
@@ -57,7 +58,7 @@ test('工具调用：执行结果回填为 tool 消息，再走一步', async ()
   assert.equal(out.toolCalls, 1)
   assert.equal(messages.at(-1)?.role, 'assistant')
   const tool = messages.find(message => message.role === 'tool')
-  assert.match(tool?.content ?? '', /content-a/)
+  assert.match(textOf(tool?.content), /content-a/)
   await rm(cwd, { recursive: true, force: true })
 })
 
@@ -69,7 +70,7 @@ test('工具失败以 ERROR 文本回填，不终止回合', async () => {
   ])
   const out = await runLoop({ provider, messages, toolContext: base })
   assert.equal(out.text, 'recovered')
-  assert.match(messages.find(message => message.role === 'tool')?.content ?? '', /ERROR TOOL/)
+  assert.match(textOf(messages.find(message => message.role === 'tool')?.content), /ERROR TOOL/)
 })
 
 test('tools 传函数时每步重读：计划批准后同一回合即拿到写工具', async () => {
@@ -103,7 +104,7 @@ test('tools 传函数时每步重读：计划批准后同一回合即拿到写�
   })
   assert.deepEqual(seen[0], ['read', 'exit_plan_mode'])
   assert.deepEqual(seen[1], ['read', 'write'])
-  assert.match(messages.find(message => message.role === 'tool')?.content ?? '', /approved the plan/)
+  assert.match(textOf(messages.find(message => message.role === 'tool')?.content), /approved the plan/)
 })
 
 test('超过 maxSteps 中止回合，不做第 65 次模型调用', async () => {
@@ -129,7 +130,7 @@ test('连续 8 次同参同结果只读调用中止，前 7 次执行、第 8 �
   } as unknown as OpenAIProvider
   const messages: ChatMessage[] = [{ role: 'user', content: 'repeat' }]
   await assert.rejects(runLoop({ provider, messages, toolContext: base }), /repeated identical tool call read 8 times with the same result/)
-  const looped = messages.filter(message => message.role === 'tool' && (message.content ?? '').startsWith('ERROR LOOP'))
+  const looped = messages.filter(message => message.role === 'tool' && textOf(message.content).startsWith('ERROR LOOP'))
   assert.equal(looped.length, 1)
   assert.equal(messages.filter(message => message.role === 'tool').length, 8)
 })
@@ -157,8 +158,8 @@ test('工具抛非 RuntimeError 时仍回填 tool 消息，tool_call 不悬空',
   assert.equal(out.text, 'recovered')
   const toolMessages = messages.filter(message => message.role === 'tool')
   assert.deepEqual(toolMessages.map(message => message.toolCallId), ['c1', 'c2'])
-  assert.match(toolMessages[0]?.content ?? '', /ERROR INTERNAL: Cannot read properties of null/u)
-  assert.match(toolMessages[1]?.content ?? '', /ok/u)
+  assert.match(textOf(toolMessages[0]?.content), /ERROR INTERNAL: Cannot read properties of null/u)
+  assert.match(textOf(toolMessages[1]?.content), /ok/u)
   // 下一轮请求里每个 tool_call 都有对应 tool 消息（provider 不会再 400）。
   const followUp = seen[1] ?? []
   const assistant = followUp.find(message => message.role === 'assistant' && message.toolCalls !== undefined)
@@ -191,7 +192,7 @@ test('工具事件回调抛错时也补齐 tool 消息，下一轮不会 400', a
   const answered = messages.filter(message => message.role === 'tool').map(message => message.toolCallId)
   assert.deepEqual(answered, ['c1', 'c2'])
   // The listener threw on `tool-start`, before either call was dispatched.
-  assert.match(messages.at(-1)?.content ?? '', /^ERROR TOOL_NOT_STARTED:/u)
+  assert.match(textOf(messages.at(-1)?.content), /^ERROR TOOL_NOT_STARTED:/u)
 })
 
 test('provider 返回 toolCalls: null 时按纯文本收尾，不抛 null.length', async () => {

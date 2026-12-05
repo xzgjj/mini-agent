@@ -9,6 +9,7 @@ import { resumeFromCheckpoint } from '../../src/runtime/checkpoint.ts'
 import { SessionStore } from '../../src/runtime/store.ts'
 import { startMessages, type CliContext } from '../../src/cli/context.ts'
 import type { ChatMessage } from '../../src/runtime/types.ts'
+import { textOf } from '../../src/runtime/types.ts'
 
 const system: ChatMessage = { role: 'system', content: 'current prompt' }
 
@@ -45,8 +46,8 @@ test('有检查点：摘要 + upto 之后的新回合', () => {
   assert.equal(history.length, 3)
   assert.equal(history[0], system)
   assert.equal(history[1]?.role, 'user')
-  assert.match(history[1]?.content ?? '', /会话摘要/)
-  assert.match(history[1]?.content ?? '', /收敛 CI/)
+  assert.match(textOf(history[1]?.content), /会话摘要/)
+  assert.match(textOf(history[1]?.content), /收敛 CI/)
   assert.equal(history[2]?.content, '新问题')
 })
 
@@ -69,7 +70,7 @@ test('有 retained 尾部：摘要 + 保留尾部 + 检查点之后的新回合�
   })
   assert.equal(history.length, 4)
   assert.equal(history[0], system)
-  assert.match(history[1]?.content ?? '', /会话摘要/u)
+  assert.match(textOf(history[1]?.content), /会话摘要/u)
   assert.equal(history[2]?.content, '保留的回答')
   assert.equal(history[3]?.content, '压缩后的新回合')
 })
@@ -83,7 +84,7 @@ test('upto 超出转录长度时按长度截断，不丢当前尾巴', () => {
     at: '2026-12-03T00:00:00.000Z',
   })
   assert.equal(history.length, 2)
-  assert.match(history[1]?.content ?? '', /会话摘要/)
+  assert.match(textOf(history[1]?.content), /会话摘要/)
 })
 
 test('startMessages（print/repl/rpc 共用）自动应用检查点', async () => {
@@ -101,6 +102,6 @@ test('startMessages（print/repl/rpc 共用）自动应用检查点', async () =
   const started = await startMessages(context, meta.id)
   assert.equal(started.messages.length, 3)
   assert.equal(started.messages[0]?.content, 'current prompt')
-  assert.match(started.messages[1]?.content ?? '', /摘要：旧的一轮/)
+  assert.match(textOf(started.messages[1]?.content), /摘要：旧的一轮/)
   assert.equal(started.messages[2]?.content, '新的一轮')
 })

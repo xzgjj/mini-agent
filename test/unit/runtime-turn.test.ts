@@ -10,6 +10,7 @@ import { createTurnContext } from '../../src/runtime/turn-context.ts'
 import type { OpenAIProvider } from '../../src/runtime/provider.ts'
 import type { TurnStats } from '../../src/runtime/turn-stats.ts'
 import type { ChatMessage, ProviderResult, TodoItem } from '../../src/runtime/types.ts'
+import { textOf } from '../../src/runtime/types.ts'
 
 function result(partial: Partial<ProviderResult>): ProviderResult {
   return {
@@ -139,7 +140,7 @@ test('压缩在用户消息之前：检查点先落盘，切片不含摘要', as
   }))
   assert.equal(outcome.ok, true)
   assert.deepEqual(persisted, [{ summary: 'SUMMARY', focus: '' }])
-  assert.equal(messages[1]?.content?.includes('会话摘要'), true)
+  assert.equal(textOf(messages[1]?.content).includes('会话摘要'), true)
   assert.deepEqual(messages.slice(2).map(message => message.role), ['user', 'assistant'])
   // 摘要由检查点承载，不进本轮切片。
   assert.deepEqual(written.appended[0]?.map(message => message.role), ['user', 'assistant'])
@@ -212,7 +213,7 @@ test('上下文溢出：压缩后重试一次，成功后继续本回合', async
   assert.equal(outcome.ok && outcome.text, 'recovered')
   assert.deepEqual(persisted, ['SUMMARY'])
   assert.equal(calls, 3)
-  assert.match(messages[1]?.content ?? '', /会话摘要/u)
+  assert.match(textOf(messages[1]?.content), /会话摘要/u)
 })
 
 test('上下文溢出：只重试一次，第二次 CONTEXT 原样失败', async () => {
@@ -297,7 +298,7 @@ test('spill：工具结果经落盘回调替换，spill.readRoots 注入工具�
   }))
   assert.equal(outcome.ok, true)
   const toolMessage = messages.find(message => message.role === 'tool')
-  assert.match(toolMessage?.content ?? '', /\[spilled: 200000 bytes omitted; full output: \/tmp\/spill\/out\.txt\]/u)
+  assert.match(textOf(toolMessage?.content), /\[spilled: 200000 bytes omitted; full output: \/tmp\/spill\/out\.txt\]/u)
   assert.deepEqual(seenReadRoots, ['/tmp/extra', '/tmp/spill'])
 })
 

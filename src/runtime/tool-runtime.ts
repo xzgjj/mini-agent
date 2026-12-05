@@ -7,7 +7,7 @@ import { RuntimeError } from './errors.ts'
 import { DEFAULT_TOOLS, EXIT_PLAN_TOOL, executeTool } from './tools.ts'
 import type { PermissionMode, ToolCall, ToolContext, ToolExecution, ToolSchema } from './types.ts'
 
-export type ToolSourceKind = 'builtin' | 'web' | 'mcp' | 'cli'
+export type ToolSourceKind = 'builtin' | 'web' | 'mcp' | 'cli' | 'subagent'
 
 export interface ToolDescriptor {
   schema: ToolSchema
@@ -44,7 +44,7 @@ class BuiltinToolSource implements ToolSource {
     const descriptors = DEFAULT_TOOLS.map((schema): ToolDescriptor => ({
       schema,
       source: this.id,
-      readOnly: schema.function.name === 'read',
+      readOnly: schema.function.name === 'read' || schema.function.name === 'read_image',
     }))
     descriptors.push({ schema: EXIT_PLAN_TOOL, source: this.id, readOnly: false, planOnly: true })
     return descriptors
@@ -81,6 +81,27 @@ export class ToolRuntime {
     }
     this.descriptors = all
     this.byName = new Map(all.map(descriptor => [descriptor.schema.function.name, descriptor]))
+  }
+
+  /** Register one more source after startup (subagent is wired once messages exist). */
+  async add(source: ToolSource): Promise<void> {
+    this.sources.push(source)
+    try {
+      await this.refresh()
+    } catch (error) {
+      this.sources.pop()
+      await this.refresh().catch(() => {})
+      throw error
+    }
+  }
+
+  /** Drop one source by id; a missing id is a no-op so re-init stays idempotent. */
+  async remove(id: string): Promise<void> {
+    const index = this.sources.findIndex(source => source.id === id)
+    if (index < 0) return
+    const [source] = this.sources.splice(index, 1)
+    if (source !== undefined) await source.dispose()
+    await this.refresh()
   }
 
   /** Permission projection: read-only modes never see mutating tools. */

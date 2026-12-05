@@ -15,7 +15,7 @@ const schema = (name: string): ToolSchema => ({
 test('plan 只暴露只读与 exit_plan_mode；allow 隐藏 exit_plan_mode', async () => {
   const runtime = await createToolRuntime({ web: createWebToolSource(resolveWebConfig(undefined), { chatApiKey: '' }) })
   const plan = runtime.schemas('plan').map(tool => tool.function.name)
-  assert.deepEqual(plan, ['read', 'exit_plan_mode', 'web_search', 'web_fetch'])
+  assert.deepEqual(plan, ['read', 'read_image', 'exit_plan_mode', 'web_search', 'web_fetch'])
   const allow = runtime.schemas('allow').map(tool => tool.function.name)
   assert.equal(allow.includes('write'), true)
   assert.equal(allow.includes('exit_plan_mode'), false)
@@ -25,7 +25,7 @@ test('plan 只暴露只读与 exit_plan_mode；allow 隐藏 exit_plan_mode', asy
 
 test('权限 deny 只保留只读工具', async () => {
   const runtime = await createToolRuntime({ web: createWebToolSource(resolveWebConfig(undefined), { chatApiKey: '' }) })
-  assert.deepEqual(runtime.schemas('deny').map(tool => tool.function.name), ['read', 'web_search', 'web_fetch'])
+  assert.deepEqual(runtime.schemas('deny').map(tool => tool.function.name), ['read', 'read_image', 'web_search', 'web_fetch'])
 })
 
 test('重复工具名在 refresh 时失败，不静默覆盖', async () => {

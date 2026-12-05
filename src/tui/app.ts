@@ -25,6 +25,7 @@ import type { ToolRuntime } from '../runtime/tool-runtime.ts'
 import { compactTranscript, createTurn, runTurn } from '../runtime/turn.ts'
 import { createTurnContext } from '../runtime/turn-context.ts'
 import type { ChatMessage, PermissionMode, PlanApproval, ToolContext } from '../runtime/types.ts'
+import { textOf } from '../runtime/types.ts'
 import {
   apiKeyFor,
   clearContextWindow,
@@ -496,7 +497,7 @@ class TuiApp {
         permission: this.permission,
         confirm: request => this.askPermission(`允许 ${request.tool} · ${request.summary}  [y/N]`),
       })
-      content = result.content.slice(0, BODY_LIMIT)
+      content = textOf(result.content).slice(0, BODY_LIMIT)
     } catch (error) {
       content = describeError(error)
     } finally {
@@ -923,7 +924,7 @@ class TuiApp {
   /** Replay a stored message without touching the live model history again. */
   private commitStored(message: ChatMessage): void {
     const role = message.role === 'system' ? 'system' : message.role
-    this.commit({ role, text: message.content ?? '' })
+    this.commit({ role, text: textOf(message.content) })
   }
 
   /** Coalesce streaming redraws to a 32 ms frame. */
