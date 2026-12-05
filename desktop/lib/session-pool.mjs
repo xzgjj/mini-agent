@@ -46,7 +46,7 @@ export class SessionPool {
 
   async #openBlank(request) {
     if (this.#blank !== null && this.#blank.client.running && this.#blank.cwd === request.cwd) {
-      return { session: this.#blank.id, handle: this.#blank.id === null ? this.#blank.key : undefined, messages: this.#blank.messages }
+      return snapshotOf(this.#blank)
     }
     if (this.#blank !== null && this.#blank.cwd !== request.cwd && !this.#blank.running) {
       this.#blank.client.close()
@@ -65,7 +65,7 @@ export class SessionPool {
 
   async #openExisting(session, request) {
     const live = this.get(session)
-    if (live !== undefined) return { session: live.id, messages: live.messages }
+    if (live !== undefined) return snapshotOf(live)
     const pending = this.#opening.get(session)
     if (pending !== undefined) return await pending
     const opening = this.#spawn({ ...request, session })
@@ -164,7 +164,9 @@ export class SessionPool {
       messages: [],
       running: false,
       lastUsed: Date.now(),
-      buffer: []
+      buffer: [],
+      /** Full `initialize` payload; re-opening a live Session replays it. */
+      init: null
     }
     client.onEvent(event => this.#event(entry, event))
     client.onExit(code => this.#exit(entry, code))
@@ -175,7 +177,7 @@ export class SessionPool {
         newSession: request.session === null && request.newSession === true
       })
       this.#adopt(entry, result)
-      return { session: entry.id, handle: entry.id === null ? entry.key : undefined, messages: entry.messages }
+      return snapshotOf(entry)
     } catch (error) {
       client.close()
       throw error
@@ -183,6 +185,7 @@ export class SessionPool {
   }
 
   #adopt(entry, result) {
+    entry.init = result
     entry.messages = Array.isArray(result.messages) ? result.messages : []
     if (entry.id === null && typeof result.session === 'string') {
       entry.id = result.session
@@ -246,5 +249,19 @@ export class SessionPool {
     this.#forward(entry, { type: 'agent-exit', code })
     if (this.#blank === entry) this.#blank = null
     if (entry.id !== null && this.#entries.get(entry.id) === entry) this.#entries.delete(entry.id)
+  }
+}
+
+/**
+ * The whole `initialize` snapshot, not just messages: the renderer needs the
+ * context window, model and persisted `turns` before the first turn arrives.
+ * `session`/`handle` follow the live entry because a blank child gets its id
+ * only after the first prompt.
+ */
+function snapshotOf(entry) {
+  return {
+    ...entry.init,
+    session: entry.id,
+    ...(entry.id === null ? { handle: entry.key } : {})
   }
 }

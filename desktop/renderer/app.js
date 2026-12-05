@@ -19,6 +19,10 @@ const SettingsNav = window.SettingsNav
 const SettingsModel = window.SettingsModel
 const AttachmentModel = window.AttachmentModel
 const AttachmentUI = window.AttachmentUI
+const StatsModel = window.StatsModel
+const StatsPillsUI = window.StatsPillsUI
+const TrajectoryModel = window.TrajectoryModel
+const TrajectoryUI = window.TrajectoryUI
 const $ = id => document.getElementById(id)
 
 let state = Chat.emptyState()
@@ -33,6 +37,13 @@ let completion = null
 let completionSeq = 0
 let rail = null
 let railPending = false
+let statsPills = null
+let trajectory = null
+/** Last `session.trace` payload; stats and the ledger both read from it. */
+let traceData = null
+let traceQuery = ''
+let trajFolded = false
+let traceTimer = null
 /** Per-session view cache: background turns keep folding into their own state. */
 const sessionStates = new Map()
 /** Sessions with a turn in flight, including ones not on screen. */
@@ -59,6 +70,8 @@ async function copyText(text) {
 
 function boot() {
   mountTurnRail()
+  mountStats()
+  mountTrajectory()
   window.CopyUI.mount({ log: $('chat-log'), write: copyText })
   bindChrome()
   bindComposer()
@@ -83,6 +96,26 @@ function mountTurnRail() {
     if (document.hidden || traceVisible) return
     rail?.sample()
   }, 500)
+}
+
+/** 统计药丸：只吃 `state.turns`，直播回合由 `turn-stats` 逐帧替换。 */
+function mountStats() {
+  statsPills = StatsPillsUI.create({ root: $('composer-stats'), Stats: StatsModel })
+}
+
+/** 轨迹表：行交给详情抽屉，折叠状态留在 UI 模块里。 */
+function mountTrajectory() {
+  trajectory = TrajectoryUI.create({
+    mount: $('trace-table'),
+    Stats: StatsModel,
+    onSelect: openTraceRow
+  })
+}
+
+function openTraceRow(row) {
+  $('trace-drawer-title').textContent = `${row.label} · ${row.summary}`
+  $('trace-drawer-body').textContent = row.detail === '' ? '（无内容）' : row.detail
+  $('trace-drawer').hidden = false
 }
 
 /** Rebuild rail marks only when the turn ladder can have changed. */
@@ -128,6 +161,7 @@ function initState(init, permission) {
   next.contextWindow = Number(init.contextWindow ?? 0)
   next.contextLimit = Number(init.contextWindowLimit ?? next.contextWindow)
   next.messages = Chat.fromHistory(init.messages ?? [])
+  next.turns = Array.isArray(init.turns) ? init.turns.filter(item => item !== null && typeof item === 'object' && typeof item.turnId === 'string') : []
   return next
 }
 
@@ -135,6 +169,7 @@ function applyInit(init, permission) {
   state = initState(init, permission)
   // 附件属于当前草稿，换会话不把它带过去。
   clearAttachments()
+  resetTraceView()
   const key = activeKey()
   if (key !== null) sessionStates.set(key, state)
   setLive('live')
@@ -231,6 +266,7 @@ function render() {
   renderChat()
   renderApproval()
   renderStatus()
+  renderStats()
   if (railPending) {
     railPending = false
     rail?.sample()
@@ -403,6 +439,10 @@ function renderStatus() {
     : '—'
   $('status-cwd').textContent = shortPath(workspace)
   markPermission()
+}
+
+function renderStats() {
+  statsPills?.update(StatsModel.statsView(state.turns, state.contextWindow))
 }
 
 function setLive(kind) {
@@ -941,60 +981,63 @@ function showView(view) {
 }
 
 async function refreshTrace() {
-  const body = $('trace-body')
+  const table = $('trace-table')
   if (state.session === null) {
-    body.textContent = '还没有活动对话。先在对话页发送一条消息。'
+    traceData = null
+    $('trace-checkpoint').hidden = true
+    trajectory?.reset()
+    table.textContent = '还没有活动对话。先在对话页发送一条消息。'
     return
   }
   try {
     const result = await api.agent.trace(state.session)
-    renderTrace(Chat.traceFromHistory(result.messages ?? [], result.checkpoint ?? null))
-  } catch (error) {
-    body.textContent = `轨迹读取失败：${errorText(error)}`
-  }
-}
-
-function renderTrace(trace) {
-  const body = $('trace-body')
-  body.replaceChildren()
-  if (trace.checkpoint !== null) {
-    const banner = document.createElement('div')
-    banner.className = 'trace-checkpoint'
-    banner.textContent = `压缩检查点 · 前 ${String(trace.checkpoint.upto)} 条已摘要 · ${trace.checkpoint.summary.slice(0, 160)}`
-    body.append(banner)
-  }
-  if (trace.turns.length === 0) {
-    body.textContent = '这个对话还没有内容。'
-    return
-  }
-  trace.turns.forEach((turn, index) => {
-    const section = document.createElement('section')
-    section.className = 'trace-turn'
-    const head = document.createElement('div')
-    head.className = 'trace-turn-head'
-    head.textContent = `#${String(index + 1)}`
-    section.append(head)
-    if (turn.user !== null) section.append(traceBlock('用户', turn.user, 'user'))
-    for (const text of turn.assistant) section.append(traceBlock('助手', text, 'assistant'))
-    for (const tool of turn.tools) {
-      const block = traceBlock(`工具 · ${tool.name}`, `${tool.arguments}${tool.output === '' ? '' : `\n→ ${tool.output}`}`, tool.isError ? 'error' : 'tool')
-      section.append(block)
+    traceData = {
+      messages: Array.isArray(result.messages) ? result.messages : [],
+      turns: Array.isArray(result.turns) ? result.turns : [],
+      checkpoint: result.checkpoint ?? null
     }
-    for (const system of turn.system) section.append(traceBlock('系统', system, 'system'))
-    body.append(section)
-  })
+    // Trace and pills read the same persisted stats; refreshing one refreshes both.
+    state.turns = traceData.turns
+    renderCheckpoint()
+    renderTrajectory()
+    renderStats()
+  } catch (error) {
+    table.textContent = `轨迹读取失败：${errorText(error)}`
+  }
 }
 
-function traceBlock(label, text, kind) {
-  const block = document.createElement('div')
-  block.className = `trace-block is-${kind}`
-  const head = document.createElement('span')
-  head.className = 'trace-block-label'
-  head.textContent = label
-  const pre = document.createElement('pre')
-  pre.textContent = text
-  block.append(head, pre)
-  return block
+function renderCheckpoint() {
+  const banner = $('trace-checkpoint')
+  const checkpoint = traceData?.checkpoint ?? null
+  banner.hidden = checkpoint === null
+  banner.textContent = checkpoint === null
+    ? ''
+    : `压缩检查点 · 前 ${String(checkpoint.upto)} 条已摘要 · ${String(checkpoint.summary ?? '').slice(0, 160)}`
+}
+
+function renderTrajectory() {
+  if (traceData === null || trajectory === null) return
+  trajectory.render(TrajectoryModel.build({
+    messages: traceData.messages,
+    turns: traceData.turns,
+    query: traceQuery,
+    checkpoint: traceData.checkpoint
+  }))
+}
+
+/** 换会话/新对话时清空轨迹缓存与搜索，但保留“全部折叠”的默认状态。 */
+function resetTraceView() {
+  traceData = null
+  traceQuery = ''
+  trajFolded = false
+  clearTimeout(traceTimer)
+  const search = $('trace-search')
+  if (search !== null) search.value = ''
+  const fold = $('trace-fold')
+  if (fold !== null) fold.textContent = '全部折叠'
+  $('trace-drawer').hidden = true
+  $('trace-checkpoint').hidden = true
+  trajectory?.reset()
 }
 
 /**
@@ -1381,6 +1424,20 @@ function bindChrome() {
   $('tab-trace').addEventListener('click', () => showView('trace'))
   $('status-trace').addEventListener('click', () => showView(traceVisible ? 'chat' : 'trace'))
   $('refresh-trace').addEventListener('click', () => void refreshTrace())
+  $('trace-fold').addEventListener('click', () => {
+    trajFolded = !trajFolded
+    $('trace-fold').textContent = trajFolded ? '全部展开' : '全部折叠'
+    trajectory?.foldAll(trajFolded)
+  })
+  $('trace-search').addEventListener('input', event => {
+    traceQuery = String(event.target.value ?? '').trim()
+    clearTimeout(traceTimer)
+    traceTimer = setTimeout(() => {
+      // 搜索不重新读盘：过滤的是已经拿到的 trace，边打字边收窄。
+      renderTrajectory()
+    }, 120)
+  })
+  $('trace-drawer-close').addEventListener('click', () => { $('trace-drawer').hidden = true })
   $('compact').addEventListener('click', () => void compact())
   $('approval-allow').addEventListener('click', () => void respond(true))
   $('approval-deny').addEventListener('click', () => void respond(false))

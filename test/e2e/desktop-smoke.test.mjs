@@ -368,4 +368,37 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       await rm(home, { recursive: true, force: true })
     }
   })
+
+  it('底部统计药丸出数，轨迹表按轮分组并可打开详情', async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-trace-'))
+    const { server, baseUrl } = await providerServer()
+    try {
+      const result = parse(await smoke({
+        DESKTOP_SMOKE_PROMPT: '第一问',
+        DESKTOP_SMOKE_PROMPT2: '第二问',
+        DESKTOP_SMOKE_TRACE: '1',
+        DSH_MIN_HOME: home,
+        DSH_HOME: home,
+        DSH_MIN_BASE_URL: baseUrl,
+        DSH_MIN_PROVIDER: 'deepseek',
+        DSH_MIN_MODEL: 'test-model',
+        DSH_MIN_PERMISSION: 'ask',
+        DSH_MIN_CONTEXT_WINDOW: '8000'
+      }))
+      assert.equal(result.ui.stats.hidden, false, '有回合后药丸应出现')
+      assert.equal(result.ui.stats.pills, 3)
+      assert.match(result.ui.stats.labels[0], /^\d+ 轮 · \d+ 步/u, result.ui.stats.labels[0])
+      assert.match(result.ui.stats.labels[1], /tok · 缓存命中 \d+%/u, result.ui.stats.labels[1])
+      assert.match(result.ui.stats.labels[2], /%$/u, result.ui.stats.labels[2])
+      assert.equal(result.ui.trajectory.visible, 'true')
+      assert.equal(result.ui.trajectory.groups, 2)
+      assert.ok(result.ui.trajectory.rows >= 4, `轨迹行数应覆盖两轮问答：${String(result.ui.trajectory.rows)}`)
+      assert.equal(result.ui.trajectory.drawer, 'true', '点行后打开详情抽屉')
+      assert.equal(result.ui.error, '')
+    } finally {
+      server.close()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
 })

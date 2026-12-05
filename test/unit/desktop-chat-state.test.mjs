@@ -89,6 +89,16 @@ describe('chat-state 事件归约', () => {
     assert.equal(state.busy, false)
     assert.match(state.messages.at(-1).text, /code 1/)
   })
+
+  it('turn-stats 按 turnId 覆盖并按轮排序，直播快照不产生重复项', () => {
+    let state = Chat.emptyState()
+    state = Chat.applyEvent(state, { type: 'turn-stats', stats: { turnId: 'turn-2', turnIndex: 2, steps: [] } })
+    state = Chat.applyEvent(state, { type: 'turn-stats', stats: { turnId: 'turn-1', turnIndex: 1, steps: [] } })
+    state = Chat.applyEvent(state, { type: 'turn-stats', stats: { turnId: 'turn-2', turnIndex: 2, steps: [{}], final: true } })
+    assert.deepEqual(state.turns.map(turn => turn.turnId), ['turn-1', 'turn-2'])
+    assert.equal(state.turns[1].final, true)
+    assert.equal(state.turns[1].steps.length, 1)
+  })
 })
 
 describe('chat-state 历史与轨迹', () => {

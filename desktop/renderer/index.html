@@ -105,15 +105,28 @@
               <button class="composer-primary is-send" id="send" type="button">发送</button>
             </div>
           </div>
+          <div class="composer-stats" id="composer-stats" hidden></div>
         </div>
       </section>
 
       <section class="trace-pane" id="trace-view" hidden>
         <div class="trace-head">
-          <span>轨迹 · 当前对话</span>
+          <span class="trace-title">轨迹 · 当前对话</span>
+          <input class="trace-search" id="trace-search" type="search" placeholder="搜索摘要、参数、输出…" autocomplete="off">
+          <button class="ghost-btn" id="trace-fold" type="button">全部折叠</button>
           <button class="ghost-btn" id="refresh-trace" type="button">刷新</button>
         </div>
-        <div class="trace-body" id="trace-body"></div>
+        <div class="trace-body" id="trace-body">
+          <div class="trace-checkpoint" id="trace-checkpoint" hidden></div>
+          <div class="trace-table" id="trace-table"></div>
+        </div>
+        <aside class="trace-drawer" id="trace-drawer" hidden>
+          <header class="trace-drawer-head">
+            <span id="trace-drawer-title">记录</span>
+            <button class="ghost-btn" id="trace-drawer-close" type="button">关闭</button>
+          </header>
+          <pre id="trace-drawer-body"></pre>
+        </aside>
       </section>
     </main>
 
@@ -296,6 +309,10 @@
   <script src="settings-model.cjs"></script>
   <script src="attachment-model.cjs"></script>
   <script src="attachment-ui.cjs"></script>
+  <script src="stats-model.cjs"></script>
+  <script src="stats-pills-ui.cjs"></script>
+  <script src="trajectory-model.cjs"></script>
+  <script src="trajectory-ui.cjs"></script>
   <script src="markdown.cjs"></script>
   <script src="copy-model.cjs"></script>
   <script src="copy-ui.cjs"></script>

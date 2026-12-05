@@ -154,6 +154,7 @@ async function runSmoke() {
   await smokeSettings()
   await smokeSwitchSessions()
   await smokeStopTurn()
+  await smokeTrajectory()
   await smokeAnswerCopy(win, { smokeValue, typePrompt })
   await smokeSelectionCopy(win, { smokeValue, typePrompt })
   await smokeMarkdown(win, { smokeValue, typePrompt })
@@ -206,6 +207,26 @@ async function smokeCardExpand() {
     document.querySelector('.process-card .process-head')?.click()
   })()`)
   await delay(400)
+}
+
+/**
+ * Open the ledger, click the first record, and leave the settled numbers on
+ * `body.dataset` for `probeUi`. Runs last so the two smoke prompts are already
+ * persisted as `turn-stats`.
+ */
+async function smokeTrajectory() {
+  if (smokeValue('DESKTOP_SMOKE_TRACE') !== '1' || win === null) return
+  await win.webContents.executeJavaScript(`document.getElementById('tab-trace').click()`)
+  await delay(1200)
+  await win.webContents.executeJavaScript(`document.querySelector('.traj-row')?.click()`)
+  await delay(300)
+  await win.webContents.executeJavaScript(`(() => {
+    document.body.dataset.smokeTrajRows = String(document.querySelectorAll('.traj-row').length)
+    document.body.dataset.smokeTrajGroups = String(document.querySelectorAll('.traj-group').length)
+    document.body.dataset.smokeTrajDrawer = String(document.getElementById('trace-drawer').hidden === false)
+    document.body.dataset.smokeTrajVisible = String(document.getElementById('trace-view').hidden === false)
+    document.body.dataset.smokeStatLabels = [...document.querySelectorAll('#composer-stats .stat-text')].map(node => node.textContent).join('|')
+  })()`)
 }
 
 /**
@@ -376,6 +397,18 @@ async function probeUi() {
     empty: Boolean(document.querySelector('.chat-empty')),
     pending: !document.getElementById('approval').hidden,
     trace: !document.getElementById('trace-view').hidden,
+    stats: {
+      hidden: document.getElementById('composer-stats').hidden,
+      pills: document.querySelectorAll('#composer-stats .stat-pill').length,
+      labels: [...document.querySelectorAll('#composer-stats .stat-text')].map(node => node.textContent),
+      dataset: document.body.dataset.smokeStatLabels ?? ''
+    },
+    trajectory: {
+      visible: document.body.dataset.smokeTrajVisible ?? '',
+      rows: Number(document.body.dataset.smokeTrajRows ?? 0),
+      groups: Number(document.body.dataset.smokeTrajGroups ?? 0),
+      drawer: document.body.dataset.smokeTrajDrawer ?? ''
+    },
     live: document.getElementById('live-label').textContent,
     session: document.getElementById('chat-title').textContent,
     busy: document.getElementById('stop').hidden === false,

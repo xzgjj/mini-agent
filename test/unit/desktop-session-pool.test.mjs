@@ -167,3 +167,22 @@ test('requestAny uses a live child and close removes only its session', async ()
   assert.equal(pool.get(b.session).client.closed, false)
   pool.closeAll()
 })
+
+test('open replays the whole initialize snapshot, not just messages', async () => {
+  FakeClient.created = []
+  class RichClient extends FakeClient {
+    async start(input) {
+      const base = await super.start(input)
+      return { ...base, contextWindow: 8000, model: { provider: 'deepseek', model: 'm' }, turns: [{ turnId: 't', turnIndex: 1, steps: [] }] }
+    }
+  }
+  const { pool } = makePool(cwd => new RichClient(cwd))
+  const opened = await pool.open({ newSession: true, cwd: 'C:/a' })
+  assert.equal(opened.contextWindow, 8000)
+  assert.equal(opened.turns.length, 1)
+  assert.equal(opened.model.model, 'm')
+  const again = await pool.open({ session: opened.session, cwd: 'C:/a' })
+  assert.equal(again.contextWindow, 8000, 'reopening a live session keeps the window')
+  assert.deepEqual(again.turns, opened.turns)
+  pool.closeAll()
+})

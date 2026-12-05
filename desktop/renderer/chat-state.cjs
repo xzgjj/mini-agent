@@ -23,6 +23,8 @@
       contextLimit: 0,
       tokens: 0,
       step: 0,
+      /** 每回合统计（`turn-stats`），按 turnIndex 排序；直播回合会被替换。 */
+      turns: [],
       pending: null,
       title: '',
       lastError: null
@@ -30,7 +32,12 @@
   }
 
   function clone(state) {
-    return { ...state, messages: state.messages.map(message => ({ ...message })), pending: state.pending === null ? null : { ...state.pending } }
+    return {
+      ...state,
+      messages: state.messages.map(message => ({ ...message })),
+      turns: Array.isArray(state.turns) ? state.turns.slice() : [],
+      pending: state.pending === null ? null : { ...state.pending }
+    }
   }
 
   function push(state, message) {
@@ -119,6 +126,15 @@
       case 'usage':
         state.tokens = Number(event.usage?.totalTokens ?? state.tokens)
         break
+      case 'turn-stats': {
+        const stats = event.stats
+        if (stats !== null && typeof stats === 'object' && typeof stats.turnId === 'string') {
+          state.turns = state.turns.filter(turn => turn.turnId !== stats.turnId)
+          state.turns.push(stats)
+          state.turns.sort((left, right) => Number(left.turnIndex ?? 0) - Number(right.turnIndex ?? 0))
+        }
+        break
+      }
       case 'permission-request':
         state.pending = {
           kind: 'tool',
