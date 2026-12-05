@@ -107,6 +107,11 @@
           </div>
           <div class="composer-stats" id="composer-stats" hidden></div>
         </div>
+
+        <section class="resource-view" id="resource-view" hidden aria-label="资源视图">
+          <div class="resource-tabs" data-role="tabs" role="tablist"></div>
+          <div class="resource-body" data-role="body"></div>
+        </section>
       </section>
 
       <section class="trace-pane" id="trace-view" hidden>
@@ -162,6 +167,31 @@
             <div class="credential-block">
               <span class="credential-label">凭据</span>
               <p class="hint" id="general-credential">与 CLI / TUI 共用：环境变量 → <code>$DSH_HOME/.credentials.yaml</code>（默认 <code>~/.dsh</code>）→ 项目 <code>.env</code></p>
+            </div>
+            <div class="settings-group" id="ui-preferences">
+              <button class="settings-group-head" id="ui-preferences-head" type="button" aria-expanded="true">界面偏好</button>
+              <div class="settings-group-body" id="ui-preferences-body">
+                <label class="field">
+                  <span>字号</span>
+                  <input id="ui-font-size" type="number" min="12" max="20" step="1" value="14">
+                </label>
+                <label class="field">
+                  <span>语言</span>
+                  <select id="ui-locale">
+                    <option value="zh-CN">简体中文</option>
+                    <option value="en-US">English</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>密度</span>
+                  <select id="ui-density">
+                    <option value="compact">紧凑</option>
+                    <option value="normal">标准</option>
+                    <option value="comfortable">宽松</option>
+                  </select>
+                </label>
+                <button class="secondary-btn" id="save-ui" type="button">保存界面偏好</button>
+              </div>
             </div>
           </section>
 
@@ -246,6 +276,40 @@
             <p class="hint" id="web-hint">—</p>
           </section>
 
+          <section class="settings-page" data-page="subagents" hidden>
+            <h3>子 Agent</h3>
+            <div class="settings-group" id="subagent-settings">
+              <button class="settings-group-head" id="subagent-settings-head" type="button" aria-expanded="true">委派设置</button>
+              <div class="settings-group-body" id="subagent-settings-body">
+                <label class="field checkbox-field">
+                  <input id="subagent-enabled" type="checkbox">
+                  <span>启用子 Agent 工具</span>
+                </label>
+                <label class="field">
+                  <span>权限</span>
+                  <select id="subagent-permission">
+                    <option value="read-only">只读</option>
+                    <option value="ask">询问</option>
+                    <option value="write">可写</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>最大深度</span>
+                  <input id="subagent-max-depth" type="number" min="0" max="8" step="1" value="3">
+                </label>
+                <label class="field">
+                  <span>并发上限</span>
+                  <input id="subagent-max-concurrent" type="number" min="1" max="16" step="1" value="1">
+                </label>
+                <button class="secondary-btn" id="save-subagent" type="button">保存委派设置</button>
+                <p class="hint">进程级开关：四项都在会话初始化时冻结，改完重开会话（重连或重启）生效。</p>
+              </div>
+            </div>
+            <div class="kv"><span>运行中</span><strong id="subagent-count">0</strong></div>
+            <ul class="subagent-list" id="subagent-list" aria-label="子 Agent 列表"></ul>
+            <p class="hint" id="subagent-empty">当前没有子任务。</p>
+          </section>
+
           <section class="settings-page" data-page="permission" hidden>
             <h3>权限</h3>
             <div class="segmented" id="permission-group" role="group" aria-label="权限模式">
@@ -321,6 +385,7 @@
   <script src="turn-rail.cjs"></script>
   <script src="turn-rail-ui.cjs"></script>
   <script src="process-card.cjs"></script>
+  <script src="fold-common.cjs"></script>
   <script src="process-card-ui.cjs"></script>
   <script src="completion.cjs"></script>
   <script src="composer-model.cjs"></script>
@@ -336,6 +401,14 @@
   <script src="markdown.cjs"></script>
   <script src="copy-model.cjs"></script>
   <script src="copy-ui.cjs"></script>
+  <script src="resource-view.cjs"></script>
+  <script type="module">
+    import { BUILTIN_VIEWERS, createViewerRegistry } from '../lib/viewer-registry.mjs'
+    import { matchViewer } from '../lib/viewer-match.mjs'
+    window.ViewerRegistry = { BUILTIN_VIEWERS, createViewerRegistry }
+    window.ViewerMatch = { matchViewer }
+    window.dispatchEvent(new Event('viewer-ready'))
+  </script>
   <script src="app.js"></script>
 </body>
 </html>

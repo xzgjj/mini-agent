@@ -17,6 +17,7 @@ const MiniMarkdown = window.MiniMarkdown
 const ComposerModel = window.ComposerModel
 const SettingsNav = window.SettingsNav
 const SettingsModel = window.SettingsModel
+const FoldCommon = window.FoldCommon
 const BalanceModel = window.BalanceModel
 const AttachmentModel = window.AttachmentModel
 const AttachmentUI = window.AttachmentUI
@@ -49,6 +50,9 @@ let traceData = null
 let traceQuery = ''
 let trajFolded = false
 let traceTimer = null
+/** Lazily mounted resource view (P24-1); the registry lives in lib/viewer-*.mjs. */
+let resourceView = null
+let viewerRegistry = null
 /** Per-session view cache: background turns keep folding into their own state. */
 const sessionStates = new Map()
 /** Sessions with a turn in flight, including ones not on screen. */
@@ -71,6 +75,41 @@ function errorText(error) {
 async function copyText(text) {
   const result = await window.miniAgent.clipboard.write(text)
   return result?.ok === true
+}
+
+/** Workspace-relative path for the viewer contract; absolute paths are rebased. */
+function viewerPath(path) {
+  const raw = String(path ?? '')
+  if (workspace === '') return raw
+  const normalized = raw.replaceAll('\\', '/')
+  const root = workspace.replaceAll('\\', '/').replace(/\/+$/u, '')
+  return normalized.startsWith(`${root}/`) ? normalized.slice(root.length + 1) : normalized
+}
+
+/** Mount once; registry/match load through the module script in index.html. */
+function ensureResourceView() {
+  if (resourceView !== null) return resourceView
+  if (window.ResourceView === undefined || window.ViewerRegistry === undefined) return null
+  viewerRegistry = window.ViewerRegistry.createViewerRegistry()
+  resourceView = window.ResourceView.mountResourceView({
+    document,
+    container: $('resource-view'),
+    bridge: window.miniAgent.viewer
+  })
+  return resourceView
+}
+
+/** Open one resource tab; unknown types fall through to binary-download. */
+function openResource(input) {
+  const view = ensureResourceView()
+  if (view === null) {
+    toast('资源视图尚未就绪', true)
+    return
+  }
+  const path = viewerPath(input?.path)
+  if (path === '') return
+  const match = window.ViewerMatch.matchViewer(path, undefined, viewerRegistry.list())
+  view.open({ path, viewerId: match.viewer?.id ?? 'binary-download', why: match.why })
 }
 
 function boot() {
@@ -198,6 +237,7 @@ function isTurnEnd(event) {
 
 function onAgentEvent(event) {
   if (!event || typeof event.type !== 'string') return
+  if (consumeSubagentEvent(event)) return
   const key = activeKey()
   const sessionId = typeof event.sessionId === 'string' ? event.sessionId : null
   if (sessionId !== null && sessionId !== key) {
@@ -206,17 +246,28 @@ function onAgentEvent(event) {
   }
   const previousKey = key
   state = Chat.applyEvent(state, event)
-  if (event.type === 'session' && state.session !== null) {
-    // A blank conversation got its real id on the first prompt: move its view
-    // cache from the provisional handle to the id before later frames arrive.
-    sessionStates.delete(previousKey)
-    sessionStates.set(state.session, state)
-    state.handle = null
-  }
+  if (event.type === 'session') rebindSessionView(previousKey)
   if (event.type === 'turn-start' && state.session !== null) runningSessions.add(state.session)
   if (isTurnEnd(event) && state.session !== null) runningSessions.delete(state.session)
   afterEvent(event)
   scheduleRender()
+}
+
+/** A blank conversation got a real id: move its cached view before later frames. */
+function rebindSessionView(previousKey) {
+  if (state.session === null) return
+  sessionStates.delete(previousKey)
+  sessionStates.set(state.session, state)
+  state.handle = null
+}
+
+/** Child lifecycle frames feed the settings list, not the chat transcript. */
+function consumeSubagentEvent(event) {
+  if (event.type !== 'subagent.started' && event.type !== 'subagent.finished') return false
+  const snapshot = event.subagent
+  if (snapshot !== null && typeof snapshot === 'object') subagentRuns.set(snapshot.id, snapshot)
+  if (settingsPage === 'subagents') renderSubagents()
+  return true
 }
 
 /** Fold a frame for a session that is not on screen; never touch the active view. */
@@ -370,7 +421,7 @@ function createUnit(unit, log) {
 
 /** The card keeps its own collapse state; the host only forwards snapshots. */
 function cardUnit(unit, log) {
-  const view = ProcessCardUI.create({ model: ProcessCard, scroller: log, turn: unit.card.turn })
+  const view = ProcessCardUI.create({ model: ProcessCard, scroller: log, turn: unit.card.turn, onOpenResource: openResource })
   return { node: view.element, update: next => view.update(next.card), destroy: () => view.destroy() }
 }
 
@@ -488,7 +539,7 @@ async function sendPrompt() {
   refreshRail()
   render()
   try {
-    await api.agent.prompt(outgoing, state.session)
+    await api.agent.prompt(outgoing.text, state.session, outgoing.images)
   } catch (error) {
     state.busy = false
     if (state.lastError === null) pushSystem(`发送失败：${errorText(error)}`, 'danger')
@@ -1075,9 +1126,81 @@ function renderSettings(data) {
   renderBalance()
   renderAccount(account)
   renderWebSettings(data.web)
+  renderPreferences(data.preferences)
+  renderSubagents()
   if (state.permission === 'ask' && typeof doctor.permission === 'string') state.permission = doctor.permission
   markPermission()
 }
+
+function renderPreferences(preferences) {
+  const ui = preferences?.ui ?? {}
+  const subagent = preferences?.subagent ?? {}
+  $('ui-font-size').value = String(ui.fontSize ?? 14)
+  $('ui-locale').value = ui.locale ?? 'zh-CN'
+  $('ui-density').value = ui.density ?? 'normal'
+  $('subagent-enabled').checked = subagent.enabled === true
+  $('subagent-permission').value = subagent.permission ?? 'ask'
+  $('subagent-max-depth').value = String(subagent.maxDepth ?? 3)
+  $('subagent-max-concurrent').value = String(subagent.maxConcurrent ?? 1)
+}
+
+async function savePreferences(patch) {
+  try {
+    const next = await api.app.setSettings(patch)
+    if (next !== null && typeof next === 'object') renderSettings(next)
+    toast('设置已保存')
+  } catch (error) {
+    toast(`保存失败：${errorText(error)}`, true)
+  }
+}
+
+/** Runtime list of one-shot children; the page is read-only over snapshots. */
+let subagentRuns = new Map()
+
+function renderSubagents() {
+  const list = $('subagent-list')
+  const rows = [...subagentRuns.values()]
+  $('subagent-count').textContent = String(rows.filter(row => row.status !== 'settled').length)
+  $('subagent-empty').hidden = rows.length > 0
+  list.replaceChildren(...rows.map(row => {
+    const item = document.createElement('li')
+    item.className = 'subagent-row'
+    const text = document.createElement('span')
+    text.textContent = `${row.label || row.id} · ${row.status} · depth ${String(row.depth)} · ${String(row.steps ?? 0)} 步`
+    item.append(text)
+    if (row.status !== 'settled') {
+      const stop = document.createElement('button')
+      stop.type = 'button'
+      stop.className = 'secondary-btn'
+      stop.textContent = '终止'
+      stop.addEventListener('click', () => void interruptSubagent(row.id))
+      item.append(stop)
+    }
+    return item
+  }))
+}
+
+async function refreshSubagents() {
+  if (state.session === null || api.agent.subagents === undefined) return
+  try {
+    const rows = await api.agent.subagents(state.session)
+    if (!Array.isArray(rows)) return
+    subagentRuns = new Map(rows.map(row => [row.id, row]))
+    renderSubagents()
+  } catch {
+    // A settings page must never break because the agent is between sessions.
+  }
+}
+
+async function interruptSubagent(id) {
+  try {
+    await api.agent.interruptSubagent(state.session, id)
+    await refreshSubagents()
+  } catch (error) {
+    toast(`终止失败：${errorText(error)}`, true)
+  }
+}
+
 
 function applyDoctorView(doctor, account) {
   const signedIn = account?.configured === true
@@ -1621,9 +1744,11 @@ async function acceptDropped(files) {
 
 /** 文本附件读内容内联进消息；图片只带路径与元信息。 */
 async function composeOutgoing(text) {
-  if (attachments.length === 0) return text
+  const images = attachments.filter(item => item.kind === 'image').map(item => item.path)
+  const rest = attachments.filter(item => item.kind !== 'image')
+  if (rest.length === 0) return { text, images }
   const items = []
-  for (const item of attachments) {
+  for (const item of rest) {
     if (item.kind !== 'text' || api.attachments === undefined) {
       items.push(item)
       continue
@@ -1632,7 +1757,7 @@ async function composeOutgoing(text) {
     // 读失败时不留 text，composePrompt 会写明「只能给路径」，不假装读过。
     items.push(read?.ok === true ? { ...item, text: read.text } : item)
   }
-  return AttachmentModel.composePrompt(text, items)
+  return { text: AttachmentModel.composePrompt(text, items), images }
 }
 
 /** 消息里显示成一行附件摘要，正文仍是用户原话。 */
@@ -1707,6 +1832,26 @@ function bindSettings() {
   })
   $('save-model').addEventListener('click', () => void saveModel())
   $('save-web').addEventListener('click', () => void saveWeb())
+  $('save-ui').addEventListener('click', () => void savePreferences({
+    ui: {
+      fontSize: Number($('ui-font-size').value),
+      locale: $('ui-locale').value,
+      density: $('ui-density').value
+    }
+  }))
+  $('save-subagent').addEventListener('click', () => void savePreferences({
+    subagent: {
+      enabled: $('subagent-enabled').checked,
+      permission: $('subagent-permission').value,
+      maxDepth: Number($('subagent-max-depth').value),
+      maxConcurrent: Number($('subagent-max-concurrent').value)
+    }
+  }))
+  if (FoldCommon !== undefined) {
+    for (const [head, body] of [['ui-preferences-head', 'ui-preferences-body'], ['subagent-settings-head', 'subagent-settings-body']]) {
+      FoldCommon.bindFold({ head: $(head), body: $(body), open: true, anchor: 'top' })
+    }
+  }
   $('refresh-balance').addEventListener('click', () => void refreshBalance({ force: true }))
   // 余额页停留时每分钟刷一次；页面隐藏或切走就停，离开设置不产生后台请求。
   setInterval(() => {
@@ -1764,6 +1909,7 @@ function showSettingsPage(id, { focus = true } = {}) {
     page.hidden = page.dataset.page !== settingsPage
   }
   if (settingsPage === 'balance' && !$('settings').hidden) void refreshBalance()
+  if (settingsPage === 'subagents' && !$('settings').hidden) void refreshSubagents()
 }
 
 async function openSettings(page = null) {

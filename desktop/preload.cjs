@@ -23,11 +23,16 @@ const CHANNELS = Object.freeze({
   agentSessionDelete: 'desktop:agent:session:delete',
   agentSessionRename: 'desktop:agent:session:rename',
   agentTrace: 'desktop:agent:trace',
+  agentSubagents: 'desktop:agent:subagents',
+  agentSubagentInterrupt: 'desktop:agent:subagents:interrupt',
   agentEvent: 'desktop:agent:event',
   fsComplete: 'desktop:fs:complete',
   clipboardWrite: 'desktop:clipboard:write',
   attachmentsAccept: 'desktop:attachments:accept',
   attachmentsRead: 'desktop:attachments:read',
+  viewerRead: 'desktop:viewer:read',
+  viewerMediaUrl: 'desktop:viewer:media-url',
+  viewerOpenExternal: 'desktop:viewer:open-external',
   cliRun: 'desktop:cli:run',
   cliLogin: 'desktop:cli:login',
   appState: 'desktop:app:state',
@@ -39,6 +44,7 @@ const CHANNELS = Object.freeze({
   appWorkspaceActivate: 'desktop:workspace:activate',
   appWorkspaceReveal: 'desktop:workspace:reveal',
   appSettings: 'desktop:app:settings',
+  appSettingsSet: 'desktop:app:settings:set',
   appSessions: 'desktop:app:sessions',
   appBalance: 'desktop:app:balance',
   appSetModel: 'desktop:app:model',
@@ -66,7 +72,7 @@ contextBridge.exposeInMainWorld('miniAgent', {
   },
   agent: {
     start: payload => ipcRenderer.invoke(CHANNELS.agentStart, payload),
-    prompt: (message, session) => ipcRenderer.invoke(CHANNELS.agentPrompt, { message, session }),
+    prompt: (message, session, images = []) => ipcRenderer.invoke(CHANNELS.agentPrompt, { message, session, images }),
     cancel: session => ipcRenderer.invoke(CHANNELS.agentCancel, { session }),
     respond: (requestId, allow, feedback = '', session) => ipcRenderer.invoke(CHANNELS.agentRespond, { requestId, allow, feedback, session }),
     compact: (focus, session) => ipcRenderer.invoke(CHANNELS.agentCompact, { focus, session }),
@@ -77,6 +83,8 @@ contextBridge.exposeInMainWorld('miniAgent', {
     deleteSession: session => ipcRenderer.invoke(CHANNELS.agentSessionDelete, { session }),
     renameSession: (session, title) => ipcRenderer.invoke(CHANNELS.agentSessionRename, { session, title }),
     trace: session => ipcRenderer.invoke(CHANNELS.agentTrace, { session }),
+    subagents: session => ipcRenderer.invoke(CHANNELS.agentSubagents, { session }),
+    interruptSubagent: (session, id) => ipcRenderer.invoke(CHANNELS.agentSubagentInterrupt, { session, id }),
     onEvent: listener => on(CHANNELS.agentEvent, listener)
   },
   cli: {
@@ -86,6 +94,7 @@ contextBridge.exposeInMainWorld('miniAgent', {
   app: {
     state: () => ipcRenderer.invoke(CHANNELS.appState),
     settings: () => ipcRenderer.invoke(CHANNELS.appSettings),
+    setSettings: patch => ipcRenderer.invoke(CHANNELS.appSettingsSet, patch),
     sessions: () => ipcRenderer.invoke(CHANNELS.appSessions),
     balance: () => ipcRenderer.invoke(CHANNELS.appBalance),
     workspace: () => ipcRenderer.invoke(CHANNELS.appWorkspace),
@@ -115,6 +124,12 @@ contextBridge.exposeInMainWorld('miniAgent', {
     },
     accept: paths => ipcRenderer.invoke(CHANNELS.attachmentsAccept, { paths }),
     read: path => ipcRenderer.invoke(CHANNELS.attachmentsRead, { path })
+  },
+  /** Resource viewers: text, restricted media URL, and file-level external open. */
+  viewer: {
+    read: path => ipcRenderer.invoke(CHANNELS.viewerRead, { path }),
+    mediaUrl: path => ipcRenderer.invoke(CHANNELS.viewerMediaUrl, { path }),
+    openExternal: path => ipcRenderer.invoke(CHANNELS.viewerOpenExternal, { path })
   },
   /** Transcript copy: the sandboxed frame has no clipboard permission of its own. */
   clipboard: {

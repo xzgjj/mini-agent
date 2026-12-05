@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
-import { CHANNELS, SESSION_ID, assertApproval, assertAttachmentPath, assertAttachmentPaths, assertClipboardText, assertModelValue, assertPermissionMode, assertPrompt, assertSessionId, assertTitle, assertWorkspaceId, assertWriteData } from './lib/contracts.mjs'
+import { CHANNELS, SESSION_ID, assertApproval, assertAttachmentPath, assertAttachmentPaths, assertClipboardText, assertModelValue, assertPermissionMode, assertPrompt, assertSessionId, assertTitle, assertViewerOpenExternal, assertViewerPath, assertWorkspaceId, assertWriteData } from './lib/contracts.mjs'
 import { acceptFiles, readAttachmentText } from './lib/attachments.mjs'
 import { completeFiles } from './lib/file-complete.mjs'
 import { AgentClient } from './lib/agent-client.mjs'
@@ -22,6 +22,7 @@ import { authorizeDirectory } from './lib/paths.mjs'
 import { PtyManager } from './lib/pty-manager.mjs'
 import { SessionPool } from './lib/session-pool.mjs'
 import { normalizeDoctor, normalizeSessions } from './lib/sessions.mjs'
+import { readViewerText, resolveViewerFile, viewerMediaDataUrl } from './lib/viewer-io.mjs'
 import { WorkspaceRegistry, samePath } from './lib/workspaces.mjs'
 import { probeCopy, readClipboard, smokeAnswerCopy, smokeSelectionCopy } from './lib/smoke-copy.mjs'
 import { probeMarkdown, smokeMarkdown } from './lib/smoke-markdown.mjs'
@@ -563,7 +564,10 @@ function registerIpc() {
   handle(CHANNELS.ptyResize, payload => pty.resize(String(payload?.id ?? ''), payload?.cols, payload?.rows))
   handle(CHANNELS.ptyKill, payload => pty.kill(String(payload?.id ?? '')))
   handle(CHANNELS.agentStart, async payload => await startAgent(payload))
-  handle(CHANNELS.agentPrompt, async payload => await pool.request(requireSession(payload), 'prompt', { message: assertPrompt(payload?.message) }))
+  handle(CHANNELS.agentPrompt, async payload => await pool.request(requireSession(payload), 'prompt', {
+    message: assertPrompt(payload?.message),
+    images: assertAttachmentPaths(payload?.images ?? [])
+  }))
   handle(CHANNELS.agentCancel, async payload => await pool.request(requireSession(payload), 'cancel'))
   handle(CHANNELS.agentRespond, async payload => {
     const approval = assertApproval(payload)
@@ -597,6 +601,13 @@ function registerIpc() {
   handle(CHANNELS.agentTrace, async payload => await pool.requestAny('session.trace', {
     session: payload?.session === undefined ? undefined : assertSessionId(payload.session)
   }))
+  handle(CHANNELS.agentSubagents, async payload => await pool.requestAny('subagent.list', {
+    session: payload?.session === undefined ? undefined : assertSessionId(payload.session)
+  }))
+  handle(CHANNELS.agentSubagentInterrupt, async payload => await pool.requestAny('subagent.interrupt', {
+    session: payload?.session === undefined ? undefined : assertSessionId(payload.session),
+    id: assertTitle(payload?.id)
+  }))
   handle(CHANNELS.cliRun, async payload => await cli.run(payload?.command, payload?.args ?? []))
   handle(CHANNELS.cliLogin, async payload => await cli.login(String(payload?.provider ?? ''), String(payload?.key ?? '')))
   handle(CHANNELS.appState, async () => await appState())
@@ -604,6 +615,7 @@ function registerIpc() {
   handle(CHANNELS.appBalance, async () => await balanceState())
   handle(CHANNELS.appSessions, async () => await listSessions())
   handle(CHANNELS.appSetModel, async payload => await cli.run('model', ['set', String(payload?.value ?? '')]))
+  handle(CHANNELS.appSettingsSet, async payload => await savePreferences(payload))
   handle(CHANNELS.appWorkspace, async () => await chooseWorkspace())
   handle(CHANNELS.appWorkspaceList, async () => await workspaceListPayload())
   handle(CHANNELS.appWorkspaceAdd, async () => await workspaceAdd())
@@ -619,6 +631,9 @@ function registerIpc() {
   })
   handle(CHANNELS.attachmentsAccept, async payload => await acceptFiles(assertAttachmentPaths(payload?.paths)))
   handle(CHANNELS.attachmentsRead, async payload => await readAttachmentText(assertAttachmentPath(payload?.path)))
+  handle(CHANNELS.viewerRead, async payload => await readViewerText(workspace, allowedRoots, assertViewerPath(payload?.path)))
+  handle(CHANNELS.viewerMediaUrl, async payload => await viewerMediaDataUrl(workspace, allowedRoots, assertViewerPath(payload?.path)))
+  handle(CHANNELS.viewerOpenExternal, async payload => await openExternalViewerFile(payload))
   handle(CHANNELS.windowMinimize, () => { win?.minimize(); return { ok: true } })
   handle(CHANNELS.windowToggle, () => {
     if (win === null) return { ok: false }
@@ -685,16 +700,18 @@ async function appState() {
 }
 
 async function settingsState() {
-  const [doctor, model, web, account] = await Promise.all([
+  const [doctor, model, web, account, preferences] = await Promise.all([
     cli.run('doctor', ['--json']),
     cli.run('model', ['list', '--json']),
     cli.run('web', ['status', '--json']),
-    cli.loginStatus('account')
+    cli.loginStatus('account'),
+    cli.run('settings', ['show', '--json'])
   ])
   return {
     doctor: doctor.code === 0 ? normalizeDoctor(parseJson(doctor.stdout)) : {},
     model: model.code === 0 ? parseJson(model.stdout) : null,
     web: web.code === 0 ? parseJson(web.stdout) : null,
+    preferences: preferences.code === 0 ? parseJson(preferences.stdout) : null,
     // 账号是账号：只报自己的状态，与模型凭据无关。
     account: account.code === 0 ? parseAccountStatus(account.stdout) : { configured: false, source: 'missing' },
     sessions: await listSessions(),
@@ -704,9 +721,24 @@ async function settingsState() {
 }
 
 /**
- * 余额查询是独立 IPC：设置页打开时再拉，不拖慢启动，也不用把网络失败
- * 混进 settingsState 的整包结果。CLI 已做超时与错误码映射，这里只兜底。
+ * Persist the seven P23-4 preference fields through the CLI, one key at a time.
+ *
+ * The renderer never writes config.json: `settings set` validates each value and
+ * reports a real error code, which the settings page can show as-is.
  */
+async function savePreferences(payload) {
+  const ui = payload?.ui ?? {}
+  const subagent = payload?.subagent ?? {}
+  const writes = [
+    ...['fontSize', 'locale', 'density'].map(key => [`ui.${key}`, ui[key]]),
+    ...['enabled', 'permission', 'maxDepth', 'maxConcurrent'].map(key => [`subagent.${key}`, subagent[key]])
+  ].filter(([, value]) => value !== undefined && value !== null && String(value) !== '')
+  for (const [key, value] of writes) {
+    const result = await cli.run('settings', ['set', String(key).replace(/^ui\./u, '').replace(/^subagent\./u, ''), String(value)])
+    if (result.code !== 0) throw new Error(result.stderr.trim() || `保存 ${String(key)} 失败`)
+  }
+  return await settingsState()
+}
 async function balanceState() {
   const result = await cli.run('balance', ['--json'])
   const fallback = { checkedAt: new Date().toISOString(), currentProvider: '', providers: [], error: '余额查询失败' }
@@ -825,6 +857,14 @@ async function workspaceReveal(payload) {
   if (item === null) throw new Error(`no workspace ${String(payload?.id)}`)
   const error = await shell.openPath(item.path)
   return { ok: error === '', error }
+}
+
+/** 文件级外开：存在性 / realpath 钉根通过后才交给系统默认应用。 */
+async function openExternalViewerFile(payload) {
+  const relativePath = assertViewerOpenExternal(payload?.path)
+  const file = await resolveViewerFile(workspace, allowedRoots, relativePath)
+  const error = await shell.openPath(file.path)
+  return { ok: error === '', error, path: relativePath }
 }
 
 function parseJson(text) {

@@ -17,6 +17,7 @@
     { id: 'balance', label: '余额' },
     { id: 'account', label: '登录' },
     { id: 'web', label: '联网' },
+    { id: 'subagents', label: '子 Agent' },
     { id: 'permission', label: '权限' }
   ]
 

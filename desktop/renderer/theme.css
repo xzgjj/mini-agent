@@ -830,6 +830,35 @@ button { cursor: pointer; }
 .settings-page h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--ink); }
 .settings-page h4 { margin: 16px 0 6px; font-size: 11.5px; font-weight: 600; color: var(--muted); }
 
+/* 设置分组：复用 fold-common 的展开态，头常驻、body 折叠。 */
+.settings-group { margin: 14px 0 6px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.settings-group-head {
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  background: var(--panel-solid);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.settings-group-head::after { content: '▾'; float: right; color: var(--muted); }
+.settings-group-head[aria-expanded="false"]::after { content: '▸'; }
+.settings-group-body { display: grid; gap: 8px; padding: 4px 12px 12px; }
+.checkbox-field { display: flex; align-items: center; gap: 8px; }
+.subagent-list { display: grid; gap: 6px; margin: 8px 0; padding: 0; list-style: none; }
+.subagent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 11.5px;
+}
+
 /* 设置页里的控件统一成「气泡」：圆角、浅底、单行高度与按钮一致。 */
 .settings-page select,
 .settings-page input[type="number"] {
@@ -1837,3 +1866,20 @@ button { cursor: pointer; }
   .traj-head,
   .traj-row { grid-template-columns: 40px 46px minmax(120px, 1fr) 60px 60px 60px 60px 96px; }
 }
+
+/* ---- resource view (P24-1) ---- */
+.resource-view { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--line); background: var(--surface-flat); }
+.resource-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px 0; }
+.resource-tab { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-bottom: none; border-radius: 10px 10px 0 0; background: transparent; color: var(--muted); padding: 6px 10px; font: inherit; cursor: pointer; white-space: nowrap; }
+.resource-tab[aria-selected="true"] { background: var(--surface); color: inherit; }
+.resource-tab-close { opacity: .55; padding: 0 2px; }
+.resource-tab-close:hover { opacity: 1; }
+.resource-body { min-height: 160px; max-height: 46vh; overflow: auto; padding: 12px; border-top: 1px solid var(--line); }
+.resource-text { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; line-height: 1.55; }
+.resource-frame { width: 100%; min-height: 320px; border: 0; background: #fff; border-radius: 8px; }
+.resource-image { max-width: 100%; border-radius: 8px; }
+.resource-binary { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.process-row-open { margin-left: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; font-size: 11px; color: var(--muted); cursor: pointer; }
+.process-row-open:hover { color: inherit; border-color: var(--accent-ink); }
+.resource-long-head { margin-bottom: 6px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); padding: 3px 10px; font: inherit; font-size: 11px; cursor: pointer; }
+.resource-long-head:hover { color: inherit; border-color: var(--accent-ink); }

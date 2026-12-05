@@ -25,11 +25,16 @@ export const CHANNELS = Object.freeze({
   agentSessionDelete: 'desktop:agent:session:delete',
   agentSessionRename: 'desktop:agent:session:rename',
   agentTrace: 'desktop:agent:trace',
+  agentSubagents: 'desktop:agent:subagents',
+  agentSubagentInterrupt: 'desktop:agent:subagents:interrupt',
   agentEvent: 'desktop:agent:event',
   fsComplete: 'desktop:fs:complete',
   clipboardWrite: 'desktop:clipboard:write',
   attachmentsAccept: 'desktop:attachments:accept',
   attachmentsRead: 'desktop:attachments:read',
+  viewerRead: 'desktop:viewer:read',
+  viewerMediaUrl: 'desktop:viewer:media-url',
+  viewerOpenExternal: 'desktop:viewer:open-external',
   cliRun: 'desktop:cli:run',
   cliLogin: 'desktop:cli:login',
   appState: 'desktop:app:state',
@@ -41,6 +46,7 @@ export const CHANNELS = Object.freeze({
   appWorkspaceActivate: 'desktop:workspace:activate',
   appWorkspaceReveal: 'desktop:workspace:reveal',
   appSettings: 'desktop:app:settings',
+  appSettingsSet: 'desktop:app:settings:set',
   appSessions: 'desktop:app:sessions',
   appBalance: 'desktop:app:balance',
   appSetModel: 'desktop:app:model',
@@ -130,6 +136,28 @@ export function assertAttachmentPaths(value) {
 export function assertAttachmentPath(value) {
   assertAttachmentPaths([value])
   return value
+}
+
+/**
+ * 资源视图路径（workspace-relative）。
+ *
+ * 渲染层只准递相对路径：绝对路径、`..` 段、NUL 与超长路径在契约层就拒绝；
+ * 主进程仍会再做 realpath + allowedRoots 复核，两层都不可省。
+ */
+export function assertViewerPath(value) {
+  if (typeof value !== 'string' || value.trim() === '') throw new TypeError('viewer path must be a non-empty string')
+  if (value.includes('\u0000')) throw new TypeError('viewer path has NUL')
+  if (value.length > 4096) throw new TypeError('viewer path too long')
+  if (/^[A-Za-z]:[\\/]/u.test(value) || value.startsWith('/') || value.startsWith('\\')) {
+    throw new TypeError('viewer path must be workspace-relative')
+  }
+  if (value.split(/[\\/]/u).includes('..')) throw new TypeError('viewer path must not escape the workspace')
+  return value
+}
+
+/** 外开只接受文件级动作；目录另走工作区 reveal。 */
+export function assertViewerOpenExternal(value) {
+  return assertViewerPath(value)
 }
 
 const READ_COMMANDS = Object.freeze([

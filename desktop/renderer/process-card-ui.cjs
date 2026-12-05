@@ -10,9 +10,9 @@
  * and by the zero-dependency demo page. No Node, no Electron, no framework.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory()
-  else root.ProcessCardUI = factory()
-})(globalThis, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./fold-common.cjs'))
+  else root.ProcessCardUI = factory(root.FoldCommon)
+})(globalThis, function (FoldCommon) {
   'use strict'
 
   /** Re-read the running clock once a second, like the source indicator. */
@@ -167,14 +167,9 @@
       const mark = element('span', 'process-row-meta', '思考中')
       button.append(label, summary, mark)
       const output = element('pre', 'process-row-body')
-      output.hidden = true
       line.append(button, output)
-      const local = { summary: row.summary, open: false }
-      button.addEventListener('click', () => {
-        local.open = !local.open
-        output.hidden = !local.open
-        button.setAttribute('aria-expanded', String(local.open))
-      })
+      const fold = FoldCommon.bindFold({ head: button, body: output, open: false })
+      const local = { summary: row.summary }
       return {
         element: line,
         update(next) {
@@ -183,6 +178,7 @@
           setText(mark, next.streaming === true ? '思考中' : '已思考')
           setText(output, next.text)
           line.classList.toggle('is-streaming', next.streaming === true)
+          if (next.streaming !== true && fold.isOpen) fold.anchor()
         }
       }
     }
@@ -199,15 +195,19 @@
       const target = element('span', 'process-row-target', row.target)
       const meta = element('span', 'process-row-meta')
       button.append(dot, label, target, meta)
+      if ((row.category === 'read' || row.category === 'image') && row.target !== '' && typeof opts.onOpenResource === 'function') {
+        const open = element('span', 'process-row-open', '打开')
+        open.setAttribute('role', 'button')
+        open.title = '在资源视图中打开'
+        open.addEventListener('click', event => {
+          event.stopPropagation()
+          opts.onOpenResource({ path: row.target, name: row.name })
+        })
+        button.append(open)
+      }
       const output = element('pre', 'process-row-body')
-      output.hidden = true
       line.append(button, output)
-      const local = { open: false }
-      button.addEventListener('click', () => {
-        local.open = !local.open
-        output.hidden = !local.open
-        button.setAttribute('aria-expanded', String(local.open))
-      })
+      const fold = FoldCommon.bindFold({ head: button, body: output, open: false })
       return {
         element: line,
         update(next) {
@@ -215,11 +215,7 @@
           setText(target, next.target)
           setText(meta, toolMeta(next))
           setText(output, next.output === '' ? '没有输出' : next.output)
-          if (next.status === 'error' && AUTO_OPEN_ERROR && !local.open) {
-            local.open = true
-            output.hidden = false
-            button.setAttribute('aria-expanded', 'true')
-          }
+          if (next.status === 'error' && AUTO_OPEN_ERROR && !fold.isOpen) fold.setOpen(true)
         }
       }
     }
