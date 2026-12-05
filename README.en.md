@@ -25,13 +25,13 @@ It follows the feature design of several agents and covers chat and project work
 
 ### Download a build (Windows x64)
 
-Releases: <https://github.com/xzgjj/mini-agent/releases/latest> (currently `v0.4.0`)
+Releases: <https://github.com/xzgjj/mini-agent/releases/latest> (currently `v0.5.0`)
 
 | File | What it is |
 | --- | --- |
-| `mini-agent-0.4.0-x64-setup.exe` | desktop NSIS installer |
-| `mini-agent-0.4.0-x64-portable.exe` | desktop portable build, no install needed |
-| `dsh-min-0.4.0-win32-x64.zip` | portable CLI; unzip and run `dsh-min.exe` (still needs Node 22.19+) |
+| `mini-agent-0.5.0-x64-setup.exe` | desktop NSIS installer |
+| `mini-agent-0.5.0-x64-portable.exe` | desktop portable build, no install needed |
+| `dsh-min-0.5.0-win32-x64.zip` | portable CLI; unzip and run `dsh-min.exe` (still needs Node 22.19+) |
 
 The installers are unsigned, so SmartScreen warns once on first run. For other platforms, or to build it yourself, see the source install and portable build below.
 
@@ -68,7 +68,7 @@ node scripts/build.mjs
 .\dist\dsh-min.exe version
 ```
 
-`scripts/build.mjs` produces `dist/` (payload + `dsh-min.exe`) and `release/dsh-min-<version>-<platform>-<arch>.zip` (`dsh-min-0.4.0-win32-x64.zip` on Windows). The launcher is compiled with the system `csc.exe`, so no .NET SDK is required; without `csc.exe` the launcher is skipped and you can run `node dist\bin\dsh-min.mjs` instead.
+`scripts/build.mjs` produces `dist/` (payload + `dsh-min.exe`) and `release/dsh-min-<version>-<platform>-<arch>.zip` (`dsh-min-0.5.0-win32-x64.zip` on Windows). The launcher is compiled with the system `csc.exe`, so no .NET SDK is required; without `csc.exe` the launcher is skipped and you can run `node dist\bin\dsh-min.mjs` instead.
 
 ### npm (local directory only)
 
@@ -109,7 +109,7 @@ npm start          # development
 npm run dist       # NSIS installer + portable (needs the mirror variable, see desktop/README.md)
 ```
 
-Artifacts land in `release/`: `win-unpacked/`, `mini-agent-0.4.0-x64-setup.exe`, `mini-agent-0.4.0-x64-portable.exe`. The installers are unsigned and bundle a Node runtime; the UI is white with very light blue buttons, and the chat page follows the system light/dark theme.
+Artifacts land in `release/`: `win-unpacked/`, `mini-agent-0.5.0-x64-setup.exe`, `mini-agent-0.5.0-x64-portable.exe`. The installers are unsigned and bundle a Node runtime; the UI is white with very light blue buttons, and the chat page follows the system light/dark theme.
 
 ## Getting started
 
@@ -198,19 +198,26 @@ src/cli/                         # entry layer
   main.ts                        #   four-mode routing, management commands, unified error mapping and exit codes
   args.ts / context.ts           #   argv parsing; per-invocation assembly (config/provider/store/tool surface/system prompt)
   print.ts / repl.ts / rpc.ts    #   single turn, line REPL, NDJSON-RPC (the desktop app uses this one)
+  tool-wiring.ts                 #   web/MCP/CLI tool sources are built here; the core only receives ports
   commands.ts / auth.ts          #   sessions, model, context, tools, web, doctor…
   legacy.ts                      #   demo/ask/run bridge commands, forwarded to the original bridge
-src/runtime/                     # agent core (does not depend on CLI/TUI)
-  loop.ts                        #   model step → tool calls → tool results → next model step; watchdog/steps/repeat breaker
+src/runtime/                     # agent core (never imports cli/tui/settings/mcp; enforced by check:imports)
+  turn.ts                        #   turn transaction: compact → user message → loop → stats → persist (success and failure)
+  turn-context.ts                #   Turn/TurnContext identity snapshot + TurnGate (who runs, who cancels)
+  loop.ts                        #   model step → tool calls → tool results → next step; every frame leaves via emit
+  event-pipe.ts                  #   frame interception stages (one seam for masking and other cross-cutting work)
   provider.ts / sse.ts           #   OpenAI-compatible streaming provider and SSE parsing
-  tool-runtime.ts                #   unified tool surface: builtin | web | mcp | cli sources, projected per permission
+  tool-runtime.ts                #   unified tool surface projected per permission; external sources injected
   tools.ts / permissions.ts      #   read/write/edit/bash/exit_plan_mode; approval matrix (pure functions)
   compact.ts / checkpoint.ts     #   context compaction, summary checkpoints and the resume view
-  store.ts / transcript.ts       #   append-only JSONL sessions; orphaned tool_call repair
+  repository.ts / store.ts       #   session repository port; append-only JSONL implementation
+  transcript.ts                  #   orphaned tool_call repair and turn invariants
+  system-prompt.ts / limits.ts   #   shared system prompt; watchdog and output ceiling (contract re-exports limits)
 src/web/                         # web_search / web_fetch tool source (search API + local fetch)
 src/mcp/                         # MCP stdio client and tool source
 src/settings/                    # config precedence merge, credentials, model catalog
 src/tui/                         # zero-dependency full-screen UI: app / render / markdown / completion / keys / width
+src/index.ts                     # public surface: runtime only; the Harness bridge lives in src/legacy.ts
 src/agent.ts / contract.ts / events.ts  # original DSH bridge (runTurn/cancelTurn/event decoding), kept unchanged
 desktop/                         # Electron shell: renderer → IPC → session-pool → one RPC child per session
 launcher/ scripts/               # thin launcher, install, build and CI scripts
@@ -221,16 +228,17 @@ Data flow:
 ```
 bin → cli/main → cli/context
       ├ settings/config + credentials         model routing, credentials, default permission
-      ├ web/runtime + mcp/source + cli-source → createToolRuntime (four tool sources)
-      └ runtime/loop
-           provider.stream        streaming text/reasoning deltas
-           tool-runtime.execute   tool calls filtered by the current permission
-           store.append / compact  JSONL persistence and summary checkpoints
+      ├ cli/tool-wiring                       web + MCP + CLI sources → ToolSource (the core never sees config)
+      └ runtime/turn.runTurn(context)         turn transaction; TurnGate keeps exactly one turn in flight
+           ├ runtime/loop                    emit → event pipe (masking) → consumers
+           ├ provider.stream                streaming text/reasoning deltas
+           └ repository.append / compact     JSONL persistence and summary checkpoints
       ↑ LoopEvent is consumed by tui/app and cli/rpc; desktop reuses the same chain over RPC
 ```
 
 - Only `runtime/loop.ts` runs the loop: TUI, print/json, RPC and the desktop app are all views over it; nobody implements a second agent.
-- The bridge (`src/agent.ts`, `contract.ts`, `events.ts`, …) is independent of the new runtime; `legacy.ts` only forwards to it and is not modified.
+- `runTurn` (`runtime/turn.ts`) is the public turn entry: compaction, persistence, failure records and boundary events are written once, not copied into four orchestrators.
+- The bridge (`src/agent.ts`, `contract.ts`, `events.ts`, …) is independent of the new runtime; `src/legacy.ts` only forwards to it and is not modified.
 
 ## Development and CI
 

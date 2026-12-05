@@ -36,8 +36,10 @@
 
 - 主线工作分支：`branch-1`（从 `main` 创建）。
 - 一次提交一个意图；每个阶段结束先更新 `docs/testing.md` 与本节，再提交。
+- 0.5.0 回合内核重构在 `refactor/p0-p2-turn-core` 上推进，按 P0（回合成为一等对象）、P1（边界/复杂度闸门 + 公共面）、P2（事件管道 / 仓储 / 回合状态）分阶段提交，每阶段先过 `npm run check` 再 commit。
 - 过程卡（P10）在 `feat/process-card` 上推进：模型/DOM/单测/演示页与桌面接入分两次提交，E2E 随接入走。
 - **推送需要用户批准**，本地提交不等于发布。
+- 触及 `scripts/ci/**`、`ci-config.json`、`tests/contract/**`、`SPEC.md` 的提交属于受保护规则变更：本地复核用 `node scripts/ci.mjs --approved`（等价 `PR_LABELS=approved-rules-change` + `CI_PROTECTED_APPROVED=1`），远端 PR 须带同名标签。
 
 ## 4 数字来源
 
@@ -62,4 +64,11 @@
 | 静态检查 | ESLint 覆盖 `desktop/**/*.mjs|js`；`knip` 把 `main.mjs`、`preload.cjs`、`renderer/app.js`、`scripts/*.mjs` 作为 entry |
 | 生成物 | `desktop/node_modules/`、`desktop/renderer/vendor/`、`desktop/build/`、`release/` 均不入库 |
 | 打包 | `npm run dist` 先复制 Node 与 native prebuild，再跑 electron-builder；CI 不构建安装包，避免下载 Electron/NSIS |
+
+## 7 构建产物自检（0.5.0）
+
+`scripts/build.mjs` 在压缩前先跑两件事，失败即中止（避免发布一个起不来的 zip）：
+
+1. `node dist/bin/dsh-min.mjs version` 退出码为 0，且输出里的版本号与 `package.json` 一致——版本三处（`package.json`、`src/version.ts`、`desktop/package.json`）不一致会在这里被抓住；
+2. `node dist/bin/dsh-min.mjs help` 能加载整条 CLI 链——新增文件漏拷或相对 import 断掉时，冒烟先于用户发现。
 | 安全回归 | `desktop-contracts`/`desktop-paths`/`desktop-cli` 锁 allowlist、密钥不进 argv、realpath 边界 |

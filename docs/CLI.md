@@ -1,6 +1,6 @@
 # CLI 参考（dsh-min）
 
-> 本文件只留档，不入库。命令的唯一事实来源是 `src/cli/main.ts` 的 `HELP` 与 `src/cli/commands.ts`。
+> 本文件随仓库入库（`docs/CLI.md` 是 gitignore 的三条例外之一）。命令的唯一事实来源是 `src/cli/main.ts` 的 `HELP` 与 `src/cli/commands.ts`；接口有变动时先改代码，再同步本文。
 
 ## 1 入口模式
 
@@ -53,6 +53,7 @@
 | `web` | `web [status\|search <query>\|fetch <url>\|set] [--json]` | 联网提供方、检索、抓取、改配置 |
 | `login` / `logout` / `whoami` | `login --provider <名字>`（key 走 stdin） | 共享 DSH 凭据文件 |
 | `doctor` | `doctor [--json]` | 环境诊断，永不打印密钥 |
+| `balance` | `balance [--provider <名字>] [--json]` | 按已配置凭据查厂商余额（见 §12） |
 | `update` | `update [--check]` | 升级指引 |
 | `contract` | `contract [--json]` | 错误码/事件闭集合 |
 | `help` / `version` | — | 帮助与版本 |
@@ -66,6 +67,46 @@
 `web set` 参数：`--search-provider <id>`、`--fetch-provider <id>`、`--search-max-results <n>`、`--count <n>`（API 结果数 1–50）、`--base-url <URL>`。写入 `config.json` 的 `web.*`，与 DSH 同名同义。
 
 回合账本：每回合结束会向会话 JSONL 追加一行 `{"type":"turn-stats","stats":{...}}`（轮次、步、工具、四桶 usage、计时）。`sessions show` 保持纯文本；需要账本的程序走 RPC：`initialize` / `session.load` / `session.trace` 都返回 `turns`，流式期间还会收到 `turn-stats` 事件（步结束为部分快照 `final:false`，回合结束为终稿）。没有 usage 的回合如实留空，不估算。
+
+## 2.1 RPC 协议（桌面端契约）
+
+一行一个 JSON，请求与响应按 `id` 配对，事件不带 `id`。
+
+请求：`{"id":1,"method":"prompt","params":{"message":"..."}}`
+响应：`{"id":1,"result":{...}}` 或 `{"id":1,"error":{"code":"BUSY","message":"..."}}`
+事件：`{"method":"event","params":{...}}`
+
+| 方法 | 参数 | 返回 | 说明 |
+| --- | --- | --- | --- |
+| `initialize` | `permission?`、`session?`、`newSession?` | 版本/模型/权限/会话/消息/工具名 | 必须先调用，否则其余方法回 `CONFIG` |
+| `ping` | — | `{pong:true}` | 存活探测 |
+| `prompt` | `message` | 回合结束后 `{text,steps,toolCalls,usage}` | 立即受理，过程走事件；在飞时回 `BUSY` |
+| `cancel` | — | `{canceled:boolean}` | 取消在飞回合并清空挂起审批 |
+| `permission` | `requestId`、`allow`、`feedback?` | `{ok:true}` | 回答 `permission-request` / `plan-request` |
+| `permission.set` | `mode` | `{permission}` | 写回 `config.json` |
+| `model.set` | `value` | 模型三元组与上下文上限 | 切换并持久化 |
+| `context.set` | `value`、`reset?` | 上下文上限 | 仅空闲时允许 |
+| `session.new` / `session.load` / `session.delete` / `session.rename` | `session`、`title` | 会话状态 | 全部要求空闲 |
+| `session.list` / `session.trace` | `session?` | 会话列表 / 完整轨迹 | `trace` 可读在跑会话 |
+| `config.get` | — | 当前配置 | 与桌面状态栏同源 |
+| `compact` | `focus?` | `{ok,summary,tokens}` | 手动压缩，要求空闲 |
+| `shutdown` | — | `{bye:true}` | 先等回合结束（30 s 后强制取消） |
+
+事件（闭集，`contract --json` 可导出）：
+
+| 事件 | 载荷要点 |
+| --- | --- |
+| `turn-start` | `turnId`、`session`、`model` |
+| `text-delta` / `reasoning-delta` | `text`（已脱敏） |
+| `step` / `step-end` | 步号、时刻、首 token 时刻、本步 usage |
+| `tool-start` / `tool-end` | 调用名与参数（已脱敏）/ 结果、`isError` |
+| `usage` / `done` | 回合累计 usage / 终态 provider 结果 |
+| `turn-stats` | 部分快照 `final:false` 与终稿 |
+| `turn-end` / `turn-error` | 文本、步数、工具数 / 错误码与消息 |
+| `permission-request` / `plan-request` | `requestId`，用 `permission` 方法回答 |
+| `permission-changed` / `session` / `config` / `compacting` | 状态广播 |
+
+横切：所有帧在离开进程前过一遍 `runtime/event-pipe.ts` 的阶段链，RPC 默认装 `redactSecrets()`（`sk-*`、`Bearer` 在文本、工具参数、工具输出与 `done` 结果里替换为 `[REDACTED]`）。脱敏只作用于展示帧，转录与返回值仍是原文。
 
 ## 3 配置加载
 
@@ -107,10 +148,16 @@
 
 ## 5 扩展（插件位）
 
+当前没有通用插件框架（manifest / 热插拔）——这是有意为之：唯一的扩展诉求是工具源与模型提供方，两者都已是注册表形态，改配置即可增删，不需要为不存在的外部生态付费。
+
 | 机制 | 配置 | 说明 |
 | --- | --- | --- |
 | MCP stdio 服务 | `mcpServers.<name> = {command,args,env,cwd,toolCallTimeoutMs}` | 启动时握手发现工具；坏服务器降级不拖垮会话 |
 | 命名 CLI 工具 | `cliTools.<name> = {command,args,description,readOnly,cwd}` | 不经 shell；`readOnly` 决定 plan 模式可见性 |
+| 模型提供方 | `providers.<id> = {baseURL, api, models[], apiKeyEnv}` | 内置 23 家 + 自定义，`model provider set/rm/enable` 管理 |
+| 联网提供方 | `web.searchProvider` / `web.fetchProvider` | `web/runtime.ts` 注册表，按配置选择 |
+
+装配点：`src/cli/tool-wiring.ts` 负责把 web / MCP / CLI 三类源建成 `ToolSource`，再交给 `runtime/tool-runtime.ts`；内核不认识 `config.json`，只认端口（`runtime` 层的 import 由 `npm run check:imports` 强制）。
 
 ## 6 环境变量
 
@@ -188,7 +235,6 @@ dsh-min -p "总结 docs/SPEC-P6.md" --mode json | jq -r 'select(.type=="text") |
 | `acceptEdits` | 全部 | 写/改预批准，shell 仍审批 |
 | `allow` | 全部 | 全部放行（等同 `--yolo`） |
 | `deny` | 只读 | 全部拒绝 |
-| `deny` | 只读 | 全部拒绝 |
 
 ### 9.1 权限是设置，不是会话标志
 
@@ -217,7 +263,7 @@ Windows 上 `ls -la`、`rm -rf` 这类 POSIX 写法本来就不成立；换成 P
 回合中途失败（上游 5xx、超时、取消、工具事件异常）时：
 
 1. `runLoop` 先把每个没有结果的 `tool_call` 补成 `ERROR <code>: <message>` 的 tool 消息，保证历史永远满足 provider 契约；
-2. RPC 把本轮已产生的消息追加到 `~/.dsh-min/sessions/<id>.jsonl`，并追加一行 `{"type":"turn-error","turnId","code","message","at"}`；
+2. `runTurn`（`src/runtime/turn.ts`）把本轮已产生的消息追加到 `~/.dsh-min/sessions/<id>.jsonl`，并追加一行 `{"type":"turn-error","turnId","code","message","at"}`；TUI、print、RPC 走的是同一个回合内核，不再各写一份；
 3. 下一轮 `prompt` 直接在修复后的历史上继续，不再出现 `An assistant message with 'tool_calls' must be followed by tool messages` 的 400。
 
 定位历史故障：`grep '"type":"turn-error"' ~/.dsh-min/sessions/*.jsonl`。

@@ -35,13 +35,13 @@
 
 ### 下载安装包（Windows x64）
 
-发布页：<https://github.com/xzgjj/mini-agent/releases/latest>（当前 `v0.4.0`）
+发布页：<https://github.com/xzgjj/mini-agent/releases/latest>（当前 `v0.5.0`）
 
 | 文件 | 说明 |
 | --- | --- |
-| `mini-agent-0.4.0-x64-setup.exe` | 桌面版 NSIS 安装器 |
-| `mini-agent-0.4.0-x64-portable.exe` | 桌面版便携版，免安装 |
-| `dsh-min-0.4.0-win32-x64.zip` | CLI 便携包，解压后跑 `dsh-min.exe`（仍需 Node 22.19+） |
+| `mini-agent-0.5.0-x64-setup.exe` | 桌面版 NSIS 安装器 |
+| `mini-agent-0.5.0-x64-portable.exe` | 桌面版便携版，免安装 |
+| `dsh-min-0.5.0-win32-x64.zip` | CLI 便携包，解压后跑 `dsh-min.exe`（仍需 Node 22.19+） |
 
 安装包未签名，首次运行会被 SmartScreen 拦一次。其它平台或想自己构建，见下面的源码安装与便携构建。
 
@@ -78,7 +78,7 @@ node scripts/build.mjs
 .\dist\dsh-min.exe version
 ```
 
-产出 `dist/`（payload + `dsh-min.exe`）和 `release/dsh-min-<版本>-<平台>-<架构>.zip`（Windows 上是 `dsh-min-0.4.0-win32-x64.zip`）。启动器用系统自带 `csc.exe` 编译，不依赖 .NET SDK；没有 `csc.exe` 时跳过启动器，改用 `node dist\bin\dsh-min.mjs`。
+产出 `dist/`（payload + `dsh-min.exe`）和 `release/dsh-min-<版本>-<平台>-<架构>.zip`（Windows 上是 `dsh-min-0.5.0-win32-x64.zip`）。启动器用系统自带 `csc.exe` 编译，不依赖 .NET SDK；没有 `csc.exe` 时跳过启动器，改用 `node dist\bin\dsh-min.mjs`。
 
 ### npm 安装（只有本地目录可行）
 
@@ -123,7 +123,7 @@ npm start          # 开发
 npm run dist       # NSIS 安装器 + portable（需镜像变量，见 desktop/README.md）
 ```
 
-产物在 `release/`：`win-unpacked/`、`mini-agent-0.4.0-x64-setup.exe`、`mini-agent-0.4.0-x64-portable.exe`。安装包未签名，内置 Node 运行时；界面白底、按钮极淡蓝，对话页跟随系统浅/深色。
+产物在 `release/`：`win-unpacked/`、`mini-agent-0.5.0-x64-setup.exe`、`mini-agent-0.5.0-x64-portable.exe`。安装包未签名，内置 Node 运行时；界面白底、按钮极淡蓝，对话页跟随系统浅/深色。
 
 
 
@@ -227,19 +227,26 @@ src/cli/                         # 入口层
   main.ts                        #   四模式路由、管理命令、统一错误映射与退出码
   args.ts / context.ts           #   参数解析；每次调用的装配（配置/provider/store/工具面/系统提示）
   print.ts / repl.ts / rpc.ts    #   单回合、行式 REPL、NDJSON-RPC（桌面端走这条）
+  tool-wiring.ts                 #   web/MCP/CLI 工具源装配（失败先回收已建源），内核只收端口
   commands.ts / auth.ts          #   sessions、model、context、tools、web、doctor…
   legacy.ts                      #   demo/ask/run 桥命令，转发给原桥
-src/runtime/                     # Agent 内核（不依赖 CLI/TUI）
-  loop.ts                        #   模型步 → 工具调用 → 工具结果 → 下一模型步；看门狗/步数/重复熔断
+src/runtime/                     # Agent 内核（不 import cli/tui/settings/mcp，由 check:imports 强制）
+  turn.ts                        #   回合事务：压缩 → 用户消息 → 循环 → 统计 → 落盘（成功与失败都留痕）
+  turn-context.ts                #   Turn/TurnContext 身份快照 + TurnGate（谁在跑、谁负责取消）
+  loop.ts                        #   模型步 → 工具调用 → 工具结果 → 下一模型步；每帧只经 emit 一个出口
+  event-pipe.ts                  #   帧拦截阶段（脱敏等横切关注点的统一入口）
   provider.ts / sse.ts           #   OpenAI 兼容流式 provider 与 SSE 解析
-  tool-runtime.ts                #   统一工具面：builtin | web | mcp | cli 四类源，按权限投影
+  tool-runtime.ts                #   统一工具面：按权限投影；外部源由调用方注入
   tools.ts / permissions.ts      #   read/write/edit/bash/exit_plan_mode；审批矩阵（纯函数）
   compact.ts / checkpoint.ts     #   上下文压缩、摘要检查点与恢复视图
-  store.ts / transcript.ts       #   追加式 JSONL 会话；孤儿 tool_call 收尾
+  repository.ts / store.ts       #   会话仓储接口；JSONL 实现（追加式、撕裂末行容忍）
+  transcript.ts                  #   孤儿 tool_call 收尾与回合不变量
+  system-prompt.ts / limits.ts   #   共用系统提示；看门狗与输出上限（contract 反向 re-export）
 src/web/                         # web_search / web_fetch 工具源（搜索 API + 本地抓取）
 src/mcp/                         # MCP stdio 客户端与工具源
 src/settings/                    # 配置优先级合并、凭据、模型目录
 src/tui/                         # 零依赖全屏交互：app / render / markdown / completion / keys / width
+src/index.ts                     # 公共面：只导出 runtime；Harness 桥在 src/legacy.ts
 src/agent.ts / contract.ts / events.ts  # 原 DSH 桥实现（runTurn/cancelTurn/事件解码），保持不动
 desktop/                         # Electron 窗口壳：renderer → IPC → session-pool → 每会话一个 RPC 子进程
 launcher/ scripts/               # 薄启动器、安装、构建与 CI 脚本
@@ -250,16 +257,17 @@ launcher/ scripts/               # 薄启动器、安装、构建与 CI 脚本
 ```
 bin → cli/main → cli/context
       ├ settings/config + credentials         模型路由、凭据、权限默认值
-      ├ web/runtime + mcp/source + cli-source → createToolRuntime（四类工具源）
-      └ runtime/loop
-           provider.stream        流式文本/推理增量
-           tool-runtime.execute   按当前权限过滤后的工具调用
-           store.append / compact  JSONL 落盘与摘要检查点
+      ├ cli/tool-wiring                       web + MCP + CLI 源 → ToolSource（内核不认识配置）
+      └ runtime/turn.runTurn(context)         回合事务边界，TurnGate 保证同一时刻只有一个在飞
+           ├ runtime/loop                    emit → 事件管道（脱敏）→ 消费者
+           ├ provider.stream                流式文本/推理增量
+           └ repository.append / compact      JSONL 落盘与摘要检查点
       ↑ LoopEvent 由 tui/app 与 cli/rpc 消费；desktop 经 RPC 复用同一条链路
 ```
 
 - 只有 `runtime/loop.ts` 一个循环：TUI、print/json、RPC、桌面端都是它的视图，没人实现第二套 Agent。
-- 桥（`src/agent.ts`、`contract.ts`、`events.ts`…）独立于新运行时，`legacy.ts` 只做转发，不被改动。
+- 回合的公共入口是 `runTurn`（`runtime/turn.ts`）：压缩、落盘、失败留痕、边界事件只写一遍，四个入口不再各抄一份。
+- 桥（`src/agent.ts`、`contract.ts`、`events.ts`…）独立于新运行时，`src/legacy.ts` 只做转发，不被改动。
 
 
 
