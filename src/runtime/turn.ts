@@ -20,16 +20,19 @@
  * @throws {RuntimeError} only from `compactTranscript` callers that request a
  *         manual compaction; `runTurn` normalises everything into an outcome.
  */
-import { buildCompactionMessages, compactedMessages, estimateMessagesTokens, shouldCompact } from './compact.ts'
+import { COMPACT_RATIO, RETAIN_RATIO, buildCompactionMessages, compactedMessages, estimateMessagesTokens, selectRetainedTail, shouldCompact } from './compact.ts'
 import { RuntimeError, toRuntimeError } from './errors.ts'
 import { createEventPipe, type EventStage } from './event-pipe.ts'
 import type { ChatProvider } from './factory.ts'
 import { runLoop, type LoopEvent } from './loop.ts'
+import { pruneToolResults } from './prune.ts'
 import { enforceTurnInvariants } from './transcript.ts'
 import type { TurnPersistence } from './repository.ts'
+import type { SpillStore } from './spill.ts'
+import { applySpill } from './spill.ts'
 import { createTurnRecorder, type TurnRecorder, type TurnStats } from './turn-stats.ts'
 import type { ToolRuntime } from './tool-runtime.ts'
-import type { ChatMessage, ToolContext, ToolSchema, Usage } from './types.ts'
+import type { ChatMessage, TodoItem, TodoState, ToolContext, ToolSchema, Usage } from './types.ts'
 
 /** Turn identity lives with the rest of the turn state; re-exported for callers. */
 export { createTurn } from './turn-context.ts'
@@ -44,13 +47,15 @@ export interface TurnSession extends TurnPersistence {
   readonly id: string | null
   /** Allocate the session before compaction, so a checkpoint has a file. */
   ensure?(title: string): Promise<void>
+  /** Current task list; absent falls back to an empty in-memory list. */
+  loadTodos?(id: string): Promise<TodoItem[]>
 }
 
 /** Everything the runner needs to keep the history inside the context window. */
 interface TurnCompaction {
   contextWindow: number
   /** Commit the checkpoint before memory is rewritten. */
-  persist?: (summary: string, focus: string) => Promise<void>
+  persist?: (summary: string, focus: string, retained: readonly ChatMessage[]) => Promise<void>
 }
 
 interface TurnHooks {
@@ -67,6 +72,8 @@ interface TurnHooks {
   onStats?(stats: TurnStats): void
   /** Fired when automatic compaction starts, for a "compressing…" affordance. */
   onCompacting?(reason: string): void
+  /** A best-effort compaction failed; the turn continues with the old history. */
+  onCompactionError?(error: RuntimeError): void
 }
 
 interface TurnOptions {
@@ -84,6 +91,10 @@ interface TurnOptions {
   toolContext: ToolContext
   session?: TurnSession | null
   compaction?: TurnCompaction
+  /** Local spill backend; absent keeps large tool results inline. */
+  spill?: SpillStore
+  /** Initial task list; when omitted it is loaded from the session. */
+  todos?: readonly TodoItem[]
   hooks?: TurnHooks
   now?: () => number
 }
@@ -121,8 +132,9 @@ type TurnOutcome = TurnSuccess | TurnFailure
  * Order matters: the checkpoint is written **before** the in-memory history is
  * replaced, so a failed write leaves the uncompacted transcript intact.
  *
- * @throws {RuntimeError} `EMPTY` when the model returns no summary; provider and
- *         transport errors propagate unchanged.
+ * @throws {RuntimeError} `EMPTY` when the model returns no summary; `CONTEXT`
+ *         when the summary would not shrink the transcript (automatic paths);
+ *         provider/transport errors and a failed `persist` propagate unchanged.
  */
 export async function compactTranscript(request: {
   provider: ChatProvider
@@ -131,29 +143,41 @@ export async function compactTranscript(request: {
   reason: string
   focus?: string
   signal?: AbortSignal
-  persist?: (summary: string, focus: string) => Promise<void>
+  persist?: (summary: string, focus: string, retained: readonly ChatMessage[]) => Promise<void>
   onStart?: (reason: string) => void
-}): Promise<string> {
+  /** Manual compaction may add framing to a tiny transcript; overflow retries may not. */
+  requireReduction?: boolean
+}): Promise<{ summary: string; retained: ChatMessage[] }> {
   const { messages } = request
-  if (messages.length <= 1) return ''
+  if (messages.length <= 1) return { summary: '', retained: [] }
   const focus = request.focus ?? ''
   const target = Math.max(400, Math.floor(request.contextWindow * 0.15))
+  const retainTokens = Math.max(0, Math.floor(request.contextWindow * RETAIN_RATIO))
+  const before = estimateMessagesTokens(messages)
   request.onStart?.(request.reason)
   const response = await request.provider.stream(buildCompactionMessages(messages, target, focus), [], {}, request.signal)
   const summary = response.content.trim()
   if (summary === '') throw new RuntimeError('EMPTY', 'compaction produced an empty summary')
-  if (request.persist !== undefined) await request.persist(summary, focus)
-  messages.splice(0, messages.length, ...compactedMessages(messages[0]!, summary))
-  return summary
+  const retained = selectRetainedTail(messages, retainTokens)
+  const next = compactedMessages(messages[0]!, summary, retained)
+  if (estimateMessagesTokens(next) >= before && request.requireReduction !== false) {
+    throw new RuntimeError('CONTEXT', 'compaction did not reduce the transcript')
+  }
+  if (request.persist !== undefined) await request.persist(summary, focus, retained)
+  messages.splice(0, messages.length, ...next)
+  return { summary, retained }
 }
 
 /** Decide whether the history is close enough to the ceiling; splice when it is. */
-async function compactIfNeeded(options: TurnOptions): Promise<void> {
+async function compactIfNeeded(options: TurnOptions): Promise<{ summary: string; retained: ChatMessage[] } | null> {
   const config = options.compaction
-  if (config === undefined || options.messages.length <= 1) return
+  if (config === undefined || options.messages.length <= 1) return null
   const used = estimateMessagesTokens(options.messages)
-  if (!shouldCompact(used, config.contextWindow)) return
-  await compactTranscript({
+  if (!shouldCompact(used, config.contextWindow)) return null
+  // 5a: pruning alone may bring the request under the threshold; then the
+  // summary call is unnecessary. `runLoop` applies the same pruned copy.
+  if (estimateMessagesTokens(pruneToolResults(options.messages)) < Math.floor(config.contextWindow * COMPACT_RATIO)) return null
+  return await compactTranscript({
     provider: options.provider,
     messages: options.messages,
     contextWindow: config.contextWindow,
@@ -222,21 +246,35 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
   let before = messages.length
   let started = false
   try {
-    await options.session?.ensure?.(options.input)
-    await compactIfNeeded(options)
-    // The persisted slice starts after compaction: the summary already lives in
-    // the checkpoint line and must not be appended a second time.
-    before = messages.length
+    before = await prepareTurn(options)
     started = true
     options.hooks?.onStart?.(options.context)
     messages.push({ role: 'user', content: options.input })
+
+    const todos = await createTodoState(options)
+    const toolContext = toolContextFor(options, todos)
+
     const result = await runLoop({
       provider: options.provider,
       messages,
       tools: options.tools,
       toolRuntime: options.toolRuntime,
-      toolContext: options.toolContext,
+      toolContext,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(options.compaction === undefined ? {} : { contextWindow: options.compaction.contextWindow }),
+      onContextOverflow: async () => {
+        const changed = await compactForOverflow(options)
+        if (changed) before = messages.length
+        return changed
+      },
+      ...(options.spill === undefined ? {} : {
+        spill: async (execution, call) => await applySpill(execution, {
+          store: options.spill!,
+          toolName: call.name,
+          ...(options.session?.id === null || options.session?.id === undefined ? {} : { sessionId: options.session.id }),
+        }),
+      }),
+      isReadOnly: name => options.toolRuntime.isReadOnly?.(name) ?? name === 'read',
       intercept: createEventPipe(options.hooks?.stages ?? []),
       onEvent: event => { observe(recorder, options.hooks, event) },
     })
@@ -256,5 +294,68 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
       ? await persistFailure(options.session, messages.slice(before), stats, runtimeError)
       : false
     return { ok: false, turn, error: runtimeError, stats, started, persisted, repaired }
+  }
+}
+
+/** Ensure the session exists, compact if needed, and return the persist boundary. */
+async function prepareTurn(options: TurnOptions): Promise<number> {
+  await options.session?.ensure?.(options.input)
+  try {
+    await compactIfNeeded(options)
+  } catch (error) {
+    const runtimeError = toRuntimeError(error)
+    if (runtimeError.code === 'CANCELED' || runtimeError.code === 'TIMEOUT') throw runtimeError
+    // Compaction is an optimisation, not the user's task: keep the turn alive.
+    options.hooks?.onCompactionError?.(runtimeError)
+  }
+  // The persisted slice starts after compaction: the summary and retained tail
+  // are already in the checkpoint and must not be appended a second time.
+  return options.messages.length
+}
+
+/** Add the session task list and every spill root allowed for `read`. */
+function toolContextFor(options: TurnOptions, todos: TodoState): ToolContext {
+  const readRoots = [...(options.toolContext.readRoots ?? []), ...(options.spill?.readRoots ?? [])]
+  return {
+    ...options.toolContext,
+    todos,
+    ...(readRoots.length === 0 ? {} : { readRoots }),
+  }
+}
+
+/** Compact once after a provider `CONTEXT`; failures are reported but not fatal. */
+async function compactForOverflow(options: TurnOptions): Promise<boolean> {
+  const config = options.compaction
+  if (config === undefined) return false
+  try {
+    const compacted = await compactTranscript({
+      provider: options.provider,
+      messages: options.messages,
+      contextWindow: config.contextWindow,
+      reason: '上下文溢出，压缩后重试',
+      ...(config.persist === undefined ? {} : { persist: config.persist }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(options.hooks?.onCompacting === undefined ? {} : { onStart: options.hooks.onCompacting }),
+    })
+    return compacted.summary !== ''
+  } catch (error) {
+    options.hooks?.onCompactionError?.(toRuntimeError(error))
+    return false
+  }
+}
+
+/** Session-owned task list; a read failure degrades to an empty list. */
+async function createTodoState(options: TurnOptions): Promise<TodoState> {
+  const session = options.session
+  let current: readonly TodoItem[] = options.todos ?? []
+  if (options.todos === undefined && session?.id !== null && session?.id !== undefined && session.loadTodos !== undefined) {
+    current = await session.loadTodos(session.id).catch(() => [])
+  }
+  return {
+    get items() { return current },
+    async replace(items): Promise<void> {
+      if (session?.id !== null && session?.id !== undefined) await session.appendTodos(session.id, items)
+      current = [...items]
+    },
   }
 }

@@ -119,7 +119,7 @@ test('超过 maxSteps 中止回合，不做第 65 次模型调用', async () => 
   assert.equal(calls.length, 2)
 })
 
-test('连续 5 次同名同参数工具调用中止，5 次都回填 ERROR LOOP', async () => {
+test('连续 8 次同参同结果只读调用中止，前 7 次执行、第 8 次回填 ERROR LOOP', async () => {
   let step = 0
   const provider = {
     stream: async () => {
@@ -128,11 +128,10 @@ test('连续 5 次同名同参数工具调用中止，5 次都回填 ERROR LOOP'
     },
   } as unknown as OpenAIProvider
   const messages: ChatMessage[] = [{ role: 'user', content: 'repeat' }]
-  await assert.rejects(runLoop({ provider, messages, toolContext: base }), /repeated identical tool call read 5 times/)
-  // 第 5 次也先回填再中止：宁可多一条 ERROR LOOP，也不留悬空 tool_call。
+  await assert.rejects(runLoop({ provider, messages, toolContext: base }), /repeated identical tool call read 8 times with the same result/)
   const looped = messages.filter(message => message.role === 'tool' && (message.content ?? '').startsWith('ERROR LOOP'))
-  assert.equal(looped.length, 4)
-  assert.equal(messages.filter(message => message.role === 'tool').length, 5)
+  assert.equal(looped.length, 1)
+  assert.equal(messages.filter(message => message.role === 'tool').length, 8)
 })
 
 test('工具抛非 RuntimeError 时仍回填 tool 消息，tool_call 不悬空', async () => {
@@ -191,7 +190,8 @@ test('工具事件回调抛错时也补齐 tool 消息，下一轮不会 400', a
   )
   const answered = messages.filter(message => message.role === 'tool').map(message => message.toolCallId)
   assert.deepEqual(answered, ['c1', 'c2'])
-  assert.match(messages.at(-1)?.content ?? '', /^ERROR INTERNAL: listener died$/u)
+  // The listener threw on `tool-start`, before either call was dispatched.
+  assert.match(messages.at(-1)?.content ?? '', /^ERROR TOOL_NOT_STARTED:/u)
 })
 
 test('provider 返回 toolCalls: null 时按纯文本收尾，不抛 null.length', async () => {

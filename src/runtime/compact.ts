@@ -3,14 +3,18 @@
  *
  * Token counting is an estimate on purpose — the provider does not return a
  * live context meter between turns, and the decision only needs to be right
- * near a 90 % threshold. CJK counts as one token per character, ASCII as
+ * near an 80 % threshold. CJK counts as one token per character, ASCII as
  * roughly four characters per token; that over-estimates ASCII slightly, which
  * is the safe direction.
  */
+import { pruneToolResults } from './prune.ts'
 import type { ChatMessage } from './types.ts'
 
 /** Compact when the estimate reaches this share of the window. */
-export const COMPACT_RATIO = 0.9
+export const COMPACT_RATIO = 0.8
+
+/** Share of the window kept verbatim after a summary (DSH: 16 %). */
+export const RETAIN_RATIO = 0.16
 
 const MESSAGE_OVERHEAD_TOKENS = 4
 const CLIP_PER_MESSAGE_CHARS = 2_000
@@ -52,12 +56,15 @@ export function buildCompactionMessages(
   targetTokens: number,
   focus = '',
 ): ChatMessage[] {
-  const transcript = renderTranscript(messages)
+  const transcript = renderTranscript(pruneToolResults(messages))
   const instructions = [
     'Compress the conversation below into a handoff summary so the agent can continue with less context.',
-    'Keep: the user goal, constraints and preferences, decisions and their reasons, files/commands touched (exact paths), current state, open questions, next steps.',
-    'Do not invent anything. Write in the language the user writes in.',
-    `Output only the summary, within about ${String(Math.max(200, Math.floor(targetTokens)))} tokens.`,
+    'Use exactly these headings, keeping the order:',
+    '主要请求与意图 / 关键技术概念 / 文件与代码 / 错误与修复 / 待办工作 / 当前工作 / 下一步 / 关键上下文.',
+    'Keep exact paths, commands, error strings, identifiers and numbers. Do not invent anything.',
+    'Do not mention the compaction itself. If the transcript already contains a <compacted-summary>, merge it instead of copying it.',
+    'Write in the language the user writes in. Output only <compacted-summary>...</compacted-summary>.',
+    `Aim for about ${String(Math.max(200, Math.floor(targetTokens)))} tokens.`,
     focus === '' ? '' : `Extra focus requested by the user: ${focus}`,
   ].filter(Boolean).join('\n')
   return [
@@ -66,16 +73,46 @@ export function buildCompactionMessages(
   ]
 }
 
-/** History after compaction: system prompt + one summary message. */
-export function compactedMessages(system: ChatMessage, summary: string): ChatMessage[] {
-  return [system, compactionSummaryMessage(summary)]
+/** History after compaction: system prompt + summary + optional verbatim tail. */
+export function compactedMessages(system: ChatMessage, summary: string, retained: readonly ChatMessage[] = []): ChatMessage[] {
+  return [system, compactionSummaryMessage(summary), ...retained.filter(message => message.role !== 'system')]
+}
+
+/**
+ * Keep the most recent messages up to `budget`, starting on a safe boundary.
+ *
+ * A tail may not start with a `tool` result (its assistant would be missing),
+ * and it may not split an assistant's `tool_calls` from their results. When the
+ * budget cuts inside a tool group, the whole group moves into the tail.
+ */
+export function selectRetainedTail(messages: readonly ChatMessage[], budget: number): ChatMessage[] {
+  if (budget <= 0 || messages.length <= 1) return []
+  let start = messages.length
+  let used = 0
+  for (let index = messages.length - 1; index >= 1; index -= 1) {
+    const message = messages[index]
+    if (message === undefined) continue
+    const cost = estimateMessagesTokens([message])
+    if (used + cost > budget) break
+    used += cost
+    start = index
+  }
+  // Never begin with a tool result: walk back to the assistant that owns it.
+  while (start > 1 && messages[start]?.role === 'tool') start -= 1
+  // A system row is always owned by the caller; keep it out of the tail.
+  while (start < messages.length && messages[start]?.role === 'system') start += 1
+  return messages.slice(start)
 }
 
 /** The single user-role carrier of a compaction summary (also used on resume). */
 export function compactionSummaryMessage(summary: string): ChatMessage {
+  const trimmed = summary.trim()
+  const framed = trimmed.startsWith('<compacted-summary>')
+    ? trimmed
+    : `<compacted-summary>\n${trimmed}\n</compacted-summary>`
   return {
     role: 'user',
-    content: `## 会话摘要（compact）\n${summary.trim()}\n\n（这是之前对话的压缩摘要；需要细节时重新读取文件或命令输出。）`,
+    content: `## 会话摘要（compact）\n${framed}\n\n（这是之前对话的压缩摘要；需要细节时重新读取文件或命令输出。）`,
   }
 }
 

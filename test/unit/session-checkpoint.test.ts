@@ -50,6 +50,30 @@ test('有检查点：摘要 + upto 之后的新回合', () => {
   assert.equal(history[2]?.content, '新问题')
 })
 
+test('有 retained 尾部：摘要 + 保留尾部 + 检查点之后的新回合，旧 system 丢弃', () => {
+  const stored: ChatMessage[] = [
+    { role: 'user', content: '更早' },
+    { role: 'assistant', content: '保留的回答' },
+    { role: 'system', content: 'old' },
+    { role: 'user', content: '压缩后的新回合' },
+  ]
+  const history = resumeFromCheckpoint(system, stored, {
+    summary: 'S',
+    focus: 'f',
+    upto: 3,
+    at: '2026-12-03T00:00:00.000Z',
+    retained: [
+      { role: 'assistant', content: '保留的回答' },
+      { role: 'system', content: 'old' },
+    ],
+  })
+  assert.equal(history.length, 4)
+  assert.equal(history[0], system)
+  assert.match(history[1]?.content ?? '', /会话摘要/u)
+  assert.equal(history[2]?.content, '保留的回答')
+  assert.equal(history[3]?.content, '压缩后的新回合')
+})
+
 test('upto 超出转录长度时按长度截断，不丢当前尾巴', () => {
   const stored: ChatMessage[] = [{ role: 'user', content: 'x' }]
   const history = resumeFromCheckpoint(system, stored, {

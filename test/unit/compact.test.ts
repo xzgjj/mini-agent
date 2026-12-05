@@ -9,6 +9,7 @@ import {
   estimateMessagesTokens,
   estimateTokens,
   formatTokens,
+  selectRetainedTail,
   shouldCompact,
 } from '../../src/runtime/compact.ts'
 import type { ChatMessage } from '../../src/runtime/types.ts'
@@ -32,11 +33,11 @@ test('整段历史估算包含 tool 调用参数', () => {
   assert.ok(total >= estimateTokens('改 README') + 12)
 })
 
-test('阈值：90% 才触发，窗口为 0 不触发', () => {
-  assert.equal(shouldCompact(89_999, 100_000), false)
-  assert.equal(shouldCompact(90_000, 100_000), true)
+test('阈值：80% 才触发，窗口为 0 不触发', () => {
+  assert.equal(shouldCompact(79_999, 100_000), false)
+  assert.equal(shouldCompact(80_000, 100_000), true)
   assert.equal(shouldCompact(1, 0), false)
-  assert.equal(COMPACT_RATIO, 0.9)
+  assert.equal(COMPACT_RATIO, 0.8)
 })
 
 test('摘要请求带指令、转录和关注点，且跳过 system', () => {
@@ -72,6 +73,47 @@ test('压缩后历史 = system + 一条摘要', () => {
   assert.match(kept[1]?.content ?? '', /会话摘要/)
   assert.match(kept[1]?.content ?? '', /pnpm test/)
   assert.ok(!(kept[1]?.content ?? '').includes('  '))
+})
+
+test('压缩后历史 = system + 摘要 + 尾部；尾部不重复 system', () => {
+  const kept = compactedMessages(system, 'S', [
+    { role: 'system', content: 'again' },
+    { role: 'assistant', content: 'last' },
+  ])
+  assert.deepEqual(kept.map(message => message.role), ['system', 'user', 'assistant'])
+  assert.equal(kept[2]?.content, 'last')
+})
+
+test('selectRetainedTail：预算不足返回空尾部，不强行保留首条', () => {
+  const messages: ChatMessage[] = [
+    system,
+    { role: 'user', content: 'x'.repeat(4_000) },
+  ]
+  assert.deepEqual(selectRetainedTail(messages, 160), [])
+  assert.deepEqual(selectRetainedTail(messages, 0), [])
+})
+
+test('selectRetainedTail：从工具结果切起时回退到其 assistant，保持调用组完整', () => {
+  const messages: ChatMessage[] = [
+    system,
+    { role: 'user', content: 'go' },
+    { role: 'assistant', content: null, toolCalls: [{ id: 'c1', name: 'read', arguments: '{"path":"a"}' }] },
+    { role: 'tool', content: 'body', toolCallId: 'c1' },
+    { role: 'assistant', content: 'done' },
+  ]
+  const tail = selectRetainedTail(messages, estimateMessagesTokens([messages[3]!, messages[4]!]))
+  assert.deepEqual(tail.map(message => message.role), ['assistant', 'tool', 'assistant'])
+  assert.equal(tail[0]?.toolCalls?.[0]?.id, 'c1')
+})
+
+test('selectRetainedTail：预算足够时保留最近消息，始终跳过 system', () => {
+  const messages: ChatMessage[] = [
+    system,
+    { role: 'user', content: 'old' },
+    { role: 'assistant', content: 'recent' },
+  ]
+  const tail = selectRetainedTail(messages, 1_000)
+  assert.deepEqual(tail.map(message => message.role), ['user', 'assistant'])
 })
 
 test('单位格式化：K / M / 原值', () => {

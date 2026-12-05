@@ -82,10 +82,27 @@ export interface ToolContext {
   permission: PermissionMode
   /** Abort signal for long-running tools (web/MCP); absent means no external cancel. */
   signal?: AbortSignal
+  /** Extra roots `read` may open (spill files); write/edit/bash stay in `cwd`. */
+  readRoots?: readonly string[]
   /** Approval hook; absent means non-interactive and write tools are denied. */
   confirm?: (request: PermissionRequest) => Promise<boolean>
   /** Plan approval hook (`exit_plan_mode`); absent means non-interactive. */
   approvePlan?: (plan: string) => Promise<PlanApproval>
+  /** Session task list; absent means the in-memory direct-tool path has none. */
+  todos?: TodoState
+}
+
+/** Mutable task list shared by the loop and the `todo_write` tool. */
+export interface TodoState {
+  readonly items: readonly TodoItem[]
+  replace(items: readonly TodoItem[]): Promise<void>
+}
+
+export type TodoStatus = 'pending' | 'in_progress' | 'completed'
+
+export interface TodoItem {
+  content: string
+  status: TodoStatus
 }
 
 /** Outcome of presenting a plan; `feedback` rides back to the model on rejection. */

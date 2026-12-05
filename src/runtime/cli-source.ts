@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
 
 import { RuntimeError } from './errors.ts'
+import { raceApproval } from './approval.ts'
 import { resolveInside } from './tools.ts'
 import type { ToolContext, ToolExecution, ToolSchema } from './types.ts'
 import type { ToolDescriptor, ToolSource } from './tool-runtime.ts'
@@ -58,10 +59,10 @@ export class CliToolSource implements ToolSource {
       if (context.permission === 'plan' || context.permission === 'deny') {
         throw new RuntimeError('PERMISSION', `${name} is unavailable in ${context.permission} mode`)
       }
-      const allowed = await context.confirm?.({
-        tool: name,
-        summary: [config.command, ...config.args, ...args].join(' '),
-      })
+      const confirm = context.confirm
+      const allowed = confirm === undefined
+        ? undefined
+        : await raceApproval(() => confirm({ tool: name, summary: [config.command, ...config.args, ...args].join(' ') }), context.signal)
       if (allowed !== true) throw new RuntimeError('PERMISSION', `${name} was not approved`)
     }
     const cwd = config.cwd === undefined ? context.cwd : resolveInside(context.cwd, config.cwd)

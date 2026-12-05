@@ -87,11 +87,14 @@ export async function runRepl(parsed: ParsedArgs): Promise<number> {
           append: async (session, slice) => { await context.store.append(session, slice) },
           appendTurnStats: async (session, stats) => { await context.store.appendTurnStats(session, stats) },
           appendError: async (session, input) => { await context.store.appendError(session, input) },
+          appendTodos: async (session, items) => { await context.store.appendTodos(session, items) },
+          loadTodos: async session => await context.store.loadTodos(session),
         },
+        spill: context.spill,
         compaction: {
           contextWindow: context.config.contextWindow,
-          persist: async (summary, focus) => {
-            await context.store.appendCompaction(meta.id, { summary, focus })
+          persist: async (summary, focus, retained) => {
+            await context.store.appendCompaction(meta.id, { summary, focus, retained })
           },
         },
         hooks: { onEvent },

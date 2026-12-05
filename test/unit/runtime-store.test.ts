@@ -1,11 +1,12 @@
 // 会话存储：新建/追加/按前缀读取/歧义拒绝/标题派生。
 import { test, after, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { SessionStore, deriveTitle } from '../../src/runtime/store.ts'
+import { sessionDirectory } from '../../src/runtime/spill-local.ts'
 import { RuntimeError } from '../../src/runtime/errors.ts'
 
 let root = ''
@@ -117,4 +118,42 @@ test('非法 id 与未知前缀都是 CONFIG 错误', async () => {
 test('deriveTitle 取第一条用户消息并压缩空白', () => {
   assert.equal(deriveTitle([{ role: 'system', content: 's' }, { role: 'user', content: '  a\n b  ' }]), 'a b')
   assert.equal(deriveTitle([{ role: 'assistant', content: 'x' }]), '')
+})
+
+test('todo 行：最后一张表覆盖旧表，load 与 loadTodos 一致', async () => {
+  const store = new SessionStore(root)
+  const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
+  await store.appendTodos(meta.id, [{ content: '旧任务', status: 'pending' }])
+  await store.appendTodos(meta.id, [
+    { content: '写测试', status: 'completed' },
+    { content: '跑 CI', status: 'in_progress' },
+  ])
+  const session = await store.load(meta.id)
+  assert.deepEqual(session.todos, [
+    { content: '写测试', status: 'completed' },
+    { content: '跑 CI', status: 'in_progress' },
+  ])
+  assert.deepEqual(await store.loadTodos(meta.id), session.todos)
+  assert.deepEqual((await store.load(meta.id.slice(0, 5))).todos, session.todos)
+})
+
+test('retained 尾部随 compact 行往返', async () => {
+  const store = new SessionStore(root)
+  const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
+  await store.append(meta.id, [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }])
+  const retained = [{ role: 'assistant' as const, content: 'b' }]
+  const checkpoint = await store.appendCompaction(meta.id, { summary: 'S', retained })
+  assert.deepEqual(checkpoint.retained, retained)
+  assert.deepEqual((await store.load(meta.id)).checkpoint?.retained, retained)
+})
+
+test('remove 删除会话日志与会话 spill 目录', async () => {
+  const store = new SessionStore(root)
+  const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
+  const spillDirectory = join(root, '..', 'spill', sessionDirectory(meta.id))
+  await mkdir(spillDirectory, { recursive: true })
+  await writeFile(join(spillDirectory, 'out.txt'), 'x')
+  await store.remove(meta.id)
+  await assert.rejects(store.load(meta.id), (error: unknown) => error instanceof RuntimeError && error.code === 'CONFIG')
+  await assert.rejects(readFile(join(spillDirectory, 'out.txt'), 'utf8'), /ENOENT/u)
 })

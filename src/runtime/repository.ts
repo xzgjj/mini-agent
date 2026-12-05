@@ -14,7 +14,7 @@
  * - Ids are prefixes: a 4–32 hex prefix resolves to one session or throws.
  */
 import type { TurnStats } from './turn-stats.ts'
-import type { ChatMessage } from './types.ts'
+import type { ChatMessage, TodoItem } from './types.ts'
 
 export interface SessionMeta {
   id: string
@@ -31,6 +31,8 @@ export interface CompactionCheckpoint {
   /** Number of `message` rows already on disk when the checkpoint was written. */
   upto: number
   at: string
+  /** Verbatim recent tail kept after the summary; absent on pre-0.5 checkpoints. */
+  retained?: ChatMessage[]
 }
 
 /** One session as read back: replayable history plus its ledger. */
@@ -39,6 +41,8 @@ export interface SessionRecord {
   messages: ChatMessage[]
   /** Last committed `compact` line, or null for a never-compacted session. */
   checkpoint: CompactionCheckpoint | null
+  /** Last committed task list; empty for a session that never used `todo_write`. */
+  todos: TodoItem[]
   /** Per-turn stats, oldest first. */
   turnStats: TurnStats[]
 }
@@ -48,6 +52,7 @@ export interface TurnPersistence {
   append(id: string, messages: readonly ChatMessage[]): Promise<void>
   appendTurnStats(id: string, stats: TurnStats): Promise<void>
   appendError(id: string, input: { turnId: string; code: string; message: string }): Promise<void>
+  appendTodos(id: string, items: readonly TodoItem[]): Promise<void>
 }
 
 /** Storage port for sessions: append-only, prefix-addressed. */
@@ -55,9 +60,11 @@ export interface SessionRepository extends TurnPersistence {
   /** @throws {RuntimeError} `CONFIG` when the directory cannot be created or written. */
   create(input: { cwd: string; model: string }): Promise<SessionMeta>
   /** @throws {RuntimeError} `CONFIG` on an empty summary or an unreadable/unwritable file. */
-  appendCompaction(id: string, input: { summary: string; focus?: string }): Promise<CompactionCheckpoint>
+  appendCompaction(id: string, input: { summary: string; focus?: string; retained?: readonly ChatMessage[] }): Promise<CompactionCheckpoint>
   /** Best-effort derived title; a write failure is swallowed by implementations. */
   retitle(id: string, title: string): Promise<void>
+  /** Current task list, or [] when the session never used `todo_write`. */
+  loadTodos(id: string): Promise<TodoItem[]>
   /** @throws {RuntimeError} `CONFIG` when the id is unknown, ambiguous or malformed. */
   load(id: string): Promise<SessionRecord>
   list(): Promise<SessionMeta[]>

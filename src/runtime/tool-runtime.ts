@@ -100,6 +100,11 @@ export class ToolRuntime {
     return await source.execute(call.name, call.arguments, context)
   }
 
+  /** True when the registered descriptor declares no side effects. */
+  isReadOnly(name: string): boolean {
+    return this.byName.get(name)?.readOnly === true
+  }
+
   describe(): readonly ToolSourceStatus[] {
     return this.sources.map(source => {
       const status = source.status?.()

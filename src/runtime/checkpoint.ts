@@ -21,8 +21,12 @@ export function resumeFromCheckpoint(
   stored: readonly ChatMessage[],
   checkpoint: CompactionCheckpoint | null,
 ): ChatMessage[] {
-  const upto = checkpoint === null ? 0 : Math.min(Math.max(checkpoint.upto, 0), stored.length)
-  const tail = stored.slice(upto).filter(message => message.role !== 'system')
-  if (checkpoint === null) return [system, ...tail]
+  if (checkpoint === null) {
+    return [system, ...stored.filter(message => message.role !== 'system')]
+  }
+  const after = stored.slice(Math.min(Math.max(checkpoint.upto, 0), stored.length)).filter(message => message.role !== 'system')
+  const tail = checkpoint.retained === undefined
+    ? after
+    : [...checkpoint.retained.filter(message => message.role !== 'system'), ...after]
   return [system, compactionSummaryMessage(checkpoint.summary), ...tail]
 }

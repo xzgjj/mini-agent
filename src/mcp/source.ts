@@ -3,6 +3,7 @@
  * visible status instead of taking down the whole agent.
  */
 import { RuntimeError } from '../runtime/errors.ts'
+import { raceApproval } from '../runtime/approval.ts'
 import type { ToolDescriptor, ToolSource } from '../runtime/tool-runtime.ts'
 import type { ToolContext, ToolExecution, ToolSchema } from '../runtime/types.ts'
 import type { McpServerConfig } from '../settings/config.ts'
@@ -67,7 +68,10 @@ export class McpToolSource implements ToolSource {
       if (context.permission === 'plan' || context.permission === 'deny') {
         throw new RuntimeError('PERMISSION', `${name} is unavailable in ${context.permission} mode`)
       }
-      const allowed = await context.confirm?.({ tool: name, summary: `MCP ${this.server}: ${tool.name}` })
+      const confirm = context.confirm
+      const allowed = confirm === undefined
+        ? undefined
+        : await raceApproval(() => confirm({ tool: name, summary: `MCP ${this.server}: ${tool.name}` }), context.signal)
       if (allowed !== true) throw new RuntimeError('PERMISSION', `${name} was not approved`)
     }
     const args = parseArgs(rawArgs, name)

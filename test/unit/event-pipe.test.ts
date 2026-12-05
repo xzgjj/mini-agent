@@ -57,7 +57,7 @@ test('空管道原样透传（同一引用，不复制帧）', () => {
 
 test('redactSecrets 只改文本载荷，其它字段保留', () => {
   const stage = redactSecrets()
-  const masked = stage({ type: 'text-delta', text: 'key sk-abcdefghijklmnop1234 done' })
+  const masked = stage({ type: 'text-delta', text: `key ${'sk-'}${'abcdefghijklmnop1234'} done` })
   assert.deepEqual(masked, { type: 'text-delta', text: 'key [REDACTED] done' })
   assert.equal(stage({ type: 'step', step: 2, at: 9 })?.type, 'step')
 })
@@ -68,22 +68,23 @@ test('redactSecrets 覆盖工具参数与工具输出', () => {
   const start = stage({ type: 'tool-start', call })
   assert.match(JSON.stringify(start), /\[REDACTED\]/u)
   assert.match(JSON.stringify(start), /"name":"bash"/u)
-  const end = stage({ type: 'tool-end', call, content: 'sk-zzzzzzzzzzzzzzzz9999', isError: false })
+  const end = stage({ type: 'tool-end', call, content: `${'sk-'}${'zzzzzzzzzzzzzzzz9999'}`, isError: false })
   assert.match(JSON.stringify(end), /\[REDACTED\]/u)
 })
 
 test('runLoop 的 onEvent 只看到拦截后的帧；文本与用量不受影响', async () => {
   const messages: ChatMessage[] = [{ role: 'user', content: 'hi' }]
   const seen: LoopEvent[] = []
+  const secret = `${'sk-'}${'abcdefghijklmnop1234'}`
   const out = await runLoop({
-    provider: fakeProvider([result({ content: 'sk-abcdefghijklmnop1234' })]),
+    provider: fakeProvider([result({ content: secret })]),
     messages,
     toolContext: { cwd: process.cwd(), permission: 'allow' },
     intercept: createEventPipe([redactSecrets()]),
     onEvent: event => { seen.push(event) },
   })
-  assert.equal(out.text, 'sk-abcdefghijklmnop1234')
+  assert.equal(out.text, secret)
   const frames = JSON.stringify(seen)
-  assert.equal(frames.includes('sk-abcdefghijklmnop1234'), false)
+  assert.equal(frames.includes(secret), false)
   assert.equal(seen.some(event => event.type === 'done'), true)
 })

@@ -24,7 +24,7 @@ import { repairTranscript, sanitizeMessages } from '../runtime/transcript.ts'
 import type { TurnSession } from '../runtime/turn.ts'
 import { compactTranscript, createTurn, runTurn } from '../runtime/turn.ts'
 import type { TurnStats } from '../runtime/turn-stats.ts'
-import type { ChatMessage, PermissionMode, PermissionRequest, PlanApproval } from '../runtime/types.ts'
+import type { ChatMessage, PermissionMode, PermissionRequest, PlanApproval, TodoItem } from '../runtime/types.ts'
 import {
   apiKeyFor,
   clearContextWindow,
@@ -55,6 +55,7 @@ interface RpcReply {
 }
 
 interface PendingApproval {
+  requestId: string
   kind: 'tool' | 'plan'
   resolve: (value: boolean | PlanApproval) => void
 }
@@ -63,7 +64,9 @@ interface PendingApproval {
 type ChatEvent =
   | LoopEvent
   | { type: 'permission-request'; requestId: string; kind: 'tool'; tool: string; summary: string; detail: string }
+  | { type: 'permission-canceled'; requestId: string }
   | { type: 'plan-request'; requestId: string; kind: 'plan'; plan: string }
+  | { type: 'compaction-error'; code: string; message: string }
   | { type: 'permission-changed'; permission: PermissionMode }
   | { type: 'session'; session: string | null }
   | { type: 'compacting'; reason: string }
@@ -88,6 +91,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   let context: CliContext | null = null
   let messages: ChatMessage[] = []
   let loadedTurns: TurnStats[] = []
+  let loadedTodos: TodoItem[] = []
   let sessionId: string | null = null
   let permission: PermissionMode = 'ask'
   /** One owner for "a turn is in flight" and its cancellation token. */
@@ -129,11 +133,24 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     gate.assertIdle(what)
   }
 
+  /**
+   * Resolve every outstanding approval as denied and drop its card. A late
+   * `permission` reply then hits "no pending approval" instead of resolving a
+   * closed turn. Called at every turn boundary, cancel and shutdown.
+   */
+  const clearPending = (): void => {
+    for (const entry of pending.values()) {
+      event({ type: 'permission-canceled', requestId: entry.requestId })
+      entry.resolve(entry.kind === 'plan' ? { approved: false, feedback: 'canceled' } : false)
+    }
+    pending.clear()
+  }
+
   const askTool = (request: PermissionRequest): Promise<boolean> => {
     const requestId = `tool_${String(++requestSeq)}_${String(Date.now())}`
     event({ type: 'permission-request', requestId, kind: 'tool', tool: request.tool, summary: request.summary, detail: request.detail ?? '' })
     return new Promise<boolean>(resolve => {
-      pending.set(requestId, { kind: 'tool', resolve: value => { resolve(value === true) } })
+      pending.set(requestId, { requestId, kind: 'tool', resolve: value => { resolve(value === true) } })
     })
   }
 
@@ -141,7 +158,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     const requestId = `plan_${String(++requestSeq)}_${String(Date.now())}`
     event({ type: 'plan-request', requestId, kind: 'plan', plan })
     return new Promise<PlanApproval>(resolve => {
-      pending.set(requestId, { kind: 'plan', resolve: value => { resolve(value as PlanApproval) } })
+      pending.set(requestId, { requestId, kind: 'plan', resolve: value => { resolve(value as PlanApproval) } })
     })
   }
 
@@ -215,18 +232,19 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   const compact = async (focus: string, reason: string): Promise<{ ok: boolean; summary: string; tokens: number }> => {
     const ctx = needContext()
     if (messages.length <= 1) return { ok: false, summary: '', tokens: estimateMessagesTokens(messages) }
-    const summary = await compactTranscript({
+    const compacted = await compactTranscript({
       provider: ctx.provider,
       messages,
       contextWindow: ctx.config.contextWindow,
       reason,
       focus,
-      persist: async (text, usedFocus) => {
-        if (sessionId !== null) await ctx.store.appendCompaction(sessionId, { summary: text, focus: usedFocus })
+      requireReduction: false,
+      persist: async (text, usedFocus, retained) => {
+        if (sessionId !== null) await ctx.store.appendCompaction(sessionId, { summary: text, focus: usedFocus, retained })
       },
       onStart: started => { event({ type: 'compacting', reason: started }) },
     })
-    return { ok: true, summary, tokens: estimateMessagesTokens(messages) }
+    return { ok: true, summary: compacted.summary, tokens: estimateMessagesTokens(messages) }
   }
 
   const loadSession = async (id: string): Promise<ChatMessage[]> => {
@@ -239,6 +257,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     // conversation can continue instead of failing with HTTP 400.
     messages = repairTranscript(sanitizeMessages(resumeFromCheckpoint(system, stored.messages, stored.checkpoint)), 'CANCELED', 'session resumed after an interrupted turn')
     loadedTurns = stored.turnStats
+    loadedTodos = stored.todos
     // Continue numbering after the persisted ledger; restarting at 1 would
     // collide with stored turn ids and make the UI pair the wrong stats.
     turnSeq = loadedTurns.reduce((max, turn) => Math.max(max, turn.turnIndex), 0)
@@ -251,6 +270,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     sessionId = null
     messages = [await buildSystemPrompt(ctx.cwd, permission)]
     loadedTurns = []
+    loadedTodos = []
     turnSeq = 0
     event({ type: 'session', session: null })
     return null
@@ -282,6 +302,8 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     append: async (session, slice) => { await needContext().store.append(session, slice) },
     appendTurnStats: async (session, stats) => { await needContext().store.appendTurnStats(session, stats) },
     appendError: async (session, input) => { await needContext().store.appendError(session, input) },
+    appendTodos: async (session, items) => { await needContext().store.appendTodos(session, items) },
+    loadTodos: async session => await needContext().store.loadTodos(session),
   }
 
   const startPrompt = (id: string | number | undefined, message: string): void => {
@@ -321,10 +343,11 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
           session: turnSession,
           compaction: {
             contextWindow: ctx.config.contextWindow,
-            persist: async (summary, focus) => {
-              if (sessionId !== null) await ctx.store.appendCompaction(sessionId, { summary, focus })
+            persist: async (summary, focus, retained) => {
+              if (sessionId !== null) await ctx.store.appendCompaction(sessionId, { summary, focus, retained })
             },
           },
+          spill: ctx.spill,
           hooks: {
             // The desktop renders frames verbatim; mask anything key-shaped the
             // model echoed before a frame leaves this process.
@@ -335,6 +358,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
             // to the session log, which `runTurn` already did.
             onStats: stats => { if (!stats.final) event({ type: 'turn-stats', stats }) },
             onCompacting: reason => { event({ type: 'compacting', reason }) },
+            onCompactionError: error => { event({ type: 'compaction-error', code: error.code, message: error.message }) },
           },
         })
       } catch (error) {
@@ -346,6 +370,9 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         send({ id, error: { code, message: describeError(error) } })
         return
       } finally {
+        // Any approval still open belongs to a turn that is already over; close
+        // its card before going idle so a late click cannot resolve a dead turn.
+        clearPending()
         // Go idle before announcing the boundary: a client that immediately sends
         // the next prompt must not race the outcome handling below.
         gate.leave(controller)
@@ -367,10 +394,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   /** `shutdown` is graceful: let the active turn finish, then force-abort at 30 s. */
   const waitIdle = async (): Promise<void> => {
     if (await gate.waitIdle(30_000)) return
-    for (const entry of pending.values()) {
-      entry.resolve(entry.kind === 'plan' ? { approved: false, feedback: 'shutdown' } : false)
-    }
-    pending.clear()
+    clearPending()
     gate.abort(new RuntimeError('CANCELED', 'shutdown timed out'))
   }
 
@@ -405,6 +429,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
               session: sessionId,
               messages,
               turns: loadedTurns,
+              todos: loadedTodos,
               contextWindow: context.config.contextWindow,
               contextWindowLimit: context.config.contextWindowLimit,
               maxTokens: context.config.maxTokens,
@@ -419,10 +444,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
           break
         case 'cancel': {
           const running = gate.abort(new RuntimeError('CANCELED', 'canceled by rpc'))
-          for (const entry of pending.values()) {
-            entry.resolve(entry.kind === 'plan' ? { approved: false, feedback: 'canceled' } : false)
-          }
-          pending.clear()
+          clearPending()
           send({ id, result: { canceled: running } })
           break
         }
@@ -496,7 +518,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         }
         case 'session.trace': {
           const stored = await needContext().store.load(String(params['session'] ?? sessionId ?? ''))
-          send({ id, result: { meta: stored.meta, messages: stored.messages, checkpoint: stored.checkpoint, turns: stored.turnStats } })
+          send({ id, result: { meta: stored.meta, messages: stored.messages, checkpoint: stored.checkpoint, todos: stored.todos, turns: stored.turnStats } })
           break
         }
         case 'config.get': {

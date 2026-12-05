@@ -20,6 +20,7 @@ import { createProvider, type ChatProvider } from '../runtime/factory.ts'
 import { buildSystemPrompt } from '../runtime/system-prompt.ts'
 import { executeTool } from '../runtime/tools.ts'
 import type { SessionRepository } from '../runtime/repository.ts'
+import type { SpillStore } from '../runtime/spill.ts'
 import type { ToolRuntime } from '../runtime/tool-runtime.ts'
 import { compactTranscript, createTurn, runTurn } from '../runtime/turn.ts'
 import { createTurnContext } from '../runtime/turn-context.ts'
@@ -65,6 +66,7 @@ export interface TuiContext {
   config: ResolvedConfig
   provider: ChatProvider
   store: SessionRepository
+  spill: SpillStore
   cwd: string
   toolRuntime: ToolRuntime
 }
@@ -441,17 +443,21 @@ class TuiApp {
           append: async (session, slice) => { await this.context.store.append(session, slice) },
           appendTurnStats: async (session, stats) => { await this.context.store.appendTurnStats(session, stats) },
           appendError: async (session, input) => { await this.context.store.appendError(session, input) },
+          appendTodos: async (session, items) => { await this.context.store.appendTodos(session, items) },
+          loadTodos: async session => await this.context.store.loadTodos(session),
         },
+        spill: this.context.spill,
         compaction: {
           contextWindow: this.contextWindow,
-          persist: async (summary, focus) => {
-            await this.context.store.appendCompaction(this.sessionId, { summary, focus })
+          persist: async (summary, focus, retained) => {
+            await this.context.store.appendCompaction(this.sessionId, { summary, focus, retained })
           },
         },
         hooks: {
           onEvent: (event: LoopEvent) => this.onLoopEvent(event),
           onStats: stats => { this.tokens = stats.usage.totalTokens },
           onCompacting: reason => this.commit({ role: 'system', text: reason }),
+          onCompactionError: error => this.commit({ role: 'system', text: `压缩失败，已保留原历史：${describeError(error)}` }),
         },
       })
       this.turnIndex += 1
@@ -719,8 +725,8 @@ class TuiApp {
         signal: this.abort.signal,
         // Persist the checkpoint before memory is swapped, so a failed write
         // leaves the uncompacted history intact instead of dropping it on resume.
-        persist: async (summary, usedFocus) => {
-          await this.context.store.appendCompaction(this.sessionId, { summary, focus: usedFocus })
+        persist: async (summary, usedFocus, retained) => {
+          await this.context.store.appendCompaction(this.sessionId, { summary, focus: usedFocus, retained })
         },
       })
       this.tokens = estimateMessagesTokens(this.messages)

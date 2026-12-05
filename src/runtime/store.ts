@@ -12,7 +12,8 @@ import { join } from 'node:path'
 
 import { RuntimeError } from './errors.ts'
 import type { CompactionCheckpoint, SessionMeta, SessionRecord, SessionRepository } from './repository.ts'
-import type { ChatMessage } from './types.ts'
+import { sessionDirectory } from './spill-local.ts'
+import type { ChatMessage, TodoItem } from './types.ts'
 import { isTurnStats, type TurnStats } from './turn-stats.ts'
 
 
@@ -26,15 +27,18 @@ type StoredLine =
   | { type: 'message'; message: ChatMessage }
   | { type: 'title'; title: string }
   | (CompactionCheckpoint & { type: 'compact' })
+  | { type: 'todo'; items: TodoItem[]; at: string }
   | { type: 'turn-error'; turnId: string; code: string; message: string; at: string }
   | (TurnStats & { type: 'turn-stats' })
 
 /** Append-only JSONL implementation of `SessionRepository`. */
 export class SessionStore implements SessionRepository {
   readonly root: string
+  private readonly spillRoot: string
 
   constructor(root = join(process.env['DSH_MIN_HOME'] ?? join(homedir(), '.dsh-min'), 'sessions')) {
     this.root = root
+    this.spillRoot = join(root, '..', 'spill')
   }
 
   /** Allocate a session file and write its header. */
@@ -85,6 +89,15 @@ export class SessionStore implements SessionRepository {
     })
   }
 
+  /** Persist the whole task list; readers take the last valid row. */
+  async appendTodos(id: string, items: readonly TodoItem[]): Promise<void> {
+    const resolved = await this.resolve(id)
+    const line = { type: 'todo', items: [...items], at: new Date().toISOString() }
+    await appendFile(this.path(resolved), `${JSON.stringify(line)}\n`, 'utf8').catch(error => {
+      throw new RuntimeError('CONFIG', `cannot append session ${id}: ${errorMessage(error)}`)
+    })
+  }
+
   /** Persist a derived title (first user line). */
   async retitle(id: string, title: string): Promise<void> {
     const resolved = await this.resolve(id)
@@ -99,7 +112,7 @@ export class SessionStore implements SessionRepository {
    * The line is additive: readers that predate checkpoints skip it by type, and
    * `load()` still returns the raw transcript for inspection.
    */
-  async appendCompaction(id: string, input: { summary: string; focus?: string }): Promise<CompactionCheckpoint> {
+  async appendCompaction(id: string, input: { summary: string; focus?: string; retained?: readonly ChatMessage[] }): Promise<CompactionCheckpoint> {
     const summary = input.summary.trim()
     if (summary === '') throw new RuntimeError('CONFIG', 'compaction summary is empty')
     const resolved = await this.resolve(id)
@@ -115,6 +128,7 @@ export class SessionStore implements SessionRepository {
       focus: (input.focus ?? '').trim(),
       upto,
       at: new Date().toISOString(),
+      ...(input.retained === undefined ? {} : { retained: [...input.retained] }),
     }
     await appendFile(file, `${JSON.stringify({ type: 'compact', ...checkpoint })}\n`, 'utf8').catch(error => {
       throw new RuntimeError('CONFIG', `cannot append compaction ${id}: ${errorMessage(error)}`)
@@ -127,11 +141,7 @@ export class SessionStore implements SessionRepository {
     const resolved = await this.resolve(id)
     const raw = await readFile(this.path(resolved), 'utf8')
     const lines = raw.split('\n').filter(line => line.trim() !== '')
-    let header: HeaderLine | null = null
-    const messages: ChatMessage[] = []
-    const turnStats: TurnStats[] = []
-    let title = ''
-    let checkpoint: CompactionCheckpoint | null = null
+    const state: LoadState = { header: null, messages: [], turnStats: [], title: '', checkpoint: null, todos: [] }
     for (const line of lines) {
       let parsed: StoredLine
       try {
@@ -139,29 +149,37 @@ export class SessionStore implements SessionRepository {
       } catch {
         continue // torn write: ignore the last partial line
       }
-      if (parsed.type === 'header') header = parsed
-      else if (parsed.type === 'message') messages.push(parsed.message)
-      else if (parsed.type === 'title') title = parsed.title
-      else if (parsed.type === 'turn-stats' && isTurnStats(parsed)) {
-        turnStats.push({ ...parsed, final: true })
-      } else if (parsed.type === 'compact' && isCheckpoint(parsed)) {
-        checkpoint = {
-          summary: parsed.summary,
-          focus: typeof parsed.focus === 'string' ? parsed.focus : '',
-          upto: parsed.upto,
-          at: parsed.at,
-        }
-      }
+      applyStoredLine(parsed, state)
     }
-    if (header === null) throw new RuntimeError('CONFIG', `session ${id} has no header`)
+    if (state.header === null) throw new RuntimeError('CONFIG', `session ${id} has no header`)
     return {
-      meta: { ...header, title: title === '' ? deriveTitle(messages) : title },
-      messages,
-      checkpoint,
+      meta: { ...state.header, title: state.title === '' ? deriveTitle(state.messages) : state.title },
+      messages: state.messages,
+      checkpoint: state.checkpoint,
+      todos: state.todos,
       // Keep every turn: the trajectory is a ledger of the whole session, and
       // the raw transcript is still stored even when a checkpoint summarizes it.
-      turnStats,
+      turnStats: state.turnStats,
     }
+  }
+
+  /** Scan the log for the last valid task list. */
+  async loadTodos(id: string): Promise<TodoItem[]> {
+    const resolved = await this.resolve(id)
+    const raw = await readFile(this.path(resolved), 'utf8').catch(error => {
+      throw new RuntimeError('CONFIG', `cannot read session ${id}: ${errorMessage(error)}`)
+    })
+    let items: TodoItem[] = []
+    for (const line of raw.split('\n')) {
+      if (!line.includes('"type":"todo"')) continue
+      try {
+        const parsed = JSON.parse(line) as StoredLine
+        if (parsed.type === 'todo' && isTodoList(parsed.items)) items = parsed.items
+      } catch {
+        // torn write: keep the previous list
+      }
+    }
+    return items
   }
 
   /** Newest sessions first; unreadable files are skipped. */
@@ -210,10 +228,11 @@ export class SessionStore implements SessionRepository {
     return withTime.sort((a, b) => b.at - a.at).map(item => item.meta)
   }
 
-  /** Delete one session. */
+  /** Delete one session and its spill directory. */
   async remove(id: string): Promise<void> {
     const resolved = await this.resolve(id)
     await rm(this.path(resolved), { force: true })
+    await rm(join(this.spillRoot, sessionDirectory(resolved)), { recursive: true, force: true }).catch(() => undefined)
   }
 
   /** Resolve a prefix, refusing ambiguity and path-looking ids. */
@@ -262,6 +281,46 @@ function isCheckpoint(value: unknown): value is CompactionCheckpoint {
     && Number.isInteger(row.upto)
     && (row.upto ?? -1) >= 0
     && typeof row.at === 'string'
+}
+
+interface LoadState {
+  header: HeaderLine | null
+  messages: ChatMessage[]
+  turnStats: TurnStats[]
+  title: string
+  checkpoint: CompactionCheckpoint | null
+  todos: TodoItem[]
+}
+
+/** Fold one valid (or torn) JSONL line into the in-memory session view. */
+function applyStoredLine(parsed: StoredLine, state: LoadState): void {
+  if (parsed.type === 'header') state.header = parsed
+  else if (parsed.type === 'message') state.messages.push(parsed.message)
+  else if (parsed.type === 'title') state.title = parsed.title
+  else if (parsed.type === 'todo' && isTodoList(parsed.items)) state.todos = parsed.items
+  else if (parsed.type === 'turn-stats' && isTurnStats(parsed)) state.turnStats.push({ ...parsed, final: true })
+  else if (parsed.type === 'compact' && isCheckpoint(parsed)) state.checkpoint = toCheckpoint(parsed)
+}
+
+function toCheckpoint(parsed: CompactionCheckpoint): CompactionCheckpoint {
+  return {
+    summary: parsed.summary,
+    focus: typeof parsed.focus === 'string' ? parsed.focus : '',
+    upto: parsed.upto,
+    at: parsed.at,
+    ...(Array.isArray(parsed.retained) ? { retained: parsed.retained } : {}),
+  }
+}
+
+function isTodoList(value: unknown): value is TodoItem[] {
+  if (!Array.isArray(value)) return false
+  return value.every(item => {
+    if (item === null || typeof item !== 'object') return false
+    const row = item as Partial<TodoItem>
+    return typeof row.content === 'string'
+      && row.content.trim() !== ''
+      && (row.status === 'pending' || row.status === 'in_progress' || row.status === 'completed')
+  })
 }
 
 /** Number of message rows; the checkpoint boundary is a count, not a byte offset. */

@@ -2,25 +2,30 @@
  * The four built-in tools: read / write / edit / bash.
  *
  * Numeric limits are inherited from DSH, not guessed:
- * - read: 2000 lines, 2000 chars/line, 50 KiB/response
- * - bash: 120_000 ms default, 600_000 ms ceiling, 50 KiB output
+ * - read: 2,000 lines, 2,000 chars/line, 51,200 bytes/response
+ * - bash: 120_000 ms default, 600_000 ms ceiling, 4 MiB captured output
  * Paths are confined to the session cwd; escaping `..` is a hard error.
  */
 import { spawn } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { mkdir, open, readFile, writeFile } from 'node:fs/promises'
+import { createInterface } from 'node:readline'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 
 import { RuntimeError } from './errors.ts'
+import { raceApproval } from './approval.ts'
 import { decidePermission, isReadOnly } from './permissions.ts'
 import { shellSpec } from './shell.ts'
-import type { PermissionMode, ToolContext, ToolExecution, ToolSchema } from './types.ts'
+import type { PermissionMode, TodoItem, ToolContext, ToolExecution, ToolSchema } from './types.ts'
 
 const READ_MAX_LINES = 2000
 const READ_MAX_LINE_CHARS = 2000
-export const READ_MAX_BYTES = 50 * 1024
+export const READ_MAX_BYTES = 51_200
 export const BASH_DEFAULT_TIMEOUT_MS = 120_000
 const BASH_MAX_TIMEOUT_MS = 600_000
-const BASH_MAX_OUTPUT_BYTES = 50 * 1024
+/** Capture ceiling; the spill policy moves anything larger out of the transcript. */
+const BASH_MAX_OUTPUT_BYTES = 4 * 1024 * 1024
+const TODO_MAX_ITEMS = 50
 
 /** JSON schemas advertised to the model. */
 export const DEFAULT_TOOLS: readonly ToolSchema[] = [
@@ -75,6 +80,31 @@ export const DEFAULT_TOOLS: readonly ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'todo_write',
+      description: 'Replace the session task list. Use it for multi-step work; one item may be in_progress.',
+      parameters: {
+        type: 'object',
+        properties: {
+          todos: {
+            type: 'array',
+            maxItems: TODO_MAX_ITEMS,
+            items: {
+              type: 'object',
+              properties: {
+                content: { type: 'string', description: 'One concrete task.' },
+                status: { type: 'string', enum: ['pending', 'in_progress', 'completed'] },
+              },
+              required: ['content', 'status'],
+            },
+          },
+        },
+        required: ['todos'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'bash',
       description: `Run a shell command in the workspace and return stdout/stderr. ${process.platform === 'win32' ? 'Windows: commands run in PowerShell, so use cmdlets (Get-ChildItem, Get-Content).' : 'POSIX: commands run in /bin/sh.'}`,
       parameters: {
@@ -116,11 +146,13 @@ export function toolsForPermission(mode: PermissionMode): readonly ToolSchema[] 
   return DEFAULT_TOOLS
 }
 
-/** Resolve a workspace-relative path and refuse anything that escapes it. */
-export function resolveInside(cwd: string, path: string): string {
+/** Resolve a workspace-relative path and refuse anything outside the allowed roots. */
+export function resolveInside(cwd: string, path: string, readRoots: readonly string[] = []): string {
   const absolute = isAbsolute(path) ? resolve(path) : resolve(cwd, path)
-  const rel = relative(cwd, absolute)
-  if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) return absolute
+  for (const root of [cwd, ...readRoots]) {
+    const rel = relative(root, absolute)
+    if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) return absolute
+  }
   throw new RuntimeError('PERMISSION', `path escapes workspace: ${path}`)
 }
 
@@ -133,26 +165,32 @@ export async function executeTool(name: string, rawArguments: string, ctx: ToolC
     throw new RuntimeError('TOOL', `arguments are not valid JSON: ${rawArguments.slice(0, 200)}`)
   }
   try {
-    switch (name) {
-      case 'read':
-        return await readTool(args, ctx)
-      case 'write':
-        await requirePermission(ctx, 'write', String(args['path']), summarize(args['content']))
-        return await writeTool(args, ctx)
-      case 'edit':
-        await requirePermission(ctx, 'edit', String(args['path']), 'replace text')
-        return await editTool(args, ctx)
-      case 'bash':
-        await requirePermission(ctx, 'bash', String(args['command']), 'shell command')
-        return await bashTool(args, ctx)
-      case 'exit_plan_mode':
-        return await exitPlanTool(args, ctx)
-      default:
-        throw new RuntimeError('TOOL', `unknown tool: ${name}`)
-    }
+    return await dispatchTool(name, args, ctx)
   } catch (error) {
     if (error instanceof RuntimeError) throw error
     throw new RuntimeError('TOOL', error instanceof Error ? error.message : String(error), error)
+  }
+}
+
+async function dispatchTool(name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<ToolExecution> {
+  switch (name) {
+    case 'read':
+      return await readTool(args, ctx)
+    case 'write':
+      await requirePermission(ctx, 'write', String(args['path']), summarize(args['content']))
+      return await writeTool(args, ctx)
+    case 'edit':
+      await requirePermission(ctx, 'edit', String(args['path']), 'replace text')
+      return await editTool(args, ctx)
+    case 'bash':
+      await requirePermission(ctx, 'bash', String(args['command']), 'shell command')
+      return await bashTool(args, ctx)
+    case 'todo_write':
+      return await todoTool(args, ctx)
+    case 'exit_plan_mode':
+      return await exitPlanTool(args, ctx)
+    default:
+      throw new RuntimeError('TOOL', `unknown tool: ${name}`)
   }
 }
 
@@ -172,7 +210,7 @@ async function requirePermission(ctx: ToolContext, tool: 'write' | 'edit' | 'bas
   if (ctx.confirm === undefined) {
     throw new RuntimeError('PERMISSION', `${tool} needs approval but no interactive UI is attached (use --permission allow)`)
   }
-  const approved = await ctx.confirm({ tool, summary, detail })
+  const approved = await raceApproval(() => ctx.confirm!({ tool, summary, detail }), ctx.signal)
   if (!approved) throw new RuntimeError('PERMISSION', `user denied ${tool}`)
 }
 
@@ -188,7 +226,7 @@ async function exitPlanTool(args: Record<string, unknown>, ctx: ToolContext): Pr
   if (ctx.approvePlan === undefined) {
     throw new RuntimeError('PERMISSION', 'exit_plan_mode needs an interactive approval UI; run the TUI or stay in plan mode')
   }
-  const outcome = await ctx.approvePlan(plan)
+  const outcome = await raceApproval(() => ctx.approvePlan!(plan), ctx.signal)
   if (outcome.approved) {
     return {
       content: 'The user approved the plan. Edits and shell commands are now enabled; continue executing the plan step by step.',
@@ -206,24 +244,62 @@ async function readTool(args: Record<string, unknown>, ctx: ToolContext): Promis
   const path = stringArg(args, 'path')
   const offset = integerArg(args, 'offset', 1, 1)
   const limit = integerArg(args, 'limit', READ_MAX_LINES, 1, READ_MAX_LINES)
-  const absolute = resolveInside(ctx.cwd, path)
-  const text = await readFile(absolute, 'utf8').catch(error => {
-    throw new RuntimeError('TOOL', `cannot read ${path}: ${errorMessage(error)}`)
+  const absolute = resolveInside(ctx.cwd, path, ctx.readRoots)
+  await assertTextFile(absolute, path)
+
+  const picked: string[] = []
+  let total = 0
+  let usedBytes = 0
+  let capped = false
+  let truncatedLine = false
+  const input = createReadStream(absolute, { encoding: 'utf8' })
+  const lines = createInterface({ input, crlfDelay: Infinity })
+  try {
+    for await (const line of lines) {
+      total += 1
+      if (total < offset || picked.length >= limit || capped) continue
+      const clipped = line.length > READ_MAX_LINE_CHARS
+      if (clipped) truncatedLine = true
+      const body = clipped
+        ? `${Array.from(line).slice(0, READ_MAX_LINE_CHARS).join('')}… (line truncated to ${String(READ_MAX_LINE_CHARS)} chars)`
+        : line
+      const rendered = `${String(total).padStart(5, ' ')}\t${body}`
+      const bytes = Buffer.byteLength(`${rendered}\n`, 'utf8')
+      if (usedBytes + bytes > READ_MAX_BYTES) {
+        capped = true
+        continue
+      }
+      picked.push(rendered)
+      usedBytes += bytes
+    }
+  } finally {
+    lines.close()
+    input.destroy()
+  }
+
+  const first = offset
+  const last = offset + picked.length - 1
+  const header = picked.length === 0
+    ? `(No lines at offset ${String(offset)}; file has ${String(total)} lines.)`
+    : `(Showing lines ${String(first)}-${String(last)} of ${String(total)}. Use offset=${String(last + 1)} to continue.)`
+  return {
+    content: `${picked.join('\n')}\n${header}${truncatedLine ? `\n(Some lines were truncated to ${String(READ_MAX_LINE_CHARS)} chars.)` : ''}`,
+    isError: false,
+  }
+}
+
+/** Reject binary files before streaming; a NUL in the first 8 KiB is enough. */
+async function assertTextFile(absolute: string, display: string): Promise<void> {
+  const handle = await open(absolute, 'r').catch(error => {
+    throw new RuntimeError('TOOL', `cannot read ${display}: ${errorMessage(error)}`)
   })
-  if (text.includes('\u0000')) throw new RuntimeError('TOOL', `${path} looks binary`)
-  const lines = text.split('\n')
-  const picked = lines.slice(offset - 1, offset - 1 + limit)
-  const rendered = picked
-    .map((line, index) => {
-      const clipped = line.length > READ_MAX_LINE_CHARS ? `${line.slice(0, READ_MAX_LINE_CHARS)}…` : line
-      return `${String(offset + index).padStart(5, ' ')}\t${clipped}`
-    })
-    .join('\n')
-  const capped = rendered.length > READ_MAX_BYTES
-    ? `${rendered.slice(0, READ_MAX_BYTES)}\n… (truncated at ${String(READ_MAX_BYTES)} bytes)`
-    : rendered
-  const tail = offset - 1 + picked.length < lines.length ? `\n… (${String(lines.length - offset + 1 - picked.length)} more lines)` : ''
-  return { content: `${capped}${tail}`, isError: false }
+  try {
+    const sample = Buffer.alloc(8 * 1024)
+    const { bytesRead } = await handle.read(sample, 0, sample.length, 0)
+    if (sample.subarray(0, bytesRead).includes(0)) throw new RuntimeError('TOOL', `${display} looks binary`)
+  } finally {
+    await handle.close()
+  }
 }
 
 async function writeTool(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolExecution> {
@@ -254,6 +330,44 @@ async function editTool(args: Record<string, unknown>, ctx: ToolContext): Promis
   return { content: `Edited ${path} (${String(replaceAll ? occurrences : 1)} replacement${occurrences === 1 ? '' : 's'})`, isError: false }
 }
 
+async function todoTool(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolExecution> {
+  const items = parseTodoItems(args['todos'])
+  if (ctx.todos === undefined) throw new RuntimeError('TOOL', 'todo store is unavailable in this mode')
+  await ctx.todos.replace(items)
+  const done = items.filter(item => item.status === 'completed').length
+  return { content: `Updated ${String(items.length)} tasks (${String(done)} completed).`, isError: false }
+}
+
+function parseTodoItems(raw: unknown): TodoItem[] {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > TODO_MAX_ITEMS) {
+    throw new RuntimeError('TOOL', `todos must be an array with 1-${String(TODO_MAX_ITEMS)} items`)
+  }
+  const items: TodoItem[] = []
+  const contents = new Set<string>()
+  for (const value of raw) {
+    const item = parseTodoItem(value)
+    if (contents.has(item.content)) throw new RuntimeError('TOOL', `duplicate todo content: ${item.content}`)
+    contents.add(item.content)
+    items.push(item)
+  }
+  if (items.filter(item => item.status === 'in_progress').length > 1) {
+    throw new RuntimeError('TOOL', 'at most one todo may be in_progress')
+  }
+  return items
+}
+
+function parseTodoItem(value: unknown): TodoItem {
+  if (value === null || typeof value !== 'object') throw new RuntimeError('TOOL', 'each todo must be an object')
+  const row = value as Record<string, unknown>
+  const content = typeof row['content'] === 'string' ? row['content'].trim() : ''
+  if (content === '') throw new RuntimeError('TOOL', 'todo content must be a non-empty string')
+  const status = row['status']
+  if (status !== 'pending' && status !== 'in_progress' && status !== 'completed') {
+    throw new RuntimeError('TOOL', `todo status must be pending|in_progress|completed; got ${String(status)}`)
+  }
+  return { content, status }
+}
+
 async function bashTool(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolExecution> {
   const command = stringArg(args, 'command')
   const timeout = integerArg(args, 'timeout', BASH_DEFAULT_TIMEOUT_MS, 1, BASH_MAX_TIMEOUT_MS)
@@ -262,33 +376,52 @@ async function bashTool(args: Record<string, unknown>, ctx: ToolContext): Promis
     const child = spawn(shell.file, [...shell.args, command], { cwd: ctx.cwd, windowsHide: true })
     let stdout = ''
     let stderr = ''
-    let killed = false
+    let captured = 0
+    let timedOut = false
+    let aborted = false
+    let settled = false
+    const finish = (code: number | null): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      ctx.signal?.removeEventListener('abort', onAbort)
+      const output = [stdout.trimEnd(), stderr.trimEnd()].filter(Boolean).join('\n')
+      const reason = timedOut
+        ? `[timed out after ${String(timeout)} ms]`
+        : aborted
+          ? '[canceled]'
+          : `[exit code: ${String(code ?? 'null')}]`
+      resolvePromise({ content: `${output}\n${reason}`.trim(), isError: timedOut || aborted || code !== 0 })
+    }
+    const append = (chunk: Buffer): string => {
+      if (captured >= BASH_MAX_OUTPUT_BYTES) return ''
+      const room = BASH_MAX_OUTPUT_BYTES - captured
+      const kept = chunk.length <= room ? chunk : chunk.subarray(0, room)
+      captured += kept.length
+      return kept.toString('utf8')
+    }
+    const onAbort = (): void => {
+      aborted = true
+      child.kill('SIGKILL')
+    }
     const timer = setTimeout(() => {
-      killed = true
+      timedOut = true
       child.kill('SIGKILL')
     }, timeout)
-    child.stdout.on('data', (data: Buffer) => {
-      if (stdout.length < BASH_MAX_OUTPUT_BYTES) stdout += data.toString()
-    })
-    child.stderr.on('data', (data: Buffer) => {
-      if (stderr.length < BASH_MAX_OUTPUT_BYTES) stderr += data.toString()
-    })
+
+    if (ctx.signal?.aborted === true) onAbort()
+    else ctx.signal?.addEventListener('abort', onAbort, { once: true })
+
+    child.stdout.on('data', (data: Buffer) => { stdout += append(data) })
+    child.stderr.on('data', (data: Buffer) => { stderr += append(data) })
     child.on('error', error => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
+      ctx.signal?.removeEventListener('abort', onAbort)
       reject(new RuntimeError('TOOL', `cannot start command: ${error.message}`, error))
     })
-    child.on('close', code => {
-      clearTimeout(timer)
-      if (killed) {
-        reject(new RuntimeError('TIMEOUT', `command exceeded ${String(timeout)} ms`))
-        return
-      }
-      const output = [stdout.trimEnd(), stderr.trimEnd()].filter(Boolean).join('\n')
-      const capped = output.length > BASH_MAX_OUTPUT_BYTES
-        ? `${output.slice(0, BASH_MAX_OUTPUT_BYTES)}\n… (truncated)`
-        : output
-      resolvePromise({ content: `exit ${String(code)}\n${capped}`, isError: code !== 0 })
-    })
+    child.on('close', code => { finish(code) })
   })
 }
 
