@@ -344,6 +344,8 @@ node --test test/integration/
 | 资源视图注册/派发 | `test/unit/desktop-viewer.test.mjs` | unit | priority→detect→exts→兜底、重复 id、disposer |
 | Viewer IPC 契约 | `test/unit/desktop-viewer-contract.test.mjs` | unit | 通道唯一、绝对路径/../NUL/超长拒绝 |
 | Viewer 读路径 | `test/unit/desktop-viewer-io.test.mjs` | unit | realpath 钉根、文本/二进制/图片分支 |
+| 桌面 CLI 白名单 | `test/unit/desktop-cli-allowlist.test.mjs` | unit | 扫 `main.mjs` 全部字面量 `cli.run` 必须放行、`settings show --json` 必在表内、prompt 走可空校验（回归 2026-12-06 设置页空白的白名单漏登记） |
+| 提示图片可空 | `test/unit/desktop-viewer-contract.test.mjs` | unit | `undefined`/`[]` 合法、非空数组仍逐项校验、空字符串拒绝（回归 2026-12-06 发送失败的 `attachment paths must not be empty`） |
 
 ## P25 记忆与跨会话（0.5.0）
 
