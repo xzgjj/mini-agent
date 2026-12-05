@@ -20,11 +20,11 @@
 
 参考多种agent功能设计，满足对话和项目进行，终端与tui两种形式，但模型设计循环 编排等等深度内容还需要打磨；终端功能和成熟agent还有差距；
 
-- **开箱即用**：内置 `read` / `write` / `edit` / `bash`，外加 `web_search` / `web_fetch`；所有路径锁在工作目录内，越界 `..` 直接拒绝，文件读写有行数与字节上限。
+- **开箱即用**：内置 `read` / `write` / `edit` / `todo_write` / `bash`，外加 `web_search` / `web_fetch`；所有路径锁在工作目录内，越界 `..` 直接拒绝，`read` 单次最多 51,200 字节、2,000 行、每行 2,000 字符。
 - **联网默认开启**：搜索走 DeepSeek 原生 Anthropic Messages（多查询并行、按 URL 去重合并），抓取走本地 HTTP（拒绝私网/回环、逐跳校验重定向）；外部内容一律标注为不可信并要求引用来源。
 - **工具源可扩展（tool source）**：MCP stdio 服务与命名 CLI 工具在 `config.json` 注册，模型侧名字为 `mcp__<server>__<tool>` 与 `cli__<name>`；CLI 参数按 argv 传递、不经 shell，坏掉的 MCP 服务降级而不拖垮会话。
-- **回合可靠**：1 200 000 ms 看门狗、工具失败以 tool 结果回填、同名同参连续第 5 次熔断、单回合 64 步上限；中途中断会补齐孤儿 tool_call 并落一行 `turn-error`，下一轮不会撞 provider 的 400。
-- **长会话可压缩（compaction）**：按 CJK/ASCII 估算 token，接近窗口 90% 自动摘要，也可 `/compact` 手动触发；摘要作为检查点（checkpoint）写入会话日志，恢复时按“摘要 + 检查点之后的消息”重建上下文。
+- **回合可靠**：1 200 000 ms 看门狗、工具失败以 tool 结果回填、精确重复第 3/5 次只提醒、第 8 次同结果/副作用才熔断、单回合 64 步上限；中断时区分 `TOOL_OUTCOME_UNKNOWN` 与 `TOOL_NOT_STARTED` 并补齐孤儿 tool_call，下一轮不会撞 provider 的 400。
+- **长会话可压缩（compaction）**：按 CJK/ASCII 估算 token，达到窗口 80% 先无模型修剪超大工具结果，仍超阈值才生成结构化摘要并保留最近 16% 尾部；摘要作为检查点写入会话日志，恢复时按“摘要 + 保留尾部 + 检查点之后的消息”重建上下文。
 - **终端体验（TUI）**：全屏界面、状态栏、`@` 文件补全、`/` 命令面板、逐次审批卡片；回答按 ANSI Markdown 渲染，标题/列表/表格/代码块不再吐原文，折行按显示宽度计算（CJK 记 2 列）。
 
 
@@ -203,7 +203,7 @@ TUI 与桌面端共用同一套输入规则：行首或空白后输入 `@` 打�
 联网搜索默认开启 `web_search` / `web_fetch`：搜索走 DeepSeek 原生 Anthropic Messages
 （`DEEPSEEK_SEARCH_BASE_URL`，默认 `https://api.deepseek.com/anthropic/v1`；模型
 `DSH_MIN_SEARCH_MODEL`，默认 `deepseek-v4-flash`），`web_fetch` 拒绝私网/回环并逐跳校验重定向。
-回合循环上限 64 步；同名同参数工具连续第 5 次中止并回填 `ERROR LOOP`。
+回合循环上限 64 步；精确重复调用第 3/5 次注入提醒，第 8 次同结果只读或副作用调用中止并回填 `ERROR LOOP`。
 `dsh-min tools` 查看各源健康状态。
 
 
@@ -220,7 +220,7 @@ MCP（首版 stdio）与命名 CLI 工具都在 `config.json` 配置，模型侧
 
 CLI 工具参数按 argv 传递、不经过 shell；未标记 `readOnly` 的 CLI/MCP 工具在非 `allow` 模式需要审批。
 
-更多数值（read 2000 行 / 2000 字符 / 50 KiB、bash 120 s 默认、600 s 上限、50 KiB 输出）在 `docs/SPEC-P1.md` 的配置表逐项标注来源。
+更多数值（read 2,000 行 / 2,000 字符 / 51,200 字节、bash 120 s 默认 / 600 s 上限 / 4 MiB 捕获、spill 12,500 估算 token、压缩 80% / 16%）在 `docs/SPEC-P20.md` 与 `docs/CLI.md` 的机制表逐项标注来源。
 
 
 
@@ -242,8 +242,11 @@ src/runtime/                     # Agent 内核（不 import cli/tui/settings/mc
   event-pipe.ts                  #   帧拦截阶段（脱敏等横切关注点的统一入口）
   provider.ts / sse.ts           #   OpenAI 兼容流式 provider 与 SSE 解析
   tool-runtime.ts                #   统一工具面：按权限投影；外部源由调用方注入
-  tools.ts / permissions.ts      #   read/write/edit/bash/exit_plan_mode；审批矩阵（纯函数）
-  compact.ts / checkpoint.ts     #   上下文压缩、摘要检查点与恢复视图
+  tools.ts / permissions.ts      #   read/write/edit/todo_write/bash/exit_plan_mode；审批矩阵（纯函数）
+  approval.ts / repeat-guard.ts  #   审批 signal 竞速；3/5 提醒与 8 次熔断
+  spill.ts / spill-local.ts      #   工具结果落盘策略与本地私有目录
+  prune.ts / compact.ts          #   无模型修剪、结构化摘要与尾部保留
+  checkpoint.ts                  #   摘要检查点恢复视图（含 retained 尾部）
   repository.ts / store.ts       #   会话仓储接口；JSONL 实现（追加式、撕裂末行容忍）
   transcript.ts                  #   孤儿 tool_call 收尾与回合不变量
   system-prompt.ts / limits.ts   #   共用系统提示；看门狗与输出上限（contract 反向 re-export）

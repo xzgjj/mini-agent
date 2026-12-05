@@ -68,7 +68,18 @@
 
 回合账本：每回合结束会向会话 JSONL 追加一行 `{"type":"turn-stats","stats":{...}}`（轮次、步、工具、四桶 usage、计时）。`sessions show` 保持纯文本；需要账本的程序走 RPC：`initialize` / `session.load` / `session.trace` 都返回 `turns`，流式期间还会收到 `turn-stats` 事件（步结束为部分快照 `final:false`，回合结束为终稿）。没有 usage 的回合如实留空，不估算。
 
-## 2.1 RPC 协议（桌面端契约）
+### 2.1 工具输出、压缩与任务表
+
+| 机制 | 行为 | 限制/入口 |
+| --- | --- | --- |
+| `read` | 流式逐行读取，带行号与续读提示 | 单次最多 51,200 字节、2,000 行、每行 2,000 字符；前 8 KiB 含 NUL 视为二进制 |
+| `bash` | 捕获 stdout/stderr，末尾标记退出码 | 默认超时 120 s、最大 600 s；捕获上限 4 MiB；超时/取消保留已产生的部分输出，标记 `[timed out after N ms]` / `[canceled]`；成功或失败都以 `[exit code: N]` 结尾 |
+| spill | 工具结果超过 12,500 估算 token 时落盘，只把首尾预览写回转录 | 存在 `$DSH_MIN_HOME/spill/session-<hash>/`；`read` 与错误结果豁免；通知含完整路径，可用 `read`/`bash grep` 取回；保存失败保留原文 |
+| 压缩 | 上下文达到 80% 先修剪超大工具结果；仍不够才让模型生成结构化摘要 | 摘要保留最近 16% 窗口的逐字尾部；摘要不缩小则拒绝；溢出只压缩重试一次；手动 `compact` 允许极小历史 |
+| `todo_write` | 整表替换会话任务列表，最多 50 条、内容去重、最多一个 `in_progress` | 持久化到会话 JSONL 的 `todo` 行；成功后发 `todo-updated`；不弹审批（只改会话状态） |
+| 重复调用 | 同签名同参数第 3/5 次注入建议提醒 | 第 8 次：只读且结果相同 → 回填 `ERROR LOOP` 并中止；副作用工具 → 第 8 次不执行并中止 |
+
+### 2.2 RPC 协议（桌面端契约）
 
 一行一个 JSON，请求与响应按 `id` 配对，事件不带 `id`。
 
@@ -78,7 +89,7 @@
 
 | 方法 | 参数 | 返回 | 说明 |
 | --- | --- | --- | --- |
-| `initialize` | `permission?`、`session?`、`newSession?` | 版本/模型/权限/会话/消息/工具名 | 必须先调用，否则其余方法回 `CONFIG` |
+| `initialize` | `permission?`、`session?`、`newSession?` | 版本/模型/权限/会话/消息/工具名/`todos` | 必须先调用，否则其余方法回 `CONFIG` |
 | `ping` | — | `{pong:true}` | 存活探测 |
 | `prompt` | `message` | 回合结束后 `{text,steps,toolCalls,usage}` | 立即受理，过程走事件；在飞时回 `BUSY` |
 | `cancel` | — | `{canceled:boolean}` | 取消在飞回合并清空挂起审批 |
@@ -104,6 +115,10 @@
 | `turn-stats` | 部分快照 `final:false` 与终稿 |
 | `turn-end` / `turn-error` | 文本、步数、工具数 / 错误码与消息 |
 | `permission-request` / `plan-request` | `requestId`，用 `permission` 方法回答 |
+| `permission-canceled` | 回合结束/取消时关闭仍打开的审批卡，带 `requestId` |
+| `loop-reminder` | 3/5 次精确重复调用的建议提醒，带 `level`/`tool`/`count`/`text` |
+| `todo-updated` | `todo_write` 成功后的整张任务表，带 `todos[]` |
+| `compaction-error` | 自动压缩失败但回合继续，带错误码与消息 |
 | `permission-changed` / `session` / `config` / `compacting` | 状态广播 |
 
 横切：所有帧在离开进程前过一遍 `runtime/event-pipe.ts` 的阶段链，RPC 默认装 `redactSecrets()`（`sk-*`、`Bearer` 在文本、工具参数、工具输出与 `done` 结果里替换为 `[REDACTED]`）。脱敏只作用于展示帧，转录与返回值仍是原文。
@@ -112,7 +127,7 @@
 
 优先级（低 → 高）：内置默认 → `$DSH_MIN_HOME/config.json` → 环境变量 → 命令行 flag。
 
-`$DSH_MIN_HOME` 默认 `~/.dsh-min`；`config.json` 由 `writeAtomic` 写入（temp + rename，0600），首次写入自动建目录。
+`$DSH_MIN_HOME` 默认 `~/.dsh-min`；`config.json` 由 `writeAtomic` 写入（temp + rename，0600），首次写入自动建目录。工具结果 spill 固定在 `$DSH_MIN_HOME/spill`，会话删除时同步删除对应 `session-<hash>` 目录，启动时清理 30 天前的文件；它不受 `config.json` 控制，也不进入模型可写工作区。
 
 ```json
 {
@@ -174,7 +189,9 @@
 
 ## 7 退出码
 
-`0` 成功 · `2` 用法/配置 · `3` UNAVAILABLE · `4` BUSY · `5` 空回复 · `6` 取消 · `7` 超时 · `8` 协议 · `9` PROVIDER/AUTH/内部 · `10` 提问失败。
+`0` 成功 · `2` 用法/配置 · `3` UNAVAILABLE · `4` BUSY · `5` 空回复 · `6` 取消 · `7` 超时 · `8` 协议 · `9` PROVIDER/AUTH/CONTEXT/TOOL/内部 · `10` 提问失败。
+
+`TOOL_OUTCOME_UNKNOWN`（已派发但结果未知）与 `TOOL_NOT_STARTED`（未派发）都映射 `9`；它们的区别只在错误码与回填文案，不会改变进程退出码。RPC 客户端应把两者当作可重试性不同的错误：前者仅在只读/幂等时才可安全重试。
 
 ## 8 可复制示例
 
@@ -188,6 +205,11 @@ dsh-min contract --json
 dsh-min -p "解释这个仓库的构建流程"
 dsh-min -m deepseek/deepseek-v4-pro --permission acceptEdits
 dsh-min -s 1a2b --save
+
+# 大输出与任务表（模型可在回合内自动调用）
+dsh-min -p "跑完整测试并把超过 1 万行的输出摘要给我" --permission allow
+# spill 文件落在 $DSH_MIN_HOME/spill/session-<hash>/，通知里会给出完整路径
+dsh-min -p "读取刚才那个 spill 文件的前 40 行，然后用 todo_write 列出剩余步骤"
 
 # 模型与上下文
 dsh-min model list

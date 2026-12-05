@@ -14,11 +14,11 @@ For multi-turn work it is still weak at driving large projects; the details and 
 
 It follows the feature design of several agents and covers chat and project work in both terminal and TUI form; the model loop, orchestration and other deep parts still need work, and the terminal experience still trails mature agents.
 
-- **Works out of the box**: built-in `read` / `write` / `edit` / `bash`, plus `web_search` / `web_fetch`; every path is locked to the workspace, escaping `..` is rejected outright, and file reads and writes have line and byte caps.
+- **Works out of the box**: built-in `read` / `write` / `edit` / `todo_write` / `bash`, plus `web_search` / `web_fetch`; every path is locked to the workspace, escaping `..` is rejected outright, and `read` is capped at 51,200 bytes, 2,000 lines and 2,000 chars per line.
 - **Web access on by default**: search goes through DeepSeek's native Anthropic Messages (queries run in parallel, results are merged and de-duplicated by URL); fetch uses local HTTP (refuses private and loopback addresses, re-validates every redirect hop); external content is always marked untrusted and the model is told to cite its sources.
 - **Extensible tool sources**: MCP stdio servers and named CLI tools are declared in `config.json` and exposed to the model as `mcp__<server>__<tool>` and `cli__<name>`; CLI arguments are passed as argv and never through a shell, and a broken MCP server degrades instead of taking the session down.
-- **Reliable turns**: a 1,200,000 ms watchdog, tool failures returned as tool results, identical calls with identical arguments aborted on the 5th repeat, and a 64-step cap per turn; an interrupted turn fills in orphaned tool calls and writes a `turn-error` line, so the next request never hits the provider's 400.
-- **Compactable long sessions**: token counts are estimated from CJK/ASCII, auto-summarized near 90% of the window, or triggered manually with `/compact`; the summary is stored as a checkpoint in the session log, and resume rebuilds “summary + messages after the checkpoint”.
+- **Reliable turns**: a 1,200,000 ms watchdog, tool failures returned as tool results, reminders on the 3rd/5th exact repeat, a hard stop only on the 8th identical call with the same result (or an 8th side-effecting call), and a 64-step cap per turn; an interrupted turn distinguishes `TOOL_OUTCOME_UNKNOWN` from `TOOL_NOT_STARTED` and fills in orphaned tool calls, so the next request never hits the provider's 400.
+- **Compactable long sessions**: token counts are estimated from CJK/ASCII; at 80% of the window oversized tool results are pruned without the model, and only then is a structured summary generated with the most recent 16% kept verbatim; the summary is stored as a checkpoint and resume rebuilds “summary + retained tail + messages after the checkpoint”.
 - **Terminal experience (TUI)**: full-screen UI, status bar, `@` file completion, `/` command palette, per-call approval cards; answers render as ANSI Markdown, so headings, lists, tables and code blocks no longer show raw source, and wrapping follows display width (CJK counts as 2 columns).
 
 ## Install
@@ -178,7 +178,7 @@ TUI and desktop share the same input rules: type `@` at line start or after whit
 Web search is on by default through `web_search` / `web_fetch`: search uses DeepSeek's native Anthropic Messages
 (`DEEPSEEK_SEARCH_BASE_URL`, default `https://api.deepseek.com/anthropic/v1`; model
 `DSH_MIN_SEARCH_MODEL`, default `deepseek-v4-flash`), and `web_fetch` refuses private and loopback targets and re-validates every redirect.
-The turn loop is capped at 64 steps; an identical tool call with identical arguments is aborted on the 5th repeat and answered with `ERROR LOOP`.
+The turn loop is capped at 64 steps; the 3rd/5th exact repeat injects a reminder, and the 8th identical read-only call with the same result (or the 8th side-effecting call) is aborted with `ERROR LOOP`.
 Run `dsh-min tools` to see the health of each source.
 
 MCP (stdio in the first version) and named CLI tools are configured in `config.json` and exposed to the model as
@@ -193,7 +193,7 @@ MCP (stdio in the first version) and named CLI tools are configured in `config.j
 
 CLI tool arguments are passed as argv and never through a shell; CLI/MCP tools not marked `readOnly` need approval outside `allow` mode.
 
-More numbers (read 2000 lines / 2000 chars / 50 KiB, bash 120 s default, 600 s ceiling, 50 KiB output) are listed with their sources in the config table in `docs/SPEC-P1.md`.
+More numbers (read 2,000 lines / 2,000 chars / 51,200 bytes, bash 120 s default / 600 s ceiling / 4 MiB capture, 12,500 estimated tokens before spill, compaction at 80% with a 16% tail) are listed with their sources in `docs/SPEC-P20.md` and the mechanism table in `docs/CLI.md`.
 
 ## Architecture
 
@@ -213,8 +213,11 @@ src/runtime/                     # agent core (never imports cli/tui/settings/mc
   event-pipe.ts                  #   frame interception stages (one seam for masking and other cross-cutting work)
   provider.ts / sse.ts           #   OpenAI-compatible streaming provider and SSE parsing
   tool-runtime.ts                #   unified tool surface projected per permission; external sources injected
-  tools.ts / permissions.ts      #   read/write/edit/bash/exit_plan_mode; approval matrix (pure functions)
-  compact.ts / checkpoint.ts     #   context compaction, summary checkpoints and the resume view
+  tools.ts / permissions.ts      #   read/write/edit/todo_write/bash/exit_plan_mode; approval matrix (pure functions)
+  approval.ts / repeat-guard.ts  #   approval signal race; 3/5 reminders and the 8th-call stop
+  spill.ts / spill-local.ts      #   tool-result spill policy and private local store
+  prune.ts / compact.ts          #   model-free pruning, structured summaries and tail retention
+  checkpoint.ts                  #   resume view over summary checkpoints (including the retained tail)
   repository.ts / store.ts       #   session repository port; append-only JSONL implementation
   transcript.ts                  #   orphaned tool_call repair and turn invariants
   system-prompt.ts / limits.ts   #   shared system prompt; watchdog and output ceiling (contract re-exports limits)

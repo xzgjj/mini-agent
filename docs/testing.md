@@ -136,7 +136,7 @@ node --test test/integration/
 | 能力 | 测试文件 | 层级 | 抓什么 |
 | --- | --- | --- | --- |
 | 转录不变量 | `test/unit/transcript.test.ts` | unit | 未回填 tool_call 补 ERROR、顺序与 id 一致、部分回填只补缺、幂等、`toolCalls: null` 清理 |
-| 回合中断不悬空 | `test/unit/runtime-loop.test.ts` | unit | 事件回调抛错后补齐全部 tool 消息；`toolCalls: null` 按纯文本收尾；重复调用第 5 次仍先回填再中止 |
+| 回合中断不悬空 | `test/unit/runtime-loop.test.ts` | unit | 事件回调抛错后补齐全部 tool 消息；`toolCalls: null` 按纯文本收尾；重复调用第 8 次先回填再中止 |
 | Provider 空值 | `test/integration/provider-http.test.ts` | integration | 历史 `toolCalls: null` 不发 `tool_calls`、不抛 null.length |
 | 失败回合落盘 | `test/integration/rpc-chat.test.ts` | integration | 中途 500 后会话含 `turn-error`、下一轮历史无悬空 tool_call 且能继续；`permission.set` 写入 `config.json` |
 | 失败回合存储 | `test/unit/runtime-store.test.ts` | unit | `appendError` 追加后重放仍只返回 message |
@@ -301,3 +301,21 @@ node --test test/integration/
 | 三处清单一致 | `test/unit/version.test.ts` | unit | `VERSION` == `package.json` == `package-lock.json`（含 `packages['']`）== `desktop/package.json` == `desktop/package-lock.json` |
 | 无版本副本 | 同上 | unit | MCP 握手、HTTP user-agent、桥契约不写死 `x.y.z`，一律读 `runtime/version.ts` |
 | 产物自检 | `scripts/build.mjs` | build | `dist` 的 `version` 输出必须等于清单版本，`help` 必须能加载整条 CLI 链 |
+
+## P22 机制加固（P20-1..P20-11，0.5.0）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 审批与取消竞速 | `test/unit/runtime-approval.test.ts`、`test/unit/runtime-tools.test.ts` | unit | 已中止不发起回调、等待中 abort、迟到批准不落文件 |
+| RPC 取消清卡 | `test/integration/rpc-chat.test.ts` | integration | 审批卡等待中 cancel → 关闭卡片、下一 prompt 不被 BUSY 拒绝 |
+| 工具结果 spill | `test/unit/spill.test.ts` | unit | 预算内/错误/read 不落盘、通知与头尾预览、保存失败保留原文 |
+| spill 生命周期 | `test/unit/spill.test.ts`、`test/unit/runtime-store.test.ts` | unit | 会话目录、私有文件名、删除会话、30 天清理、`cleanupDays=0` |
+| 重复调用护栏 | `test/unit/repeat-guard.test.ts`、`test/unit/runtime-loop.test.ts` | unit | 键序规范化、3/5 提醒、8 次同结果只读/副作用不执行、换签名重置 |
+| 未决调用分级 | `test/unit/transcript.test.ts` | unit | `TOOL_OUTCOME_UNKNOWN` / `TOOL_NOT_STARTED` 分流、已回填不重复 |
+| 无模型修剪 | `test/unit/prune.test.ts` | unit | 阈值、头尾保留、标记、码点切片、不改源数组 |
+| 结构化压缩 | `test/unit/compact.test.ts`、`test/unit/runtime-turn.test.ts` | unit | 80% 阈值、16% 尾部、空尾部、摘要模板、溢出只重试一次 |
+| 工具级提示 | `test/unit/system-prompt.test.ts` | unit | 普通/计划模式工具清单、bash 退出码、完成证据、计划建议 |
+| 审批三态契约 | `test/contract/tool-approval-parity.test.ts` | contract | plan/deny 拒绝且不弹卡、ask 批准/拒绝、acceptEdits 差异、未知工具与 todo_write |
+| read 流式/字节 | `test/unit/runtime-tools.test.ts` | unit | 字节上限与续读提示、二进制拒绝、`readRoots`、行号 |
+| bash 部分输出 | `test/unit/runtime-tools.test.ts` | unit | 超时保留已输出、`[exit code: N]`、取消/超时错误位 |
+| todo 状态 | `test/unit/repeat-guard.test.ts`、`test/unit/runtime-turn.test.ts`、`test/unit/runtime-store.test.ts` | unit | 整表校验、`todo-updated` 事件、回合加载、JSONL 往返与删除 |
