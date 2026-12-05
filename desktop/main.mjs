@@ -162,8 +162,20 @@ async function runSmoke() {
       await win.webContents.executeJavaScript(`document.getElementById('open-provider').click()`)
       await delay(400)
     }
+    await captureSettingsSmoke()
   }
   await finishSmoke()
+}
+
+/** Screenshot while the drawer/modal is actually on screen (finish-time is too late). */
+async function captureSettingsSmoke() {
+  const target = process.env.DESKTOP_SMOKE_SHOT_SETTINGS
+  if (target === undefined || target === '' || win === null) return
+  win.showInactive()
+  await delay(400)
+  const image = await win.webContents.capturePage()
+  await mkdir(dirname(target), { recursive: true })
+  await writeFile(target, image.toPNG())
 }
 
 function delay(ms) {
