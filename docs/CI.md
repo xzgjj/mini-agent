@@ -22,8 +22,15 @@
 | 契约 | `cli contract --json` | 8 错误码 / 11 事件闭集合 |
 | 提问契约 | `scripts/questions-gate.mjs` | 9 码 + schema 固定 |
 | 文档策略 | `node scripts/docs-policy.mjs` | docs 追踪边界 |
+| 分层方向 | `node scripts/ci/check-import-boundaries.mjs` | 越层 import（白名单见 `ci-config.importBoundaries`） |
+| TS 复杂度 | `node scripts/ci/check-complexity-ts.mjs` | 新函数 > 10；已登记基线只降不升；陈旧条目必须收紧 |
 | 打包冒烟 | `npm pack --dry-run --json` + `bin/dsh-min.mjs help` | 发布产物含 bin、入口可执行 |
 | 总闸门 | `scripts/ci.mjs` | 以上顺序执行，首错即停 |
+
+两道新闸门都读 `ci-config.json`，不复制阈值：
+
+- **分层**：`runtime` 只能 import `runtime`；`tui` 不能 import `cli`。想越层先在配置里讨论，不在代码里绕。
+- **复杂度**：`eslint` 的 `complexity` 规则读不到 `.ts`（没有 TS parser），所以用已安装的 `typescript` 编译器 API 直接算分支数。超阈值的函数登记在 `scripts/ci/complexity-baseline.json`（51 条历史欠账），`npm run complexity:update` 只能收紧、拒绝放宽；显式 `--allow-regression` 才可动，且须在 PR 说明理由。
 
 ## 3 分支与提交
 

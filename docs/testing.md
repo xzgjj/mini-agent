@@ -256,3 +256,16 @@ node --test test/integration/
 | 转录不变量 | `test/unit/transcript.test.ts` | unit | 尾部/中段悬空 tool_call、孤儿 tool 消息、就地修复、幂等 |
 | 三编排器共用 | `test/integration/rpc-chat.test.ts`、`test/e2e/cli-modes.test.ts` | integration / e2e | RPC 流式与落盘、print 退出码、压缩后统计仍成对 |
 
+## P17 模块边界守卫、TS 复杂度与公共面拆分（P1）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 分层判定 | `test/unit/ci-import-boundaries.test.mjs` | unit | 目录归层、runtime→settings/mcp/cli 违规、re-export 与动态 import 同样受检、node: 与同层放行 |
+| 复杂度口径 | `test/unit/ci-complexity.test.mjs` | unit | 分支计数（if/for/case/catch/三元/&&/\\|\\|/??）、嵌套函数独立计分、类方法键稳定 |
+| 基线棘轮 | 同上 | unit | 未登记超标=违规、上升=违规、下降/消失=陈旧、`--update` 拒绝放宽 |
+| 工具装配端口 | `test/unit/tool-wiring.test.ts` | unit | `CliToolSpec` 与 `settings.CliToolConfig` 双向可赋值、内核只收 `ToolSource`、CLI 源真实执行 |
+| 公共面 | `npm run unused`（knip，`src/legacy.ts` 作为入口） | ci | `index.ts` 只导出 runtime；Harness 桥不被新代码引用 |
+| 真实分层 | `npm run check:imports` | ci | 全仓 `src/` 无越层 import |
+| 真实复杂度 | `npm run check:complexity` | ci | 873 个函数，51 条历史基线只降不升 |
+
+

@@ -57,7 +57,33 @@
   },
   "codeQuality": {
     "eslintComplexityMax": 10,
+    "functionComplexityMax": 10,
     "typecheck": "tsc --noEmit",
     "unusedCode": "knip"
+  },
+  "importBoundaries": {
+    "$comment": "分层唯一事实来源：白名单只许 import 自己与更下层。runtime 是内核，只能 import 自己；cli 是组合根，可 import 全部业务层；root 是公共面（src/*.ts），不设限。越界先在这里讨论，不在代码里绕。",
+    "watch": ["src"],
+    "layers": [
+      { "name": "runtime", "dir": "src/runtime" },
+      { "name": "settings", "dir": "src/settings" },
+      { "name": "web", "dir": "src/web" },
+      { "name": "mcp", "dir": "src/mcp" },
+      { "name": "tui", "dir": "src/tui" },
+      { "name": "cli", "dir": "src/cli" }
+    ],
+    "allow": {
+      "runtime": ["runtime"],
+      "settings": ["runtime", "settings"],
+      "web": ["runtime", "settings", "web"],
+      "mcp": ["runtime", "settings", "mcp"],
+      "tui": ["runtime", "settings", "tui"],
+      "cli": ["runtime", "settings", "web", "mcp", "tui", "cli", "root"],
+      "root": ["runtime", "settings", "web", "mcp", "tui", "cli", "root"]
+    }
+  },
+  "complexityBudget": {
+    "$comment": "TS 复杂度闸门：超过 functionComplexityMax 的函数必须登记在 complexity-baseline.json，且只降不升；基线条目变低或消失即视为陈旧，必须收紧（见 check-complexity-ts.mjs）。",
+    "baseline": "scripts/ci/complexity-baseline.json"
   }
 }

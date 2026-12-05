@@ -66,4 +66,31 @@ describe("CI 契约：eslint 复杂度阈值与配置声明一致", () => {
     expect(m, "eslint.config.mjs 缺少 complexity 规则").toBeTruthy();
     expect(Number(m[1])).toBe(config.codeQuality.eslintComplexityMax);
   });
+
+  it("TS 复杂度闸门不得比 eslint 更宽（同一口径）", () => {
+    expect(config.codeQuality.functionComplexityMax).toBeGreaterThan(0);
+    expect(config.codeQuality.functionComplexityMax).toBeLessThanOrEqual(config.codeQuality.eslintComplexityMax);
+  });
+
+  it("复杂度基线阈值与配置一致（避免基线自带更宽的门槛）", () => {
+    const baseline = JSON.parse(readFileSync(path.join(ROOT, config.complexityBudget.baseline), "utf8"));
+    expect(baseline.threshold).toBe(config.codeQuality.functionComplexityMax);
+    expect(Object.keys(baseline.entries).length).toBeGreaterThan(0);
+  });
+});
+
+describe("CI 契约：分层白名单只严不松", () => {
+  it("runtime 只能 import runtime（内核不依赖外围）", () => {
+    expect(config.importBoundaries.allow.runtime).toEqual(["runtime"]);
+  });
+
+  it("tui 不得 import cli（视图不依赖进程入口）", () => {
+    expect(config.importBoundaries.allow.tui).not.toContain("cli");
+  });
+
+  it("每个已登记层都有白名单，未登记的层无法绕过检查", () => {
+    for (const layer of config.importBoundaries.layers) {
+      expect(config.importBoundaries.allow[layer.name], `缺少 ${layer.name} 白名单`).toBeTruthy();
+    }
+  });
 });
