@@ -699,7 +699,7 @@ async function executeSlash(command) {
   else if (name === '/compact') await compact(rest)
   else if (name === '/trace') showView(traceVisible ? 'chat' : 'trace')
   else if (name === '/tools') await showTools()
-  else if (name === '/exit') await api.window.close()
+  else if (name === '/exit') await api.app.quit()
   else toast(`未知命令：${name}`, true)
 }
 

@@ -52,6 +52,7 @@ export const CHANNELS = Object.freeze({
   appSetModel: 'desktop:app:model',
   appTheme: 'desktop:app:theme',
   appTrace: 'desktop:app:trace',
+  appQuit: 'desktop:app:quit',
   windowMinimize: 'desktop:window:minimize',
   windowToggle: 'desktop:window:toggle',
   windowClose: 'desktop:window:close'

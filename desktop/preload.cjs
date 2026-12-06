@@ -50,6 +50,7 @@ const CHANNELS = Object.freeze({
   appSetModel: 'desktop:app:model',
   appTheme: 'desktop:app:theme',
   appTrace: 'desktop:app:trace',
+  appQuit: 'desktop:app:quit',
   windowMinimize: 'desktop:window:minimize',
   windowToggle: 'desktop:window:toggle',
   windowClose: 'desktop:window:close'
@@ -100,6 +101,8 @@ contextBridge.exposeInMainWorld('miniAgent', {
     workspace: () => ipcRenderer.invoke(CHANNELS.appWorkspace),
     setModel: value => ipcRenderer.invoke(CHANNELS.appSetModel, { value }),
     trace: session => ipcRenderer.invoke(CHANNELS.appTrace, { session }),
+    /** 真正退出应用；窗口 × 只收起，跑的是 `window.close`。 */
+    quit: () => ipcRenderer.invoke(CHANNELS.appQuit),
     onTheme: listener => on(CHANNELS.appTheme, listener)
   },
   workspace: {

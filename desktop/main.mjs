@@ -5,7 +5,7 @@
  * call the fixed IPC surface in `lib/contracts.mjs`. The Agent itself is the
  * existing `bin/dsh-min.mjs` process running under a PTY.
  */
-import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, Menu, Tray, clipboard, dialog, ipcMain, nativeImage, nativeTheme, shell } from 'electron'
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
@@ -25,6 +25,7 @@ import { SessionPool } from './lib/session-pool.mjs'
 import { normalizeDoctor, normalizeSessions } from './lib/sessions.mjs'
 import { readViewerText, resolveViewerFile, viewerMediaDataUrl } from './lib/viewer-io.mjs'
 import { WorkspaceRegistry, samePath } from './lib/workspaces.mjs'
+import { closeAction, TRAY_MENU, trayAction } from './lib/window-lifecycle.mjs'
 import { probeCopy, readClipboard, smokeAnswerCopy, smokeSelectionCopy } from './lib/smoke-copy.mjs'
 import { probeMarkdown, smokeMarkdown } from './lib/smoke-markdown.mjs'
 
@@ -34,6 +35,9 @@ const DEFAULT_BOUNDS = { width: 1280, height: 820 }
 const MIN_BOUNDS = { width: 960, height: 600 }
 
 let win = null
+let tray = null
+/** 真正的退出意图：只有它为真时关窗才放行。 */
+let quitting = false
 let pty = null
 let cli = null
 let pool = null
@@ -87,6 +91,7 @@ async function start() {
   })
   registerIpc()
   createWindow()
+  createTray()
   nativeTheme.on('updated', () => send(CHANNELS.appTheme, themeState()))
 }
 
@@ -128,8 +133,55 @@ function createWindow() {
   })
   win.on('resize', scheduleStateSave)
   win.on('move', scheduleStateSave)
+  win.on('close', event => {
+    // × 只是收进托盘；只有托盘「退出」（或 /exit）才真正关窗。没有托盘时不能藏，
+    // 否则窗口既不在任务栏也没有入口，用户只能去任务管理器结束进程。
+    if (closeAction({ quitting, trayReady: tray !== null }) === 'hide') {
+      event.preventDefault()
+      win?.hide()
+    }
+  })
   win.on('closed', () => { win = null })
   win.loadFile(join(DESKTOP_ROOT, 'renderer', 'index.html')).catch(failStartup)
+}
+
+/**
+ * 托盘图标：左键显示主窗口，右键菜单是唯一的退出入口。
+ *
+ * 冒烟运行不建托盘（`--smoke` 要在无人值守下自己退出）；图标缺失时返回 false，
+ * 关窗逻辑随之退化为直接退出。
+ */
+function createTray() {
+  if (SMOKE || tray !== null) return tray !== null
+  const icon = nativeImage.createFromPath(join(DESKTOP_ROOT, 'assets', 'icon.png'))
+  if (icon.isEmpty()) return false
+  tray = new Tray(icon.resize({ width: 16, height: 16 }))
+  tray.setToolTip('mini-agent')
+  tray.setContextMenu(Menu.buildFromTemplate(TRAY_MENU.map(entry => entry.type === 'separator'
+    ? { type: 'separator' }
+    : { id: entry.id, label: entry.label, click: () => runTrayAction(entry.id) })))
+  tray.on('click', () => showWindow())
+  return true
+}
+
+function runTrayAction(id) {
+  const action = trayAction(id)
+  if (action === 'show') showWindow()
+  if (action === 'quit') {
+    quitting = true
+    app.quit()
+  }
+}
+
+/** 从托盘/二次启动回到前台；窗口被销毁时重建一个。 */
+function showWindow() {
+  if (win === null || win.isDestroyed()) {
+    createWindow()
+    return
+  }
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
 }
 
 function hardenWindow(target) {
@@ -717,6 +769,12 @@ function registerIpc() {
     return { ok: true }
   })
   handle(CHANNELS.windowClose, () => { win?.close(); return { ok: true } })
+  // /exit：真正的退出。窗口的 × 与在此不同，只收起窗口。
+  handle(CHANNELS.appQuit, () => {
+    quitting = true
+    app.quit()
+    return { ok: true }
+  })
 }
 
 function handle(channel, fn) {
@@ -1036,12 +1094,15 @@ function unique(values) {
 }
 
 app.on('before-quit', () => {
+  quitting = true
+  tray?.destroy()
+  tray = null
   pool?.closeAll()
   pty?.dispose()
   if (saveTimer !== null) clearTimeout(saveTimer)
 })
 app.on('window-all-closed', () => app.quit())
 app.on('activate', () => {
-  if (win === null && app.isReady()) createWindow()
+  if (app.isReady()) showWindow()
 })
 

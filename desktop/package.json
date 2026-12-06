@@ -42,6 +42,7 @@
       "scripts/**/*.mjs",
       "lib/**/*.mjs",
       "renderer/**/*",
+      "assets/icon.png",
       "package.json"
     ],
     "extraResources": [
