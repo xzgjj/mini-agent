@@ -299,4 +299,20 @@ describe('时间线增量构建', () => {
     const replaced = [{ id: 'u9', role: 'user', text: '压缩后的摘要' }, { id: 'a9', role: 'assistant', text: '继续', status: 'done', streaming: false }]
     assert.deepEqual(ProcessCard.buildTimeline(replaced, undefined, cache), ProcessCard.buildTimeline(replaced))
   })
+  it('流式文本原地追加时最后一个回合仍会重绘', () => {
+    const cache = { messages: null, units: [] }
+    const live = [
+      { id: 'u1', role: 'user', text: '第一问' },
+      { id: 'a1', role: 'assistant', text: '第一答', status: 'done', streaming: false, startedAt: 1, endedAt: 2 },
+      { id: 'u2', role: 'user', text: '第二问' },
+      { id: 'a2', role: 'assistant', text: '答', status: 'running', streaming: true, startedAt: 3, endedAt: null }
+    ]
+    const before = ProcessCard.buildTimeline(live, undefined, cache)
+    // 渲染层按事件原地追加 text，引用不变：只看引用会漏掉这一帧。
+    live[3].text = '答更多'
+    const after = ProcessCard.buildTimeline(live, undefined, cache)
+    assert.notEqual(after.at(-1).stamp, before.at(-1).stamp)
+    assert.equal(after[0], before[0])
+  })
+
 })

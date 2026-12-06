@@ -436,7 +436,27 @@
       cache.messages = list
       cache.units = units
     }
+    markLive(list, units)
     return units
+  }
+
+  /**
+   * 最后一个回合可能还在长（流式文本原地追加、工具结果陆续写入），所以它的单元
+   * 每次都给一个新的 stamp 对象，强制重绘；更早的回合只认消息引用，引用没变就不动。
+   * 用 `{}` 而不是计数器，是为了让增量结果与全量结果在结构上相等。
+   */
+  function markLive(list, units) {
+    const from = lastUserIndex(list)
+    for (const unit of units) {
+      if (unit.at >= from) unit.stamp = {}
+    }
+  }
+
+  function lastUserIndex(list) {
+    for (let index = list.length - 1; index >= 0; index -= 1) {
+      if (list[index]?.role === 'user') return index
+    }
+    return 0
   }
 
   /** 加一个消息位点；用户行同时开启回合、生成卡片并吞掉其后的回合内容。 */
