@@ -198,9 +198,15 @@ test('未知工具与坏 JSON 都是 TOOL 错误', async () => {
 
 test('bash 超时保留已产生的部分输出，并标记 timed out', async () => {
   const cwd = await workspace()
+  // 用 Node 脚本而不是 PowerShell/cmd 片段：Windows 与 POSIX runner 都能执行。
+  await writeFile(
+    join(cwd, 'slow.mjs'),
+    "process.stdout.write('before-timeout\\n')\nsetTimeout(() => {}, 5000)\n",
+    'utf8',
+  )
   const out = await executeTool(
     'bash',
-    JSON.stringify({ command: "Write-Output 'before-timeout'; Start-Sleep -Seconds 5", timeout: 1_500 }),
+    JSON.stringify({ command: 'node slow.mjs', timeout: 1_500 }),
     context(cwd),
   )
   assert.equal(out.isError, true)
