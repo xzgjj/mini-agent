@@ -162,7 +162,15 @@
 }
 ```
 
-`model.inputModalities` 是图片输入的**声明**，不是探测：只有声明含 `image`，图片才装配成 `image_url` / `image` 块；否则走能力门占位文本。用 `dsh-min model modalities text,image` 写入。
+图片输入按三态判定，不再把「没声明」当成「不支持」：
+
+| 状态 | 来源 | 行为 |
+| --- | --- | --- |
+| `yes` | `model.inputModalities` 或模型目录声明含 `image` | 装配 `image_url` / `image` 块 |
+| `no` | 任一来源声明为纯文本（如 `deepseek-flash`） | 不发像素；占位文本写明原因、sha256 与**可读副本路径**（`$DSH_MIN_HOME/images/<sha>.<ext>`） |
+| `unknown` | 两侧都没说（多为自定义 provider） | 按支持图片发送一次真实的图请求，不静默降级 |
+
+显式声明仍用 `dsh-min model modalities text,image` 写入，优先于目录；`imageCapability` 与 `inputModalities` 都会出现在 RPC 的 `initialize` 结果与 `config` 事件里，桌面据此在拖入图片时提示。
 
 `ui.*` 三项即时生效（字号/语言/密度）；`subagent.*` 四项在 RPC 会话初始化时冻结，改完需重开会话（桌面重连或重启 `dsh-min rpc`）才生效。七项都可用 `settings set` 或桌面「设置 → 通用 / 子 Agent」修改，非法值在落盘前以 `CONFIG` 失败。
 

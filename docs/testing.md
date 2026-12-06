@@ -366,3 +366,5 @@ node --test test/integration/
 | 单一入口与 deny | `test/e2e/cli.test.ts`、`test/unit/permissions.test.ts` | e2e+unit | 只经 `bin/dsh-min.mjs` 一条路由、`deny` 仍只读且不给 `exit_plan_mode`、弃用提示只进 stderr、其余模式无提示 |
 | 持久化边界 | `test/unit/live-transcript.test.ts`、`test/unit/runtime-turn.test.ts` | unit | mark 只对同一代有效、replaceAll 保持数组身份、压缩后旧标记返回空切片、溢出压缩不重复追加摘要（回归 2026-12-06 的下标同步） |
 | 桌面图片附件 | `test/unit/desktop-attachment-model.test.mjs`、`test/e2e/desktop-smoke.test.mjs`、`test/integration/rpc-chat.test.ts` | unit+e2e+integration | 附件条目必须带 `path`（回归 2026-12-06 的 `attachment path must be a non-empty string`）、打包应用里拖入图片后 kept 条目保留路径、真实 PNG 经 RPC 送达 provider 时请求体含 `image_url` data URL |
+| 图片能力三态 | `test/unit/image-capability.test.ts`、`test/unit/image-pipeline.test.ts`、`test/integration/rpc-chat.test.ts` | unit+integration | 声明 > 目录 > unknown；unknown 不静默降级；纯文本路由无像素但占位给出可读副本（回归 2026-12-06 的“只留 sha256、工作区找不到图”） |
+| 长提示词 | `test/unit/desktop-contracts.test.mjs`、`test/e2e/desktop-smoke.test.mjs` | unit+e2e | 52k 字符经 IPC 可发送、1,000,001 才拒绝（回归 2026-12-06 的 `prompt too long`） |

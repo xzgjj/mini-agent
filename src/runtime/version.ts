@@ -7,4 +7,4 @@
  * instead of carrying their own copy. `test/unit/version.test.ts` pins it to
  * `package.json`, so a release bump cannot drift.
  */
-export const VERSION = '0.5.0'
+export const VERSION = '0.5.1'

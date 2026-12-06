@@ -46,8 +46,8 @@ npm run dist:dir      # 只出 release/win-unpacked
 
 产物只有两个交付件（`dist` 末尾自动跑 `clean-dist.mjs`，中间产物不留在 `release/`）：
 
-- `release/mini-agent-0.5.0-x64-setup.exe`
-- `release/mini-agent-0.5.0-x64-portable.exe`
+- `release/mini-agent-0.5.1-x64-setup.exe`
+- `release/mini-agent-0.5.1-x64-portable.exe`
 
 需要看解包目录时用 `npm run dist:dir`，它会保留 `release/win-unpacked/mini-agent.exe`；目录被占用导致清理跳过时，关掉应用后跑 `npm run dist:clean`。
 
