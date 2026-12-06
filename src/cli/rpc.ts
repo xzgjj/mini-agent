@@ -32,6 +32,7 @@ import { createProvider } from '../runtime/factory.ts'
 import { repairTranscript, sanitizeMessages } from '../runtime/transcript.ts'
 import type { TurnSession } from '../runtime/turn.ts'
 import { compactTranscript, createTurn, runTurn } from '../runtime/turn.ts'
+import { LiveTranscript } from '../runtime/live-transcript.ts'
 import type { TurnStats } from '../runtime/turn-stats.ts'
 import type { ChatMessage, MessageContent, PermissionMode, PermissionRequest, PlanApproval, TodoItem } from '../runtime/types.ts'
 import {
@@ -260,7 +261,8 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     if (messages.length <= 1) return { ok: false, summary: '', tokens: estimateMessagesTokens(messages) }
     const compacted = await compactTranscript({
       provider: ctx.provider,
-      messages,
+      // 手工压缩没有跨回合的标记，包一层只为让替换也走同一条入口。
+      transcript: new LiveTranscript(messages),
       contextWindow: ctx.config.contextWindow,
       reason,
       focus,

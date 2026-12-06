@@ -10,8 +10,10 @@
  * its outcome onto their own frames.
  *
  * Duty of care:
- * - The transcript is mutated **in place**. Compaction splices the array, so a
- *   caller holding the same array reference keeps observing the live history.
+ * - The transcript is mutated **in place**. Compaction replaces the contents,
+ *   so a caller holding the same array reference keeps observing the live
+ *   history. The persist boundary is a `LiveTranscript` mark, not an index: a
+ *   compaction invalidates it instead of leaving a stale offset behind.
  * - Every exit path answers open `tool_calls` (`transcript.ts` invariants), so
  *   the next request can never fail with HTTP 400.
  * - Turn-level failures are returned as `{ ok: false }`, not thrown: a failed
@@ -25,6 +27,7 @@ import { RuntimeError, toRuntimeError } from './errors.ts'
 import { createEventPipe, type EventStage } from './event-pipe.ts'
 import type { ChatProvider } from './factory.ts'
 import { runLoop, type LoopEvent } from './loop.ts'
+import { LiveTranscript, type TranscriptMark, type TranscriptSink } from './live-transcript.ts'
 import { pruneToolResults } from './prune.ts'
 import { enforceTurnInvariants } from './transcript.ts'
 import type { TurnPersistence } from './repository.ts'
@@ -141,7 +144,7 @@ type TurnOutcome = TurnSuccess | TurnFailure
  */
 export async function compactTranscript(request: {
   provider: ChatProvider
-  messages: ChatMessage[]
+  transcript: TranscriptSink
   contextWindow: number
   reason: string
   focus?: string
@@ -151,7 +154,8 @@ export async function compactTranscript(request: {
   /** Manual compaction may add framing to a tiny transcript; overflow retries may not. */
   requireReduction?: boolean
 }): Promise<{ summary: string; retained: ChatMessage[] }> {
-  const { messages } = request
+  const { transcript } = request
+  const messages = transcript.messages
   if (messages.length <= 1) return { summary: '', retained: [] }
   const focus = request.focus ?? ''
   const target = Math.max(400, Math.floor(request.contextWindow * 0.15))
@@ -167,28 +171,29 @@ export async function compactTranscript(request: {
     throw new RuntimeError('CONTEXT', 'compaction did not reduce the transcript')
   }
   if (request.persist !== undefined) await request.persist(summary, focus, retained)
-  messages.splice(0, messages.length, ...next)
+  transcript.replaceAll(next)
   return { summary, retained }
 }
 
 /** Decide whether the history is close enough to the ceiling; splice when it is. */
-async function compactIfNeeded(options: TurnOptions): Promise<{ summary: string; retained: ChatMessage[] } | null> {
+async function compactIfNeeded(options: TurnOptions, transcript: TranscriptSink): Promise<boolean> {
   const config = options.compaction
-  if (config === undefined || options.messages.length <= 1) return null
-  const used = estimateMessagesTokens(options.messages)
-  if (!shouldCompact(used, config.contextWindow)) return null
+  if (config === undefined || transcript.messages.length <= 1) return false
+  const used = estimateMessagesTokens(transcript.messages)
+  if (!shouldCompact(used, config.contextWindow)) return false
   // 5a: pruning alone may bring the request under the threshold; then the
   // summary call is unnecessary. `runLoop` applies the same pruned copy.
-  if (estimateMessagesTokens(pruneToolResults(options.messages)) < Math.floor(config.contextWindow * COMPACT_RATIO)) return null
-  return await compactTranscript({
+  if (estimateMessagesTokens(pruneToolResults(transcript.messages)) < Math.floor(config.contextWindow * COMPACT_RATIO)) return false
+  await compactTranscript({
     provider: options.provider,
-    messages: options.messages,
+    transcript,
     contextWindow: config.contextWindow,
     reason: `上下文 ~${String(used)} / ${String(config.contextWindow)}，自动压缩`,
     ...(config.persist === undefined ? {} : { persist: config.persist }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...(options.hooks?.onCompacting === undefined ? {} : { onStart: options.hooks.onCompacting }),
   })
+  return true
 }
 
 /** Fold one loop frame into the recorder, the caller's view and partial stats. */
@@ -238,7 +243,8 @@ async function persistFailure(
 
 /** Run one user turn to completion and return its outcome. */
 export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
-  const { messages } = options
+  const messages = options.messages
+  const transcript = new LiveTranscript(messages)
   const turn = options.context.turn
   const recorder = createTurnRecorder({
     turnId: turn.id,
@@ -246,10 +252,10 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     model: options.context.model,
     ...(options.now === undefined ? {} : { now: options.now }),
   })
-  let before = messages.length
+  let mark = transcript.mark()
   let started = false
   try {
-    before = await prepareTurn(options)
+    mark = await prepareTurn(options, transcript)
     started = true
     options.hooks?.onStart?.(options.context)
     messages.push({ role: 'user', content: options.input })
@@ -266,8 +272,8 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(options.compaction === undefined ? {} : { contextWindow: options.compaction.contextWindow }),
       onContextOverflow: async () => {
-        const changed = await compactForOverflow(options)
-        if (changed) before = messages.length
+        const changed = await compactForOverflow(options, transcript)
+        if (changed) mark = transcript.mark()
         return changed
       },
       ...(options.spill === undefined ? {} : {
@@ -284,7 +290,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     const repaired = enforceTurnInvariants(messages, 'INTERNAL', 'turn closed with an unanswered tool call')
     const stats = recorder.finish()
     options.hooks?.onStats?.(stats)
-    const persisted = await persistSuccess(options.session, messages.slice(before), stats)
+    const persisted = await persistSuccess(options.session, transcript.sliceSince(mark), stats)
     return { ok: true, turn, text: result.text, steps: result.steps, toolCalls: result.toolCalls, usage: result.usage, stats, persisted, repaired }
   } catch (error) {
     const runtimeError = toRuntimeError(error)
@@ -294,26 +300,29 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     const stats = recorder.finish()
     options.hooks?.onStats?.(stats)
     const persisted = started
-      ? await persistFailure(options.session, messages.slice(before), stats, runtimeError)
+      ? await persistFailure(options.session, transcript.sliceSince(mark), stats, runtimeError)
       : false
     return { ok: false, turn, error: runtimeError, stats, started, persisted, repaired }
   }
 }
 
-/** Ensure the session exists, compact if needed, and return the persist boundary. */
-async function prepareTurn(options: TurnOptions): Promise<number> {
+/**
+ * Ensure the session exists, compact if needed, and return the persist boundary.
+ *
+ * The boundary is a mark taken *after* compaction: the summary and the retained
+ * tail are already in the checkpoint, so only what follows may be appended.
+ */
+async function prepareTurn(options: TurnOptions, transcript: LiveTranscript): Promise<TranscriptMark> {
   await options.session?.ensure?.(textOf(options.input))
   try {
-    await compactIfNeeded(options)
+    await compactIfNeeded(options, transcript)
   } catch (error) {
     const runtimeError = toRuntimeError(error)
     if (runtimeError.code === 'CANCELED' || runtimeError.code === 'TIMEOUT') throw runtimeError
     // Compaction is an optimisation, not the user's task: keep the turn alive.
     options.hooks?.onCompactionError?.(runtimeError)
   }
-  // The persisted slice starts after compaction: the summary and retained tail
-  // are already in the checkpoint and must not be appended a second time.
-  return options.messages.length
+  return transcript.mark()
 }
 
 /** Add the session task list and every spill root allowed for `read`. */
@@ -327,13 +336,13 @@ function toolContextFor(options: TurnOptions, todos: TodoState): ToolContext {
 }
 
 /** Compact once after a provider `CONTEXT`; failures are reported but not fatal. */
-async function compactForOverflow(options: TurnOptions): Promise<boolean> {
+async function compactForOverflow(options: TurnOptions, transcript: TranscriptSink): Promise<boolean> {
   const config = options.compaction
   if (config === undefined) return false
   try {
     const compacted = await compactTranscript({
       provider: options.provider,
-      messages: options.messages,
+      transcript,
       contextWindow: config.contextWindow,
       reason: '上下文溢出，压缩后重试',
       ...(config.persist === undefined ? {} : { persist: config.persist }),

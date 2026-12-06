@@ -23,6 +23,7 @@ import type { SessionRepository } from '../runtime/repository.ts'
 import type { SpillStore } from '../runtime/spill.ts'
 import type { ToolRuntime } from '../runtime/tool-runtime.ts'
 import { compactTranscript, createTurn, runTurn } from '../runtime/turn.ts'
+import { LiveTranscript } from '../runtime/live-transcript.ts'
 import { createTurnContext } from '../runtime/turn-context.ts'
 import type { ChatMessage, PermissionMode, PlanApproval, ToolContext } from '../runtime/types.ts'
 import { textOf } from '../runtime/types.ts'
@@ -719,7 +720,8 @@ class TuiApp {
     try {
       await compactTranscript({
         provider: this.provider,
-        messages: this.messages,
+        // 手工压缩没有跨回合的标记，包一层只为让替换也走同一条入口。
+        transcript: new LiveTranscript(this.messages),
         contextWindow: this.contextWindow,
         reason,
         focus,

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { RuntimeError } from '../../src/runtime/errors.ts'
 import { runLoop } from '../../src/runtime/loop.ts'
 import { runTurn, createTurn, compactTranscript } from '../../src/runtime/turn.ts'
+import { LiveTranscript } from '../../src/runtime/live-transcript.ts'
 import type { TurnSession } from '../../src/runtime/turn.ts'
 import { createTurnContext } from '../../src/runtime/turn-context.ts'
 import type { OpenAIProvider } from '../../src/runtime/provider.ts'
@@ -236,12 +237,37 @@ test('上下文溢出：只重试一次，第二次 CONTEXT 原样失败', async
   assert.equal(calls, 3)
 })
 
+test('溢出压缩后只落盘压缩点之后的增量，摘要与保留尾不重复追加', async () => {
+  const messages: ChatMessage[] = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'x'.repeat(4000) }]
+  let calls = 0
+  const provider = {
+    stream: async () => {
+      calls += 1
+      if (calls === 1) throw new RuntimeError('CONTEXT', 'prompt too long')
+      if (calls === 2) return result({ content: 'SUMMARY' })
+      return result({ content: 'recovered' })
+    },
+  } as unknown as OpenAIProvider
+  const { session, written } = fakeSession()
+  const outcome = await runTurn(options({
+    messages,
+    session,
+    provider,
+    compaction: { contextWindow: 0, persist: async () => undefined },
+  }))
+  assert.equal(outcome.ok, true)
+  const slice = written.appended[0] ?? []
+  // 压缩点之前的行（含本回合的用户消息）已经并入检查点摘要，不能再追加一次。
+  assert.deepEqual(slice.map(message => message.role), ['assistant'])
+  assert.equal(slice.some(message => textOf(message.content).includes('SUMMARY')), false)
+})
+
 test('compactTranscript 拒绝空摘要（EMPTY），历史保持不变', async () => {
   const messages: ChatMessage[] = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'x' }]
   await assert.rejects(
     compactTranscript({
       provider: fakeProvider([result({ content: '   ' })]),
-      messages,
+      transcript: new LiveTranscript(messages),
       contextWindow: 1000,
       reason: '手动压缩',
     }),
