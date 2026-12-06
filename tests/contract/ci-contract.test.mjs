@@ -36,6 +36,11 @@ describe("CI 契约：规则只严不松", () => {
     expect(config.protectedTests.approvalDirs).toContain("tests/contract/");
   });
 
+  it("主业务测试目录 test/ 与 tests/ 同等保护（不能只护历史路径）", () => {
+    expect(config.protectedTests.noDeletionDirs).toContain("test/");
+    expect(config.protectedTests.approvalDirs).toContain("test/contract/");
+  });
+
   it("重复段落最小长度 ≥ 20（太短会误报）", () => {
     expect(config.duplicateParagraph.minChars).toBeGreaterThanOrEqual(20);
   });

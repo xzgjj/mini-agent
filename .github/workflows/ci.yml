@@ -2,6 +2,9 @@ name: CI
 
 # 抄 pi 的并发策略：同一分支新推送取消旧运行。
 # 不配置任何重试步骤（自动修复轮数纪律见 SPEC.md / ci-config.json）。
+#
+# 门禁不在这里重新发明：每个 job 只调用 `npm run ci` 实际调用的同一条命令，
+# 本地 `npm run ci` 与远端检查集合因此永远一致（见 SPEC.md“运行方式”）。
 on:
   push:
     branches: [main]
@@ -22,15 +25,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: 文档字数预算（规划文档 ≤3000 字）
-        run: node scripts/ci/check-doc-budget.mjs
-      - name: 全仓重复段落查重
-        run: node scripts/ci/check-doc-duplicates.mjs
+      - name: 文档字数预算 + 全仓重复段落
+        run: npm run check:docs
 
   quality:
-    name: quality (typecheck + lint + unused + test)
+    name: quality (typecheck + lint + imports + complexity + test)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,13 +45,33 @@ jobs:
         run: npm run lint
       - name: 未使用代码检查
         run: npm run unused
+      - name: 导入边界
+        run: npm run check:imports
+      - name: TypeScript 复杂度基线（只降不升）
+        run: npm run check:complexity
+      - name: 类型剥离兼容（node 直跑 .ts）
+        run: npm run check:strip
       - name: 测试注册表一致性（docs/testing.md ↔ 仓库）
         run: npm run test:registry
       - name: 测试（node:test 层 + vitest 层；e2e 无密钥自动跳过）
         run: npm run test
 
+  smoke:
+    name: smoke (syntax + contract + demo + package)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 本地总闸门里的产品冒烟
+        run: npm run check:agent
+
   governance:
-    name: governance (diff budget + protected paths/tests)
+    name: governance (secrets + diff budget + protected paths/tests)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: github.event_name == 'pull_request'
@@ -62,20 +83,17 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - name: Diff 预算（≤60 文件、≤6000 行；0.4.0 迁移期 owner 批准）
+      - name: 密钥扫描
+        run: npm run check:secrets
+      - name: Diff 预算（见 ci-config.diffBudget）
         run: npm run check:diff
         env:
           GITHUB_BASE_REF: ${{ github.base_ref }}
-      - name: 测试删除告警 + 契约测试保护
+      - name: 测试删除/契约保护 + 保护路径批准
         run: npm run check:guard
         env:
           GITHUB_BASE_REF: ${{ github.base_ref }}
-          # PR 标签透传给 check-protected-paths：规则文件变更须带 approved-rules-change
+          # PR 标签透传：规则文件变更须带 approved-rules-change；
+          # 同一标签批准 contracts 层的规则同步修改。
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          # 同一标签批准 tests/contract/ 的规则同步修改
           CI_PROTECTED_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'approved-rules-change') && '1' || '0' }}
-      - name: 保护路径批准检查
-        run: node scripts/ci/check-protected-paths.mjs
-        env:
-          GITHUB_BASE_REF: ${{ github.base_ref }}
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
