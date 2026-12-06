@@ -5,7 +5,7 @@
  * call the fixed IPC surface in `lib/contracts.mjs`. The Agent itself is the
  * existing `bin/dsh-min.mjs` process running under a PTY.
  */
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
@@ -18,6 +18,7 @@ import { acceptFiles, readAttachmentText } from './lib/attachments.mjs'
 import { completeFiles } from './lib/file-complete.mjs'
 import { AgentClient } from './lib/agent-client.mjs'
 import { CliBridge } from './lib/cli-bridge.mjs'
+import { contextMenuTemplate } from './lib/context-menu.mjs'
 import { authorizeDirectory } from './lib/paths.mjs'
 import { PtyManager } from './lib/pty-manager.mjs'
 import { SessionPool } from './lib/session-pool.mjs'
@@ -135,6 +136,13 @@ function hardenWindow(target) {
   target.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   target.webContents.on('will-navigate', event => event.preventDefault())
   target.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  // 右键菜单：输入框给撤销/剪切/复制/粘贴/全选，只读区域只给能作用于选区的项。
+  // 角色由 Electron 执行，粘贴落在当前焦点控件，渲染层不接触剪贴板。
+  target.webContents.on('context-menu', (_event, params) => {
+    const template = contextMenuTemplate(params)
+    if (template.length === 0) return
+    Menu.buildFromTemplate(template).popup({ window: target })
+  })
   target.webContents.on('console-message', (_event, ...args) => {
     if (!app.isPackaged) process.stderr.write(`[renderer] ${String(args[1] ?? args[0] ?? '')}\n`)
   })
