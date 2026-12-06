@@ -12,8 +12,6 @@ export interface SubagentSettings {
   concurrency: number
   /** 子代理模型；空串表示继承父模型。 */
   model: string
-  /** 单个子代理的步数上限。 */
-  maxSteps: number
   /** 子代理权限快照。 */
   permission: SubagentPermission
   /** 空数组表示继承父工具集。 */
@@ -27,7 +25,6 @@ export interface SubagentSettings {
 export const DEFAULT_SUBAGENT_SETTINGS: SubagentSettings = Object.freeze({
   concurrency: 2,
   model: '',
-  maxSteps: 16,
   permission: 'ask',
   toolFilter: [],
   maxBackground: 4,
@@ -44,7 +41,6 @@ export function resolveSubagentSettings(raw: unknown): SubagentSettings {
   const source = (raw ?? {}) as Record<string, unknown>
   const concurrency = intIn(source['concurrency'], DEFAULT_SUBAGENT_SETTINGS.concurrency, 1, 8, 'ui.subagent.concurrency')
   const model = stringOf(source['model'], DEFAULT_SUBAGENT_SETTINGS.model, 'ui.subagent.model')
-  const maxSteps = intIn(source['maxSteps'], DEFAULT_SUBAGENT_SETTINGS.maxSteps, 1, 64, 'ui.subagent.maxSteps')
   const permission = permissionOf(source['permission'])
   const toolFilter = filterOf(source['toolFilter'])
   const maxBackground = intIn(source['maxBackground'], DEFAULT_SUBAGENT_SETTINGS.maxBackground, 0, 32, 'ui.subagent.maxBackground')
@@ -52,7 +48,6 @@ export function resolveSubagentSettings(raw: unknown): SubagentSettings {
   return {
     concurrency,
     model,
-    maxSteps,
     permission,
     toolFilter,
     maxBackground,

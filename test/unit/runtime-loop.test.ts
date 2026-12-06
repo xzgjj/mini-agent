@@ -107,17 +107,22 @@ test('tools 传函数时每步重读：计划批准后同一回合即拿到写�
   assert.match(textOf(messages.find(message => message.role === 'tool')?.content), /approved the plan/)
 })
 
-test('超过 maxSteps 中止回合，不做第 65 次模型调用', async () => {
-  const calls: string[] = []
+test('没有步数上限：第 64、200 步继续，直到模型自然收口', async () => {
+  let step = 0
   const provider = {
     stream: async () => {
-      calls.push('step')
-      return result({ toolCalls: [{ id: `c${String(calls.length)}`, name: 'read', arguments: '{"path":"x"}' }] })
+      step += 1
+      if (step <= 200) {
+        return result({ toolCalls: [{ id: `c${String(step)}`, name: 'read', arguments: JSON.stringify({ path: `missing-${String(step)}.txt` }) }] })
+      }
+      return result({ content: 'done' })
     },
   } as unknown as OpenAIProvider
   const messages: ChatMessage[] = [{ role: 'user', content: 'loop' }]
-  await assert.rejects(runLoop({ provider, messages, toolContext: base, maxSteps: 2 }), /step limit 2 exceeded/)
-  assert.equal(calls.length, 2)
+  const out = await runLoop({ provider, messages, toolContext: base })
+  assert.equal(out.steps, 201)
+  assert.equal(out.text, 'done')
+  assert.equal(messages.filter(message => message.role === 'tool').length, 200)
 })
 
 test('连续 8 次同参同结果只读调用中止，前 7 次执行、第 8 次回填 ERROR LOOP', async () => {

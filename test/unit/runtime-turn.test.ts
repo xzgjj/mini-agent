@@ -415,29 +415,30 @@ test('工具上下文按调用实时读取：回合内从 allow 降到 plan 后�
   assert.deepEqual(seen, ['allow', 'plan'])
 })
 
-test('maxSteps 透传到循环：第 N 步之后不再请求模型', async () => {
+test('onFirstStep 只在第一步之前触发一次，供目标轮次计账', async () => {
   let calls = 0
+  let admitted = 0
   const provider = {
     stream: async () => {
       calls += 1
-      return result({ toolCalls: [{ id: `c${String(calls)}`, name: 'read', arguments: '{}' }] })
+      if (calls < 3) return result({ toolCalls: [{ id: `c${String(calls)}`, name: 'read', arguments: JSON.stringify({ path: `f${String(calls)}` }) }] })
+      return result({ content: 'done' })
     },
   } as unknown as OpenAIProvider
   const runtime = {
     schemas: () => [],
     isReadOnly: () => true,
-    execute: async () => ({ content: `result ${String(calls)}`, isError: false }),
+    execute: async () => ({ content: 'ok', isError: false }),
   }
   const outcome = await runTurn(options({
     messages: [{ role: 'system', content: 'sys' }],
     provider,
     toolRuntime: runtime as never,
-    maxSteps: 2,
+    hooks: { onFirstStep: () => { admitted += 1 } },
   }))
-  assert.equal(outcome.ok, false)
-  assert.equal(!outcome.ok && outcome.error.code, 'TOOL')
-  assert.match(!outcome.ok ? outcome.error.message : '', /step limit 2/u)
-  assert.equal(calls, 2)
+  assert.equal(outcome.ok, true)
+  assert.equal(admitted, 1)
+  assert.equal(calls, 3)
 })
 
 test('token 预算在请求前生效：超预算的下一请求以 BUDGET 失败', async () => {

@@ -25,7 +25,6 @@ function options(seen: SubagentRequest[] = []): SubagentSourceOptions {
       }
     } as unknown as SubagentManager,
     maxDepth: 2,
-    maxSteps: 8,
     maxTokens: 500,
     permission: 'ask',
     toolFilter: ['read'],
@@ -58,7 +57,6 @@ test('请求冻结父深度、预算与白名单，结果带 stopReason 头', as
   assert.equal(seen[0]?.parentDepth, 1)
   assert.equal(seen[0]?.permission, 'ask')
   assert.deepEqual(seen[0]?.toolFilter, ['read'])
-  assert.equal(seen[0]?.maxSteps, 8)
   assert.equal(seen[0]?.maxTokens, 500)
 })
 

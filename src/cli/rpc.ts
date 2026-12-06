@@ -553,7 +553,6 @@ function switchMode(permission: 'read-only' | 'ask' | 'write'): 'plan' | 'ask' |
     await ctx.toolRuntime.add(createSubagentSource({
       manager,
       maxDepth: ctx.config.subagent.maxDepth,
-      maxSteps: settings.maxSteps,
       maxTokens: 64_000,
       permission: settings.permission,
       ...(settings.toolFilter.length === 0 ? {} : { toolFilter: settings.toolFilter }),

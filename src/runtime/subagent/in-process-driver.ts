@@ -89,7 +89,6 @@ export function startSubagent(request: SubagentRequest, deps: SubagentDriverDeps
         },
         toolRuntime: gatedRuntime(deps.toolRuntime, allowed),
         toolContext,
-        maxSteps: request.maxSteps,
         maxTokens: request.maxTokens,
         ...(session === null ? {} : { session }),
         signal: controller.signal,

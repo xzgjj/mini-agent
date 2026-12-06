@@ -27,7 +27,7 @@
     "src/retry.ts#resolveRetryPolicy": 11,
     "src/runtime/anthropic-sse.ts#applyAnthropicEvent": 24,
     "src/runtime/anthropic.ts#AnthropicProvider.stream": 14,
-    "src/runtime/loop.ts#runLoop": 20,
+    "src/runtime/loop.ts#runLoop": 19,
     "src/runtime/permissions.ts#aliasPermission": 14,
     "src/runtime/provider.ts#OpenAIProvider.stream": 18,
     "src/runtime/sse.ts#applyChunk": 27,

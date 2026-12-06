@@ -44,7 +44,6 @@ export function childPermission(parent: PermissionMode): SubagentPermission {
 export interface SubagentSourceOptions {
   manager: SubagentManager
   maxDepth: number
-  maxSteps: number
   maxTokens: number
   /** Configured child permission; the effective one is the stricter of this and the parent snapshot. */
   permission: SubagentPermission
@@ -89,7 +88,6 @@ export async function executeSubagent(
     label,
     prompt,
     parentDepth: control.depth,
-    maxSteps: options.maxSteps,
     maxTokens: options.maxTokens,
     permission: stricterPermission(control.permission, options.permission),
     ...(filter === undefined ? {} : { toolFilter: filter }),

@@ -50,7 +50,7 @@
 | --- | --- | --- |
 | `sessions` | `sessions [list\|show <id>\|rm <id>\|new] [--json]` | 会话列表/轨迹/删除/新建 |
 | `model` | `model [show\|list\|set <provider/model>\|modalities text,image\|provider <set\|rm>] [--json]` | 当前模型、目录与检测、切换、输入模态声明、自定义 provider |
-| `settings` | `settings [show\|set <key> <value>] [--json]` | 七项界面/子代理设置（`ui.*` / `subagent.*`），桌面设置页共用 |
+| `settings` | `settings [show\|set <key> <value>] [--json]` | 六项界面/子代理设置（`ui.*` / `subagent.*`），桌面设置页共用 |
 | `context` | `context [show\|set <tokens>\|reset] [--json]` | 手动上下文上限 |
 | `tools` | `tools [--json]` | 工具源、健康状态、各权限可见工具 |
 | `web` | `web [status\|search <query>\|fetch <url>\|set] [--json]` | 联网提供方、检索、抓取、改配置 |
@@ -176,7 +176,7 @@
 
 **视觉代看（vision bridge）** 只在主路由为 `no` 且用户确实附图时触发一次：候选顺序是「同厂商的其它视觉模型 → 别的厂商」，同一条厂商的多款视觉模型按目录顺序依次尝试（某款模型下线就换下一款，最多试 3 条）。凭据要求**该厂商自己的** key（`providers.<id>.apiKeyEnv`，不受 `DSH_MIN_API_KEY` 泛用 key 影响），当前模型本身永远跳过；在模型页被移除（`disabled`）但仍有 key 的厂商排在所有可见路由之后，描述里会注明「该路由在模型页已隐藏」。若本次请求一张像素都没能装上（单图编码后超过 6 MiB，或格式不认识），桥不会发请求，直接退回占位文本。调用上限 45 秒，失败、超时或空回答都静默退回占位，绝不阻断主回合；`DSH_MIN_VISION_BRIDGE=0` 可整体关闭。自定义 provider 也可在自己的 `models[]` 里声明 `inputModalities: ["text","image"]`，从而成为代看候选。
 
-`ui.*` 三项即时生效（字号/语言/密度）；`subagent.*` 四项在 RPC 会话初始化时冻结，改完需重开会话（桌面重连或重启 `dsh-min rpc`）才生效。七项都可用 `settings set` 或桌面「设置 → 通用 / 子 Agent」修改，非法值在落盘前以 `CONFIG` 失败。
+`ui.*` 三项即时生效（字号/语言/密度）；`subagent.*` 三项在 RPC 会话初始化时冻结，改完需重开会话（桌面重连或重启 `dsh-min rpc`）才生效。六项都可用 `settings set` 或桌面「设置 → 通用 / 子 Agent」修改，非法值在落盘前以 `CONFIG` 失败。
 
 `ui.subagent` 是内部调参（不是第八项设置页开关），同样写进 `config.json`，语义如下：
 
@@ -184,7 +184,6 @@
 | --- | --- | --- |
 | `concurrency` | 2 | 与 `subagent.maxConcurrent` 取小值作为存活并发上限 |
 | `model` | 空 | 空串继承父会话模型，否则子代理单独走该模型 |
-| `maxSteps` | 16 | 子代理单回合步数上限，必须 ≤ 父回合上限 |
 | `permission` | `ask` | 与父快照取更严的一侧，子代理永远不会比父更宽 |
 | `toolFilter` | 空 | 空数组继承父工具集；非空即子代理白名单 |
 | `maxBackground` | 4 | 已结算子任务记录的保留条数（父会话列表口径），超出即淘汰最旧 |
@@ -281,7 +280,7 @@ dsh-min balance
 dsh-min balance --json
 dsh-min balance --provider deepseek --json
 
-# 图片输入与七项设置
+# 图片输入与六项设置
 dsh-min model modalities text,image      # 声明当前路由能看图（重开会话生效）
 dsh-min settings show --json
 dsh-min settings set fontSize 16
@@ -291,7 +290,7 @@ dsh-min settings set maxConcurrent 2
 # 子 Agent / 记忆 / 跨会话（模型在回合内按需调用）
 dsh-min -p "把这个仓库的 CI 失败原因拆成两个子任务并行调查" --permission acceptEdits
 # 子 Agent 的预算与保留量在 config.json 的 ui.subagent 里（见 §3），改完重开会话：
-#   concurrency=2  maxSteps=16  permission=ask  maxBackground=4  retentionDays=7
+#   concurrency=2  permission=ask  maxBackground=4  retentionDays=7
 dsh-min -p "记住：这个项目只用 pnpm，构建前先跑 npm run check"
 dsh-min -p "把上一个会话里关于 CI 的结论引用过来"
 # 凭据

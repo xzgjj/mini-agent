@@ -49,8 +49,14 @@ interface LoopOptions {
   toolContext: ToolContextSource
   signal?: AbortSignal
   timeoutMs?: number
-  /** Hard cap on model steps in one turn. */
-  maxSteps?: number
+  /**
+   * Called once, just before the first model request of the turn is sent.
+   *
+   * Goal rounds use it as the admission ledger: a reserved round only counts
+   * once it actually enters a step, so a turn that fails during preparation
+   * never consumes the goal's round budget (same rule as DSH).
+   */
+  onFirstStep?: () => void
   /**
    * Turn token budget, checked before each model request. One step may exceed
    * it by its own usage — the cost of a request is only known after it returns;
@@ -79,7 +85,6 @@ interface LoopOptions {
   onEvent?: (event: LoopEvent) => void
 }
 
-const DEFAULT_MAX_STEPS = 64
 const DEFAULT_REPEAT_STOP = 8
 
 interface LoopResult {
@@ -107,7 +112,6 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   const repeat = new RepeatGuard()
   /** Calls dispatched to a tool, for the interrupted-outcome distinction. */
   const started = new Set<string>()
-  const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS
   const repeatStop = options.repeatStop ?? DEFAULT_REPEAT_STOP
 
   /** The one place a frame leaves the loop: intercept, then the consumer. */
@@ -155,11 +159,11 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
 
   try {
     for (;;) {
-      if (steps >= maxSteps) throw new RuntimeError('TOOL', `step limit ${String(maxSteps)} exceeded`)
       assertBudget(usage, options.maxTokens)
       steps += 1
       const stepStartedAt = Date.now()
       let firstTokenAt: number | null = null
+      if (steps === 1) options.onFirstStep?.()
       emit({ type: 'step', step: steps, at: stepStartedAt })
       const result = await streamStep(() => {
         if (firstTokenAt === null) firstTokenAt = Date.now()

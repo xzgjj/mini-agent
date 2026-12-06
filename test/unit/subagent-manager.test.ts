@@ -11,7 +11,6 @@ const request = (label: string): SubagentRequest => ({
   label,
   prompt: 'p',
   parentDepth: 0,
-  maxSteps: 2,
   maxTokens: 100,
   permission: 'ask',
   cwd: process.cwd(),

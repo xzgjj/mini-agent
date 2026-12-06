@@ -66,6 +66,14 @@ interface TurnHooks {
   /** Fired after compaction, right before the user message enters the transcript. */
   onStart?(context: TurnContext): void
   /**
+   * Fired once, immediately before the first model request of the turn.
+   *
+   * Goal rounds reserve a slot before the turn starts but only consume it here:
+   * a turn that fails during preparation must not burn a round (DSH admits a
+   * round only when its goal message actually enters a step).
+   */
+  onFirstStep?(): void
+  /**
    * Interception stages applied to every frame before `onEvent`, left to right
    * (masking, filtering). A stage returning `null` drops the frame.
    */
@@ -104,8 +112,6 @@ interface TurnOptions {
   spill?: SpillStore
   /** Initial task list; when omitted it is loaded from the session. */
   todos?: readonly TodoItem[]
-  /** Per-turn step ceiling (child agents get a smaller budget than the parent). */
-  maxSteps?: number
   /** Per-turn token budget, enforced before every request after the first. */
   maxTokens?: number
   hooks?: TurnHooks
@@ -283,8 +289,8 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
       toolRuntime: options.toolRuntime,
       toolContext,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
-      ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
       ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
+      onFirstStep: () => { options.hooks?.onFirstStep?.() },
       ...(options.compaction === undefined ? {} : { contextWindow: options.compaction.contextWindow }),
       onContextOverflow: async () => {
         const changed = await compactForOverflow(options, transcript)

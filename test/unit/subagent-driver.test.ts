@@ -18,7 +18,6 @@ const request: SubagentRequest = {
   label: '探查',
   prompt: 'inspect only',
   parentDepth: 0,
-  maxSteps: 2,
   maxTokens: 1000,
   permission: 'ask',
   cwd: process.cwd(),
@@ -156,27 +155,39 @@ function endlessProvider(calls: { count: number }) {
   })
 }
 
-test('子代理步数预算真的停住循环，失败结果保留已执行步数', async () => {
-  const calls = { count: 0 }
-  const driver = startSubagent({ ...request, maxSteps: 2 }, {
-    provider: endlessProvider(calls),
+test('子代理没有步数上限：超过 16 步仍继续，直到模型自然收口', async () => {
+  let calls = 0
+  const provider = providerOf(async () => {
+    calls += 1
+    if (calls <= 20) {
+      return {
+        content: '',
+        reasoning: '',
+        toolCalls: [{ id: `c${String(calls)}`, name: 'read', arguments: JSON.stringify({ path: `missing-${String(calls)}.txt` }) }],
+        usage: { promptTokens: 3, completionTokens: 2, totalTokens: 5 },
+        finishReason: 'tool_calls',
+      }
+    }
+    return { content: 'done', reasoning: '', toolCalls: [], usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 }, finishReason: 'stop' }
+  })
+  const driver = startSubagent(request, {
+    provider,
     messages: parent,
     tools: () => [],
     toolRuntime: new ToolRuntime([]),
     model: 'm',
     parentContext: { cwd: process.cwd(), permission: 'ask' },
-    idFactory: () => 'sub-budget-steps',
+    idFactory: () => 'sub-no-step-cap',
   })
   const result = await driver.result
-  assert.equal(calls.count, 2)
-  assert.equal(result.stopReason, 'error')
-  // 旧实现固定写 0，现场丢失；现在必须等于实际步数。
-  assert.equal(result.steps, 2)
+  assert.equal(result.stopReason, 'completed')
+  assert.equal(result.steps, 21)
+  assert.equal(calls, 21)
 })
 
 test('token 预算在执行前生效：子代理以 max-tokens 收口而不是先跑完', async () => {
   const calls = { count: 0 }
-  const driver = startSubagent({ ...request, maxSteps: 16, maxTokens: 5 }, {
+  const driver = startSubagent({ ...request, maxTokens: 5 }, {
     provider: endlessProvider(calls),
     messages: parent,
     tools: () => [],

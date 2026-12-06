@@ -11,12 +11,11 @@ export type SubagentPermission = 'plan' | 'ask' | 'acceptEdits'
 
 export type SubagentStopReason = 'completed' | 'aborted' | 'error' | 'max-tokens' | 'refusal'
 
-/** Delegation request: task + budget + permission snapshot + lineage. */
+/** Delegation request: task + token budget + permission snapshot + lineage. */
 export interface SubagentRequest {
   label: string
   prompt: string
   parentDepth: number
-  maxSteps: number
   maxTokens: number
   permission: SubagentPermission
   toolFilter?: readonly string[]

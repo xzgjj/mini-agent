@@ -10,7 +10,6 @@ test('缺省时给出一组可用的保守默认值', () => {
   assert.deepEqual(settings, {
     concurrency: 2,
     model: '',
-    maxSteps: 16,
     permission: 'ask',
     toolFilter: [],
     maxBackground: 4,
@@ -24,7 +23,6 @@ test('合法覆盖逐项生效，工具白名单复制而不是共享引用', ()
   const settings = resolveSubagentSettings({
     concurrency: 3,
     model: ' deepseek-chat ',
-    maxSteps: 8,
     permission: 'plan',
     toolFilter: filter,
     maxBackground: 2,
@@ -37,8 +35,8 @@ test('合法覆盖逐项生效，工具白名单复制而不是共享引用', ()
   assert.notEqual(settings.toolFilter, filter)
 })
 
-test('越界并发 / 步数 / 保留天数以 CONFIG 失败，不静默夹取', () => {
-  for (const patch of [{ concurrency: 0 }, { concurrency: 9 }, { maxSteps: 65 }, { retentionDays: 0 }, { maxBackground: -1 }]) {
+test('越界并发 / 保留天数以 CONFIG 失败，不静默夹取', () => {
+  for (const patch of [{ concurrency: 0 }, { concurrency: 9 }, { retentionDays: 0 }, { maxBackground: -1 }]) {
     assert.throws(() => resolveSubagentSettings(patch), (error: unknown) => error instanceof RuntimeError && error.code === 'CONFIG')
   }
 })
@@ -48,6 +46,8 @@ test('权限与白名单形状错误被拒绝；未知键忽略', () => {
   assert.throws(() => resolveSubagentSettings({ toolFilter: 'read' }), /must be a string\[\]/u)
   assert.throws(() => resolveSubagentSettings({ toolFilter: [''] }), /must be a string\[\]/u)
   assert.throws(() => resolveSubagentSettings([]), /must be an object/u)
-  const settings = resolveSubagentSettings({ unknown: true, concurrency: 2 })
+  const settings = resolveSubagentSettings({ unknown: true, concurrency: 2, maxSteps: 1 })
   assert.equal('unknown' in settings, false)
+  // 旧配置里的 maxSteps 已废弃：忽略而不是报错，避免升级后启动失败。
+  assert.equal('maxSteps' in settings, false)
 })
