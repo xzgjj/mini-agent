@@ -70,8 +70,6 @@ export class SessionStore implements SessionRepository {
   }
 
   /**
-   * Record a failed turn next to the transcript.
-   *
    * Record a failed turn alongside the transcript, so a session always shows
    * where it stopped instead of vanishing on error — the original incident
    * left no trace at all.
