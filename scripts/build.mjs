@@ -59,6 +59,14 @@ const smoke = (args) => {
 
 if (!smoke(['version']).includes(version)) throw new Error(`build: dist reports a version other than ${version}`)
 smoke(['help'])
+/**
+ * The closed vocabularies are what hosts embed against; CI gates them too.
+ * Checking them here catches a dist that starts but answers the wrong contract
+ * (for example a routing change that leaves `contract` unreachable).
+ */
+const contract = JSON.parse(smoke(['contract', '--json']))
+if (!Array.isArray(contract.errorCodes) || contract.errorCodes.length !== 8) throw new Error('build: dist contract lost the closed error vocabulary')
+if (!Array.isArray(contract.events) || contract.events.length !== 11) throw new Error('build: dist contract lost the event vocabulary')
 
 const archive = join(RELEASE, `dsh-min-${version}-${process.platform}-${process.arch}.zip`)
 if (process.platform === 'win32') {
