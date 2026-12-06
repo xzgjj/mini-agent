@@ -160,6 +160,7 @@ async function runSmoke() {
   await smokeSelectionCopy(win, { smokeValue, typePrompt })
   await smokeMarkdown(win, { smokeValue, typePrompt })
   await smokeDrop()
+  await smokeImageSend()
   await finishSmoke()
 }
 
@@ -363,6 +364,32 @@ async function smokeDrop() {
   await delay(120)
 }
 
+/** 图片附件端到端：真走 accept → renderer 模型 → agent.prompt，回包留给探针。 */
+async function smokeImageSend() {
+  if (smokeValue('DESKTOP_SMOKE_IMAGE') !== '1' || win === null) return
+  const dir = join(tmpdir(), `mini-agent-smoke-image-${String(process.pid)}`)
+  await mkdir(dir, { recursive: true })
+  const shot = join(dir, 'shot.png')
+  // 1x1 PNG：走的是真实的魔数嗅探与 base64 编码。
+  await writeFile(shot, Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex'))
+  await win.webContents.executeJavaScript(`(async () => {
+    const api = window.miniAgent
+    try {
+      const batch = await api.attachments.accept([${JSON.stringify(shot)}])
+      const kept = window.AttachmentModel.acceptBatch([], batch.accepted)
+      const images = kept.kept.filter(item => item.kind === 'image').map(item => item.path)
+      const sent = await api.agent.prompt('看图', null, images)
+      document.body.dataset.smokeImageImages = images.join('|')
+      document.body.dataset.smokeImageReply = String(sent?.text ?? '')
+    } catch (error) {
+      document.body.dataset.smokeImageImages = ''
+      document.body.dataset.smokeImageReply = ''
+      document.body.dataset.smokeImageError = String(error?.message ?? error)
+    }
+  })()`)
+  await delay(300)
+}
+
 /** Screenshot the window to `target` (no-op when unset or no window). */
 async function captureShot(target) {
   if (typeof target !== 'string' || target === '' || win === null) return
@@ -468,6 +495,11 @@ async function probeUi() {
       stripHidden: document.getElementById('attachment-strip').hidden
     },
     dropIpc: ${JSON.stringify(dropProbe)},
+    image: {
+      images: document.body.dataset.smokeImageImages ?? '',
+      reply: document.body.dataset.smokeImageReply ?? '',
+      error: document.body.dataset.smokeImageError ?? ''
+    },
     settings: {
       open: !document.getElementById('settings').hidden,
       modal: document.getElementById('settings').classList.contains('modal'),

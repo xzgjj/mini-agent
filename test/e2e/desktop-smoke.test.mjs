@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -373,6 +373,43 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.equal(result.ui.dropIpc.text, 'smoke 内容', 'IPC 能把文本读回来')
       assert.equal(result.ui.error, '')
     } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('图片附件经 IPC 到模型：请求体带图，回包进气泡', async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-image-'))
+    let body = ''
+    const server = createServer((request, response) => {
+      request.on('data', chunk => { body += chunk })
+      request.on('end', () => {
+        response.writeHead(200, { 'content-type': 'text/event-stream' })
+        response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '看到图了' } }] })}\n\n`)
+        response.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`)
+        response.end('data: [DONE]\n\n')
+      })
+    })
+    try {
+      await new Promise(listen => server.listen(0, '127.0.0.1', listen))
+      const port = server.address()?.port
+      // 路由声明自己收图，图片才会进请求体而不是退化成文本句柄。
+      await writeFile(join(home, 'config.json'), JSON.stringify({ model: { inputModalities: ['text', 'image'] } }), 'utf8')
+      const result = parse(await smoke({
+        DESKTOP_SMOKE_IMAGE: '1',
+        DSH_MIN_HOME: home,
+        DSH_HOME: home,
+        DSH_MIN_PROVIDER: 'deepseek',
+        DSH_MIN_MODEL: 'test-model',
+        DSH_MIN_BASE_URL: `http://127.0.0.1:${String(port)}`
+      }))
+      assert.equal(result.ui.image.error, '', '不应再出现附件路径错误')
+      assert.match(result.ui.image.images, /shot\.png$/u, '渲染层保留了图片路径')
+      assert.equal(result.ui.image.reply, '看到图了')
+      assert.match(body, /"image_url"/u, '模型请求里有图片块')
+      assert.match(body, /data:image\/png;base64,/u)
+    } finally {
+      server.close()
       await rm(home, { recursive: true, force: true })
     }
   })
