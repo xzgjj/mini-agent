@@ -136,7 +136,9 @@
 
 优先级（低 → 高）：内置默认 → `$DSH_MIN_HOME/config.json` → 环境变量 → 命令行 flag。
 
-`$DSH_MIN_HOME` 默认 `~/.dsh-min`；`config.json` 由 `writeAtomic` 写入（temp + rename，0600），首次写入自动建目录。工具结果 spill 固定在 `$DSH_MIN_HOME/spill`，会话删除时同步删除对应 `session-<hash>` 目录，启动时清理 30 天前的文件；它不受 `config.json` 控制，也不进入模型可写工作区。
+`$DSH_MIN_HOME` 默认 `~/.dsh-min`；`config.json` 由 `writeAtomic` 写入（temp + rename，0600），首次写入自动建目录。每次覆盖前把上一版留在同目录的 `config.json.bak`（内容未变时跳过），所以一次写坏或误删可以用它覆盖恢复；损坏的 `config.json` 会让命令以 `CONFIG` 退出并指出该文件。工具结果 spill 固定在 `$DSH_MIN_HOME/spill`，会话删除时同步删除对应 `session-<hash>` 目录，启动时清理 30 天前的文件；它不受 `config.json` 控制，也不进入模型可写工作区。
+
+模型配置、`providers.*`、界面偏好只存在本机 `$DSH_MIN_HOME` 与 `$DSH_HOME/.credentials.yaml`，不进仓库、不进 CI、不上传远端；换版本或重装不会搬到别处，只要 `$DSH_MIN_HOME` 不变就原样沿用。
 
 ```json
 {

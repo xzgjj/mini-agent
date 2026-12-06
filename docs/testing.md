@@ -390,3 +390,11 @@ node --test test/integration/
 | 关窗与托盘 | `test/unit/desktop-window-lifecycle.test.mjs` | unit | × 只 hide、托盘退出放行、无托盘退化为关闭、菜单动作映射（回归：点 × 直接退出） |
 | 滚动对齐 | `test/unit/desktop-scroll-policy.test.mjs`、`test/unit/desktop-process-card.test.mjs` | unit | 贴底 24px 判定、发送/回合结束/切会话强制落底、上翻不被新内容拽走（回归：发送后视图停在上一轮） |
 | IPC 通道 | `test/unit/desktop-contracts.test.mjs` | unit | `desktop:app:quit` 与 preload 一致、通道名唯一 |
+
+## P29 启动失败诊断与本地配置留存（2026-12，0.5.0 终端版本）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 子进程失败诊断 | `test/unit/desktop-agent-diagnostics.test.mjs` | unit | stderr 只留尾部且不无限增长、退出信息带出错行、运行时缺失/配置损坏/密钥失效/路径消失各有可执行提示（回归：`agent exited with code 1` 无任何线索） |
+| 运行时前置检查 | `test/unit/desktop-agent-diagnostics.test.mjs` | unit | node 与入口脚本缺失各自单列，不再等到第一次发消息才报错 |
+| 配置一代备份 | `test/unit/config-backup.test.ts` | unit | 覆盖前留下 `config.json.bak`、内容未变不重写备份、备份路径固定（回归：更新后本地模型配置无可恢复副本） |
