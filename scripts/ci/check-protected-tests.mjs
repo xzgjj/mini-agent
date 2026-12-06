@@ -26,7 +26,7 @@ function main() {
       continue;
     }
     if (under(p, approvalDirs) && !approved) {
-      problems.push(`受保护回归测试被修改：${p}（${approvalDirs.join("/")} 的变更必须由维护者批准，CI 侧需带 --approved 或 CI_PROTECTED_APPROVED=1）`);
+      problems.push(`受保护回归测试被修改：${p}（${approvalDirs.join('、')} 的变更必须由维护者批准，CI 侧需带 --approved 或 CI_PROTECTED_APPROVED=1）`);
     }
   }
   if (problems.length) fail(problems);
