@@ -41,9 +41,11 @@ describe('Agent IPC 参数边界', () => {
 
   it('prompt 非空且有上限', () => {
     assert.equal(assertPrompt('hi'), 'hi')
+    // 20k 曾是旧上限；长文档必须能进 IPC，由运行时压缩而不是在这里拒绝。
+    assert.equal(assertPrompt('x'.repeat(20_001)).length, 20_001)
     assert.throws(() => assertPrompt('   '), /non-empty/)
     assert.throws(() => assertPrompt(42), /non-empty/)
-    assert.throws(() => assertPrompt('x'.repeat(20_001)), /too long/)
+    assert.throws(() => assertPrompt('x'.repeat(1_000_001)), /too long/)
   })
 
   it('模型必须是 provider/model', () => {
