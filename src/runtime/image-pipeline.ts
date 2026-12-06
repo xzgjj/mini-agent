@@ -6,8 +6,6 @@
  * a turn degrades rather than fails. Only an unsupported container in strict
  * mode (the `read_image` tool) surfaces `IMAGE_UNSUPPORTED_FORMAT`.
  */
-import { createHash } from 'node:crypto'
-
 import { RuntimeError } from './errors.ts'
 import { IMAGE_LIMITS, planOffload, type BudgetDrop, type ImageLimits } from './image-budget.ts'
 import {
@@ -85,7 +83,19 @@ export async function buildImageBlocks(
 ): Promise<PipelineResult> {
   if (inputs.length === 0) return { blocks: [], images: [], drop: [] }
   if (!options.acceptsImages) {
-    return { blocks: inputs.map(input => ({ type: 'text' as const, text: textOnlyImageText(sha256(input.bytes)) })), images: [], drop: [] }
+    // Declared text-only: pixels never enter the request, but the bytes still
+    // land in the content-addressed store. Dropping them outright is what made
+    // the model answer "I only got a sha256" with nothing left to recover.
+    const blocks: ContentBlock[] = []
+    for (const input of inputs) {
+      if (sniffImage(input.bytes) === null) {
+        blocks.push({ type: 'text', text: `[image skipped: unsupported format "${input.name}"]` })
+        continue
+      }
+      const stored = await options.store.put(input.bytes)
+      blocks.push({ type: 'text', text: textOnlyImageText({ name: input.name, sha256: stored.id, path: stored.path }) })
+    }
+    return { blocks, images: [], drop: [] }
   }
   const limits = options.limits ?? IMAGE_LIMITS
   const prepared = await prepareAll(inputs, options, limits)
@@ -169,8 +179,4 @@ function assemble(
   }
   if (images.length === 0) blocks.push({ type: 'text', text: allImagesOmittedText(total) })
   return { blocks, images, drop: plan.drop }
-}
-
-function sha256(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex')
 }

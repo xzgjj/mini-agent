@@ -82,6 +82,12 @@ export interface ResolvedConfig {
   modelLabel: string
   /** Declared input modalities (`text` always implied). */
   inputModalities: readonly string[]
+  /**
+   * Whether the route takes pixels. `unknown` means neither the user nor the
+   * catalogue said: the runtime tries an image request instead of silently
+   * degrading, because "not declared" is not "text-only".
+   */
+  imageCapability: ImageCapability
   permission: PermissionMode
   apiKey: string
   theme: string
@@ -104,6 +110,25 @@ export interface ResolvedConfig {
   subagent: SubagentConfig
   mcpServers: Readonly<Record<string, McpServerConfig>>
   cliTools: Readonly<Record<string, CliToolConfig>>
+}
+
+/** Whether a route accepts pixels; `unknown` is a real third state. */
+export type ImageCapability = 'yes' | 'no' | 'unknown'
+
+/**
+ * Image capability in priority order: the user's declaration (`model
+ * modalities`), then the model catalogue, then "unknown".
+ *
+ * The old code collapsed the third case into text-only, which is why a vision
+ * model shipped with no declaration looked like a model that could not see.
+ */
+export function resolveImageCapability(
+  declared: readonly string[],
+  preset: readonly ('text' | 'image')[] | undefined,
+): ImageCapability {
+  if (declared.length > 0) return declared.includes('image') ? 'yes' : 'no'
+  if (preset === undefined) return 'unknown'
+  return preset.includes('image') ? 'yes' : 'no'
 }
 
 /** DSH's current desktop default; `off` and `high` remain selectable. */
@@ -233,12 +258,17 @@ export async function loadConfig(overrides: {
     overrides.reasoningEffort ?? file.reasoningEffort ?? process.env['DSH_MIN_REASONING'],
     provider,
   )
+  const declared = normalizeModalities(file.model?.inputModalities)
+  const presetModel = preset?.models.find(item => item.id === model)
+  const imageCapability = resolveImageCapability(declared, presetModel?.inputModalities)
+  const inputModalities = declared.length > 0 ? declared : (presetModel?.inputModalities ?? [])
   return {
     home: homeDir(),
     model: { provider, baseUrl, model },
     api: preset?.api ?? 'openai-completions',
     modelLabel: modelLabel(provider, model, providers),
-    inputModalities: normalizeModalities(file.model?.inputModalities),
+    inputModalities,
+    imageCapability,
     permission,
     apiKey: await resolveApiKey(provider, providers),
     theme: file.theme ?? 'dsh',

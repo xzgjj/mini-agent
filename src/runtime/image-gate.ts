@@ -23,8 +23,8 @@ export function requestImageHandleText(input: {
 }
 
 /** Placeholder for a route that only accepts text. */
-export function textOnlyImageText(sha256: string): string {
-  return `[image omitted because this model accepts text only; attachment sha256:${sha256}]`
+export function textOnlyImageText(input: { name: string; sha256: string; path: string }): string {
+  return `[image "${input.name}" sha256:${input.sha256}; this route declares text-only input, so no pixels were sent. Stored at "${input.path}" — switch to a model that accepts images, or read the copy outside this turn.]`
 }
 
 /** Placeholder for an image removed by a request budget. */

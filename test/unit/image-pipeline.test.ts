@@ -21,12 +21,22 @@ async function store(): Promise<ImageStore> {
   return new ImageStore({ root })
 }
 
-test('纯文本路由：每张图一条能力门占位，绝不装像素', async () => {
-  const result = await buildImageBlocks([{ bytes: PNG, name: 'a.png' }], { store: await store(), acceptsImages: false })
+test('纯文本路由：每张图一条能力门占位，像素不入请求但字节必须落库', async () => {
+  const pipelineStore = await store()
+  const result = await buildImageBlocks([{ bytes: PNG, name: 'a.png' }], { store: pipelineStore, acceptsImages: false })
   assert.equal(result.images.length, 0)
   assert.equal(result.blocks.length, 1)
-  assert.match(textOfBlocks(result.blocks), /accepts text only/u)
+  const text = textOfBlocks(result.blocks)
+  assert.match(text, /declares text-only input/u)
   assert.equal(result.blocks.some(block => block.type === 'image'), false)
+  // 占位里必须给出可读副本：这是「只留 sha256、工作区找不到图」的回归点。
+  const stored = text.match(/Stored at "([^"]+)"/u)?.[1] ?? ''
+  assert.notEqual(stored, '')
+  const id = text.match(/sha256:([a-f0-9]{64})/u)?.[1] ?? ''
+  const back = await pipelineStore.get(id)
+  assert.ok(back !== null, '降级后仍能从内容寻址存储读回字节')
+  assert.equal(back.bytes.equals(PNG), true)
+  assert.equal(stored, pipelineStore.pathOf(id, 'image/png'))
 })
 
 test('支持图片：一张图 = 句柄文本 + 像素块，base64 是裸串', async () => {

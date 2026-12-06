@@ -18,8 +18,8 @@ test('能力以 inputModalities 声明为准，缺失即纯文本', () => {
 
 test('三段占位文本保持 SPEC 口径', () => {
   assert.equal(
-    textOnlyImageText('a5382bc2'),
-    '[image omitted because this model accepts text only; attachment sha256:a5382bc2]',
+    textOnlyImageText({ name: 'x.png', sha256: 'a5382bc2', path: '/tmp/a5382bc2.png' }),
+    '[image "x.png" sha256:a5382bc2; this route declares text-only input, so no pixels were sent. Stored at "/tmp/a5382bc2.png" — switch to a model that accepts images, or read the copy outside this turn.]',
   )
   assert.equal(
     offloadedImageText('x.png', 'a5382bc2', '/tmp/x.webp'),

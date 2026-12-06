@@ -106,6 +106,9 @@ type ChatEvent =
       contextWindowLimit: number
       maxTokens: number
       reasoningEffort: ReasoningEffort
+      /** Effective input modalities; `image` is what the composer warns on. */
+      inputModalities: readonly string[]
+      imageCapability: 'yes' | 'no' | 'unknown'
     }
 
 /** Serve RPC until stdin closes or `shutdown`. */
@@ -149,6 +152,8 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
       contextWindowLimit: ctx.config.contextWindowLimit,
       maxTokens: ctx.config.maxTokens,
       reasoningEffort: ctx.config.reasoningEffort,
+      inputModalities: ctx.config.inputModalities,
+      imageCapability: ctx.config.imageCapability,
     })
   }
 
@@ -394,7 +399,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
             confirm: askTool,
             approvePlan: askPlan,
             sessions: ctx.store,
-            acceptsImages: ctx.config.inputModalities.includes('image'),
+            acceptsImages: ctx.config.imageCapability !== 'no',
             ...(subagents === null ? {} : {
               subagent: {
                 depth: 0,
@@ -479,7 +484,7 @@ async function promptContent(ctx: CliContext, message: string, paths: readonly s
   const inputs = await Promise.all(paths.map(async path => ({ bytes: await readImageFile(path), name: basename(path) })))
   const built = await buildImageBlocks(inputs, {
     store: new ImageStore(),
-    acceptsImages: ctx.config.inputModalities.includes('image'),
+    acceptsImages: ctx.config.imageCapability !== 'no',
   })
   return [{ type: 'text', text: message }, ...built.blocks]
 }
@@ -591,6 +596,8 @@ function switchMode(permission: 'read-only' | 'ask' | 'write'): 'plan' | 'ask' |
               contextWindowLimit: context.config.contextWindowLimit,
               maxTokens: context.config.maxTokens,
               reasoningEffort: context.config.reasoningEffort,
+              inputModalities: context.config.inputModalities,
+              imageCapability: context.config.imageCapability,
               tools: context.toolRuntime.schemas(permission).map(tool => tool.function.name),
             },
           })

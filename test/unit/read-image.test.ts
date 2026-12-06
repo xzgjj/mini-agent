@@ -32,11 +32,13 @@ test('支持图片的会话：结果 content 带 image block 与句柄，且只�
   assert.match(result.content, /stored at/u)
 })
 
-test('纯文本模型：结果只有占位文本，不装像素', async () => {
+test('纯文本模型：结果只有占位文本，不装像素，但字节仍落库可回收', async () => {
   const { cwd, store } = await fixture()
   const result = await executeReadImage({ path: 'a.png' }, { cwd, permission: 'plan', acceptsImages: false }, store)
   assert.equal(result.blocks?.some(block => block.type === 'image'), false)
-  assert.match(result.content, /accepts text only/u)
+  assert.match(result.content, /declares text-only input/u)
+  const id = result.content.match(/sha256:([a-f0-9]{64})/u)?.[1] ?? ''
+  assert.ok((await store.get(id)) !== null, '降级占位指向的副本必须可读')
 })
 
 test('格式以 magic bytes 判定：伪装成 .png 的文本报 IMAGE_UNSUPPORTED_FORMAT', async () => {

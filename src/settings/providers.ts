@@ -20,6 +20,12 @@ export interface ModelPreset {
   label: string
   contextWindow: number
   maxTokens: number
+  /**
+   * Declared input modalities. Only `image` changes the request shape, and only
+   * when the route says so: a model absent from this table is *unknown*, which
+   * the runtime tries rather than pretends to be text-only.
+   */
+  inputModalities?: readonly ('text' | 'image')[]
 }
 
 export interface ProviderPreset {
@@ -48,8 +54,8 @@ export const BUILTIN_PROVIDERS: Readonly<Record<string, ProviderPreset>> = {
     defaultModel: 'deepseek-flash',
     custom: false,
     models: [
-      { id: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash', contextWindow: 1_000_000, maxTokens: 256_000 },
-      { id: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro', contextWindow: 1_000_000, maxTokens: 256_000 },
+      { id: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash', contextWindow: 1_000_000, maxTokens: 256_000, inputModalities: ['text'] },
+      { id: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro', contextWindow: 1_000_000, maxTokens: 256_000, inputModalities: ['text'] },
     ],
   },
   openai: {
@@ -61,10 +67,10 @@ export const BUILTIN_PROVIDERS: Readonly<Record<string, ProviderPreset>> = {
     defaultModel: 'gpt-4o-mini',
     custom: false,
     models: [
-      { id: 'gpt-4o-mini', label: 'GPT-4o mini', contextWindow: 128_000, maxTokens: 16_384 },
-      { id: 'gpt-4o', label: 'GPT-4o', contextWindow: 128_000, maxTokens: 16_384 },
-      { id: 'gpt-4.1', label: 'GPT-4.1', contextWindow: 1_047_576, maxTokens: 32_768 },
-      { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini', contextWindow: 1_047_576, maxTokens: 32_768 },
+      { id: 'gpt-4o-mini', label: 'GPT-4o mini', contextWindow: 128_000, maxTokens: 16_384, inputModalities: ['text', 'image'] },
+      { id: 'gpt-4o', label: 'GPT-4o', contextWindow: 128_000, maxTokens: 16_384, inputModalities: ['text', 'image'] },
+      { id: 'gpt-4.1', label: 'GPT-4.1', contextWindow: 1_047_576, maxTokens: 32_768, inputModalities: ['text', 'image'] },
+      { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini', contextWindow: 1_047_576, maxTokens: 32_768, inputModalities: ['text', 'image'] },
     ],
   },
   anthropic: {
@@ -76,10 +82,10 @@ export const BUILTIN_PROVIDERS: Readonly<Record<string, ProviderPreset>> = {
     defaultModel: 'claude-sonnet-4-5',
     custom: false,
     models: [
-      { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5', contextWindow: 1_000_000, maxTokens: 64_000 },
-      { id: 'claude-opus-4-6', label: 'Claude Opus 4.6', contextWindow: 1_000_000, maxTokens: 128_000 },
-      { id: 'claude-opus-4-8', label: 'Claude Opus 4.8', contextWindow: 1_000_000, maxTokens: 128_000 },
-      { id: 'claude-opus-5', label: 'Claude Opus 5', contextWindow: 1_000_000, maxTokens: 128_000 },
+      { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5', contextWindow: 1_000_000, maxTokens: 64_000, inputModalities: ['text', 'image'] },
+      { id: 'claude-opus-4-6', label: 'Claude Opus 4.6', contextWindow: 1_000_000, maxTokens: 128_000, inputModalities: ['text', 'image'] },
+      { id: 'claude-opus-4-8', label: 'Claude Opus 4.8', contextWindow: 1_000_000, maxTokens: 128_000, inputModalities: ['text', 'image'] },
+      { id: 'claude-opus-5', label: 'Claude Opus 5', contextWindow: 1_000_000, maxTokens: 128_000, inputModalities: ['text', 'image'] },
     ],
   },
   google: {
@@ -92,10 +98,10 @@ export const BUILTIN_PROVIDERS: Readonly<Record<string, ProviderPreset>> = {
     defaultModel: 'gemini-2.5-flash',
     custom: false,
     models: [
-      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', contextWindow: 1_048_576, maxTokens: 65_536 },
-      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', contextWindow: 1_048_576, maxTokens: 65_536 },
-      { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview', contextWindow: 1_048_576, maxTokens: 65_536 },
-      { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash', contextWindow: 1_048_576, maxTokens: 8_192 },
+      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', contextWindow: 1_048_576, maxTokens: 65_536, inputModalities: ['text', 'image'] },
+      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', contextWindow: 1_048_576, maxTokens: 65_536, inputModalities: ['text', 'image'] },
+      { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview', contextWindow: 1_048_576, maxTokens: 65_536, inputModalities: ['text', 'image'] },
+      { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash', contextWindow: 1_048_576, maxTokens: 8_192, inputModalities: ['text', 'image'] },
     ],
   },
   moonshotai: {
@@ -196,8 +202,8 @@ export const BUILTIN_PROVIDERS: Readonly<Record<string, ProviderPreset>> = {
     defaultModel: 'grok-4.3',
     custom: false,
     models: [
-      { id: 'grok-4.3', label: 'Grok 4.3', contextWindow: 1_000_000, maxTokens: 30_000 },
-      { id: 'grok-4.5', label: 'Grok 4.5', contextWindow: 500_000, maxTokens: 500_000 },
+      { id: 'grok-4.3', label: 'Grok 4.3', contextWindow: 1_000_000, maxTokens: 30_000, inputModalities: ['text', 'image'] },
+      { id: 'grok-4.5', label: 'Grok 4.5', contextWindow: 500_000, maxTokens: 500_000, inputModalities: ['text', 'image'] },
       { id: 'grok-build-0.1', label: 'Grok Build 0.1', contextWindow: 256_000, maxTokens: 256_000 },
     ],
   },
@@ -346,10 +352,10 @@ export const BUILTIN_PROVIDERS: Readonly<Record<string, ProviderPreset>> = {
     defaultModel: 'mimo-v2.5-pro',
     custom: false,
     models: [
-      { id: 'mimo-v2.5-pro', label: 'MiMo-V2.5-Pro', contextWindow: 1_048_576, maxTokens: 131_072 },
-      { id: 'mimo-v2.5', label: 'MiMo-V2.5', contextWindow: 1_048_576, maxTokens: 131_072 },
-      { id: 'mimo-v2-pro', label: 'MiMo-V2-Pro', contextWindow: 1_048_576, maxTokens: 131_072 },
-      { id: 'mimo-v2-flash', label: 'MiMo-V2-Flash', contextWindow: 262_144, maxTokens: 65_536 },
+      { id: 'mimo-v2.5-pro', label: 'MiMo-V2.5-Pro', contextWindow: 1_048_576, maxTokens: 131_072, inputModalities: ['text', 'image'] },
+      { id: 'mimo-v2.5', label: 'MiMo-V2.5', contextWindow: 1_048_576, maxTokens: 131_072, inputModalities: ['text', 'image'] },
+      { id: 'mimo-v2-pro', label: 'MiMo-V2-Pro', contextWindow: 1_048_576, maxTokens: 131_072, inputModalities: ['text', 'image'] },
+      { id: 'mimo-v2-flash', label: 'MiMo-V2-Flash', contextWindow: 262_144, maxTokens: 65_536, inputModalities: ['text', 'image'] },
     ],
   },
   'qwen-token-plan-cn': {

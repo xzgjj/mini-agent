@@ -2,6 +2,7 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -729,6 +730,107 @@ test('图片附件走完 RPC：provider 收到 image_url data URL，回合正常
   const image = blocks.find(block => block.type === 'image_url')
   assert.ok(image?.image_url !== undefined, '请求体里应有图片块')
   assert.match(image.image_url.url, /^data:image\/png;base64,/u)
+
+  await client.request('shutdown')
+})
+
+test('声明纯文本的路由：不发像素，但占位里给出可读副本', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-text-only-home-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-text-only-cwd-'))
+  dirs.push(home, workspace)
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex')
+  const imagePath = join(workspace, 'shot.png')
+  await writeFile(imagePath, png)
+  await writeFile(join(home, 'config.json'), JSON.stringify({ model: { inputModalities: ['text'] } }), 'utf8')
+
+  let body = ''
+  const baseUrl = await serve((_request, res, req) => {
+    let raw = ''
+    req.on('data', chunk => { raw += String(chunk) })
+    req.on('end', () => {
+      body = raw
+      sse(res, textTurn('只有文字'))
+    })
+  })
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      USERPROFILE: home,
+      HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'deepseek',
+      DSH_MIN_MODEL: 'test-model',
+      DSH_MIN_BASE_URL: baseUrl,
+      DSH_MIN_PERMISSION: 'ask',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  children.push(child)
+  const client = new Client(child)
+  await client.request('initialize', { permission: 'ask', newSession: true })
+
+  const reply = await client.request('prompt', { message: '看图', images: [imagePath] })
+  assert.equal(reply.text, '只有文字')
+  assert.doesNotMatch(body, /"image_url"/u, '声明的纯文本路由不得收到像素')
+
+  const sent = JSON.parse(body) as { messages: { role: string; content: unknown }[] }
+  const blocks = sent.messages.at(-1)?.content as { type: string; text?: string }[]
+  const placeholder = blocks.find(block => block.type === 'text' && block.text?.includes('text-only input'))?.text ?? ''
+  assert.notEqual(placeholder, '', '占位要说明为什么没有像素')
+  const stored = placeholder.match(/Stored at "([^"]+)"/u)?.[1] ?? ''
+  assert.notEqual(stored, '', '占位必须给出可读副本路径')
+  assert.equal(existsSync(stored), true, `降级后副本应真的存在：${stored}`)
+  assert.equal((await readFile(stored)).equals(png), true)
+
+  await client.request('shutdown')
+})
+
+test('能力未知的路由：先按支持图片发送，不静默降级', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-unknown-home-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-unknown-cwd-'))
+  dirs.push(home, workspace)
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex')
+  const imagePath = join(workspace, 'shot.png')
+  await writeFile(imagePath, png)
+  await writeFile(join(home, 'config.json'), JSON.stringify({
+    model: { provider: 'moonshot', model: 'kimi-k2' },
+    providers: { moonshot: { baseURL: 'http://127.0.0.1:9', models: [{ id: 'kimi-k2' }] } },
+  }), 'utf8')
+
+  let body = ''
+  const baseUrl = await serve((_request, res, req) => {
+    let raw = ''
+    req.on('data', chunk => { raw += String(chunk) })
+    req.on('end', () => {
+      body = raw
+      sse(res, textTurn('试过了'))
+    })
+  })
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      USERPROFILE: home,
+      HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'moonshot',
+      DSH_MIN_MODEL: 'kimi-k2',
+      DSH_MIN_BASE_URL: baseUrl,
+      DSH_MIN_PERMISSION: 'ask',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  children.push(child)
+  const client = new Client(child)
+  await client.request('initialize', { permission: 'ask', newSession: true })
+
+  await client.request('prompt', { message: '看图', images: [imagePath] })
+  assert.match(body, /"image_url"/u, '未知能力按支持图片处理')
 
   await client.request('shutdown')
 })
