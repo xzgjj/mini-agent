@@ -19,6 +19,7 @@ import type { CustomProviderConfig, ModelPreset, ProviderApi, ProviderPreset } f
 import { resolveWebConfig } from './web.ts'
 import type { ResolvedWebConfig, WebFileConfig } from './web.ts'
 import { resolveSubagentSettings, type SubagentSettings } from './subagent.ts'
+import { resolveGoalConfig, type GoalConfig } from './goal.ts'
 import { resolveSubagentConfig, resolveUiSettings, type SubagentConfig, type UiSettings } from './ui.ts'
 
 export { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS }
@@ -67,6 +68,8 @@ interface FileConfig {
   ui?: Partial<UiSettings> & { subagent?: Partial<SubagentSettings> }
   /** Delegation switchboard (DSH `subagent.*`). */
   subagent?: Partial<SubagentConfig>
+  /** Goal budget: rounds are the outer limit, steps are unbounded (DSH `goal.*`). */
+  goal?: unknown
   /** Custom model providers, DSH's "自定义模型 API" equivalent. */
   providers?: Record<string, CustomProviderConfig>
   mcpServers?: Record<string, Partial<McpServerConfig>>
@@ -108,6 +111,8 @@ export interface ResolvedConfig {
   ui: UiSettings & { subagent: SubagentSettings }
   /** Resolved `subagent.*` switchboard. */
   subagent: SubagentConfig
+  /** Resolved `goal.*` budget; validated on load. */
+  goal: GoalConfig
   mcpServers: Readonly<Record<string, McpServerConfig>>
   cliTools: Readonly<Record<string, CliToolConfig>>
 }
@@ -286,6 +291,7 @@ export async function loadConfig(overrides: {
     web: resolveWebConfig(file.web),
     ui: { ...resolveUiSettings(file.ui), subagent: resolveSubagentSettings(file.ui?.subagent) },
     subagent: resolveSubagentConfig(file.subagent),
+    goal: resolveGoalConfig(file.goal),
     mcpServers: parseMcpServers(file.mcpServers),
     cliTools: parseCliTools(file.cliTools),
   }

@@ -699,6 +699,7 @@ function registerIpc() {
     return await client.respond(approval.requestId, approval.allow, approval.feedback)
   })
   handle(CHANNELS.agentCompact, async payload => await pool.request(requireSession(payload), 'compact', { focus: String(payload?.focus ?? '').slice(0, 2000) }))
+  handle(CHANNELS.agentGoal, async payload => await pool.request(requireSession(payload), 'goal', { command: String(payload?.command ?? '').slice(0, 4000) }))
   handle(CHANNELS.agentPermissionSet, async payload => await pool.request(requireSession(payload), 'permission.set', { mode: assertPermissionMode(payload?.mode) }))
   handle(CHANNELS.agentModelSet, async payload => await pool.request(requireSession(payload), 'model.set', { value: assertModelValue(payload?.value) }))
   handle(CHANNELS.agentSessionNew, async payload => await pool.open({

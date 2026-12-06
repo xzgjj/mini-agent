@@ -28,6 +28,7 @@ const SLASH_COMMANDS: readonly { value: string; label: string }[] = [
   { value: '/context', label: '/context — 上下文用量、set/reset' },
   { value: '/compact', label: '/compact — 压缩上下文（可带关注点）' },
   { value: '/permission', label: '/permission — 权限模式' },
+  { value: '/goal', label: '/goal — 目标：查看/创建/暂停/恢复/清除' },
   { value: '/new', label: '/new — 新会话' },
   { value: '/session', label: '/session — 当前会话' },
   { value: '/clear', label: '/clear — 清屏' },
@@ -109,7 +110,7 @@ export function applyFileToken(_token: CompletionToken, item: CompletionItem): {
 
 /** Replace the slash token; argument-taking commands get one trailing space. */
 export function applySlashToken(item: CompletionItem): string {
-  const needsSpace = item.value === '/model' || item.value === '/context' || item.value === '/permission' || item.value === '/compact' || item.value === '/session'
+  const needsSpace = item.value === '/model' || item.value === '/context' || item.value === '/permission' || item.value === '/goal' || item.value === '/compact' || item.value === '/session'
   return needsSpace ? `${item.value} ` : item.value
 }
 

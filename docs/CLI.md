@@ -42,7 +42,6 @@
 | `-s, --session <id>` | 继续会话（前缀唯一匹配） |
 | `--save` | 保存本次会话 |
 | `--cwd <路径>` | 工作目录 |
-| `--timeout <毫秒>` | 回合看门狗（默认 1 200 000） |
 
 管理命令：
 
@@ -79,7 +78,7 @@
 | `read_image` | magic bytes 认 PNG/JPEG/WebP/GIF，入库后回 image block | 只读、受能力门与三档预算约束；不认格式报 `IMAGE_UNSUPPORTED_FORMAT` |
 | `memory_write` | 写项目层或私有层长期记忆 | 项目层 `acceptEdits` 直写；私有层永远要确认；`plan`/`deny` 拒绝 |
 | `reference_session` | 读取另一个会话的只读快照 | 按 id 或唯一前缀；快照上限 8,000 字符，不复制统计/待办 |
-| `subagent` | 一次性子代理，同步返回最终报告 | `subagent.enabled` 为真才出现；深度/并发/步数受设置约束；子权限取父快照与 `ui.subagent.permission` 中更严的一侧；没有后台模式 |
+| `subagent` | 一次性子代理，同步返回最终报告 | `subagent.enabled` 为真才出现；深度/并发受设置约束（**无步数上限**）；子权限取父快照与 `ui.subagent.permission` 中更严的一侧；没有后台模式 |
 | `bash` | 捕获 stdout/stderr，末尾标记退出码 | 默认超时 120 s、最大 600 s；捕获上限 4 MiB；超时/取消保留已产生的部分输出，标记 `[timed out after N ms]` / `[canceled]`；成功或失败都以 `[exit code: N]` 结尾 |
 | spill | 工具结果超过 12,500 估算 token 时落盘，只把首尾预览写回转录 | 存在 `$DSH_MIN_HOME/spill/session-<hash>/`；`read` 与错误结果豁免；通知含完整路径，可用 `read`/`bash grep` 取回；保存失败保留原文 |
 | 压缩 | 上下文达到 80% 先修剪超大工具结果；仍不够才让模型生成结构化摘要 | 摘要保留最近 16% 窗口的逐字尾部；摘要不缩小则拒绝；溢出只压缩重试一次；手动 `compact` 允许极小历史 |
@@ -96,7 +95,7 @@
 
 | 方法 | 参数 | 返回 | 说明 |
 | --- | --- | --- | --- |
-| `initialize` | `permission?`、`session?`、`newSession?` | 版本/模型/权限/会话/消息/工具名/`todos` | 必须先调用，否则其余方法回 `CONFIG` |
+| `initialize` | `permission?`、`session?`、`newSession?` | 版本/模型/权限/会话/消息/工具名/`todos`/`goal` | 必须先调用，否则其余方法回 `CONFIG` |
 | `ping` | — | `{pong:true}` | 存活探测 |
 | `prompt` | `message`、`images?`（绝对路径数组） | 回合结束后 `{text,steps,toolCalls,usage}` | 立即受理，过程走事件；在飞时回 `BUSY`；图片经六步管线变成 content blocks |
 | `cancel` | — | `{canceled:boolean}` | 取消在飞回合并清空挂起审批 |
@@ -108,6 +107,7 @@
 | `session.list` / `session.trace` | `session?` | 会话列表 / 完整轨迹 | `trace` 可读在跑会话 |
 | `subagent.list` / `subagent.interrupt` | `id`（interrupt） | 快照列表 / `{accepted}` | 会话级数据：桌面必须路由到拥有该会话的子进程；未知 id 的 interrupt 是 no-op |
 | `config.get` | — | 当前配置 | 与桌面状态栏同源 |
+| `goal` | `input`（`/goal` 后的文本）、`session?` | `{goal,text}` | 与 TUI/REPL 共用同一解析器；无 goal 的 `input` 为空时显示用法；控制词必须占满整行 |
 | `compact` | `focus?` | `{ok,summary,tokens}` | 手动压缩，要求空闲 |
 | `shutdown` | — | `{bye:true}` | 先等回合结束（30 s 后强制取消） |
 
@@ -128,9 +128,26 @@
 | `todo-updated` | `todo_write` 成功后的整张任务表，带 `todos[]` |
 | `subagent.started` / `subagent.finished` | 子任务快照（id/label/status/depth/steps/usage）；finished 带最后文本 |
 | `compaction-error` | 自动压缩失败但回合继续，带错误码与消息 |
+| `goal-start` / `goal-state` / `goal-round` / `goal-warning` / `goal-end` | 目标快照、轮次开始、软令牌/停滞提醒、终态；`goal-state.goal=null` 表示已清除 |
+| `stall-warning` | 回合 60 分钟没有任何 LoopEvent；只提醒，120 分钟后 `TIMEOUT` 中止 |
 | `permission-changed` / `session` / `config` / `compacting` | 状态广播 |
 
 横切：所有帧在离开进程前过一遍 `runtime/event-pipe.ts` 的阶段链，RPC 默认装 `redactSecrets()`（`sk-*`、`Bearer` 在文本、工具参数、工具输出与 `done` 结果里替换为 `[REDACTED]`）。脱敏只作用于展示帧，转录与返回值仍是原文。
+
+### 2.3 `/goal` 目标命令
+
+目标只由显式 `/goal` 创建；计划批准**不会**创建或启动 goal。TUI、REPL、desktop 与 RPC 共用 `src/runtime/goal-command.ts` 的解析和状态文本。
+
+| 输入 | 行为 | 示例 |
+| --- | --- | --- |
+| `/goal` | 显示目标、phase、轮次/上限、token 软限、活跃时长、blocker、下一步 | `/goal` |
+| `/goal <objective>` | 创建 active goal；`autoContinue=true` 时立即续行 | `/goal 完成 P30 并跑通 CI` |
+| `/goal edit <objective>` | 只改目标，不改 phase/续行 | `/goal edit 先修 CI 再打包` |
+| `/goal pause` | 暂停、停用续行，并中止当前目标轮 | `/goal pause` |
+| `/goal resume` | 恢复 paused / 会话恢复后的 active-disarmed；轮次耗尽拒绝 | `/goal resume` |
+| `/goal clear` | 写 null 墓碑，历史保留 | `/goal clear` |
+
+控制词只有 `clear/pause/resume/edit`，且必须占满整行；`/goal pause after verification` 会被当作字面目标创建。目标轮次上限默认 200，令牌 1B 只提醒，不设总耗时；60/120 分钟只用于“完全无事件”的停滞保护。
 
 ## 3 配置加载
 
@@ -149,6 +166,15 @@
   "reasoningEffort": "max",
   "ui": { "fontSize": 14, "locale": "zh-CN", "density": "normal" },
   "subagent": { "enabled": false, "permission": "ask", "maxDepth": 3, "maxConcurrent": 1 },
+  "goal": {
+    "enabled": true,
+    "maxRounds": 200,
+    "maxTokens": 1000000000,
+    "autoContinue": true,
+    "stallWarnMinutes": 60,
+    "stallAbortMinutes": 120,
+    "stalledRounds": 3
+  },
   "web": {
     "searchProvider": "deepseek-official",
     "fetchProvider": "http",
@@ -189,6 +215,20 @@
 | `maxBackground` | 4 | 已结算子任务记录的保留条数（父会话列表口径），超出即淘汰最旧 |
 | `retentionDays` | 7 | 已结算子任务记录的保留天数，过期在下次 `subagent.list` 时清理 |
 
+`goal.*` 是 P30 的预算面（替代已删除的 64 步硬闸）：
+
+| 键 | 默认 | 范围/语义 |
+| --- | --- | --- |
+| `enabled` | true | 关闭后 `/goal create/resume` 以 `CONFIG` 拒绝 |
+| `maxRounds` | 200 | 1–10,000；耗尽记 `blocked: round-limit` |
+| `maxTokens` | 1,000,000,000 | 1,000,000–2,000,000,000；**只提醒**，80%/100% 各一次 |
+| `autoContinue` | true | 显式创建后是否立即武装；计划批准从不创建 goal |
+| `stallWarnMinutes` | 60 | 回合完全无 LoopEvent 的提醒阈值 |
+| `stallAbortMinutes` | 120 | 仍无事件则中止本回合；必须大于 warn |
+| `stalledRounds` | 3 | 连续无工具调用且待办不变的轮次上限，记 `blocked: stalled` |
+
+时间只用于停滞保护，不是目标总时长；任何文本/思考/工具/step/usage 事件都会重置计时。
+
 模型目录：内置 23 家厂商（`src/settings/providers.ts`，对齐 DSH 的 pi-ai 目录）：DeepSeek、OpenAI、Anthropic、Google Gemini、Moonshot AI（国际/国内）、Z.AI（含 Coding CN）、MiniMax（国际/国内）、xAI、Groq、Mistral、Together、OpenRouter、NVIDIA、Cerebras、Hugging Face Router、Ant Ling、Fireworks、小米 MiMo、Qwen Token Plan（国际/国内）。每条带自己的 `apiKeyEnv`、`baseURL`、模型上限与协议（`openai-completions` 或 `anthropic-messages`）；`providers.<id>` 合并成同一个 resolved 目录；未知模型保留配置上限，`min(配置, 模型上限)` 生效。需要云端 IAM / 部署 id / OAuth 应用的厂商（Bedrock、Vertex、Azure OpenAI、Codex、Copilot、Cloudflare 账号路由）未列入——没有对应鉴权流程就不在设置页里假装可用。provider 行与凭据状态由 `model list --json` 统一产出，CLI、TUI、桌面设置页读同一份。
 
 ## 4 凭据
@@ -224,12 +264,15 @@
 | `DSH_MIN_CONTEXT_WINDOW` / `DSH_MIN_MAX_TOKENS` / `DSH_MIN_REASONING` | 生成参数默认值 |
 | `DSH_MIN_PERMISSION` | 本次启动的审批模式覆盖（不写回配置） |
 | `DSH_MIN_SHELL` | 覆盖 `bash` 工具解释器（Windows 追加 `-Command`，其他平台 `-c`） |
+| `DSH_MIN_GOAL_ROUNDS` / `DSH_MIN_GOAL_TOKENS` | 目标轮次 / 软令牌上限 |
+| `DSH_MIN_GOAL_STALL_WARN_MIN` / `DSH_MIN_GOAL_STALL_ABORT_MIN` | 停滞提醒 / 中止分钟数；abort 必须大于 warn |
+| `DSH_MIN_GOAL_STALLED_ROUNDS` | 连续无进展轮次上限 |
 
 ## 7 退出码
 
 `0` 成功 · `2` 用法/配置 · `3` UNAVAILABLE · `4` BUSY · `5` 空回复 · `6` 取消 · `7` 超时 · `8` 协议 · `9` PROVIDER/AUTH/CONTEXT/TOOL/BUDGET/内部 · `10` 提问失败。
 
-`BUDGET` 表示回合令牌预算在请求前耗尽（子代理的 `maxTokens`），映射 `9`；与 `TOOL` 的步数上限一样，属于「可重试但应先缩小任务」的错误。
+`BUDGET` 表示回合令牌预算在请求前耗尽（子代理的 `maxTokens`），映射 `9`；属于「可重试但应先缩小任务」的错误。回合本身没有步数上限，也不再因总耗时被 `--timeout` 中止。
 
 `TOOL_OUTCOME_UNKNOWN`（已派发但结果未知）与 `TOOL_NOT_STARTED`（未派发）都映射 `9`；它们的区别只在错误码与回填文案，不会改变进程退出码。RPC 客户端应把两者当作可重试性不同的错误：前者仅在只读/幂等时才可安全重试。
 
@@ -286,6 +329,12 @@ dsh-min settings show --json
 dsh-min settings set fontSize 16
 dsh-min settings set enabled true        # 子 Agent 工具总开关；重开会话生效
 dsh-min settings set maxConcurrent 2
+
+# 长期目标（只在显式 /goal 后创建；默认 200 轮，令牌 1B 只提醒）
+dsh-min                              # 进入 TUI 后：/goal 完成 P30 并跑通 CI
+# 同一命令也可经 RPC：{"id":1,"method":"goal","params":{"input":"完成 P30 并跑通 CI"}}
+# 查看 / 暂停 / 恢复 / 清除：/goal、/goal pause、/goal resume、/goal clear
+# 跑满 200 轮或连续 3 轮无进展会 blocked；不会自动重试，需 /goal resume 或 clear
 
 # 子 Agent / 记忆 / 跨会话（模型在回合内按需调用）
 dsh-min -p "把这个仓库的 CI 失败原因拆成两个子任务并行调查" --permission acceptEdits

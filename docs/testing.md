@@ -54,7 +54,7 @@
 | 工具源注册、权限投影、重名与分发 | `test/unit/tool-runtime.test.ts` |
 | 原生搜索映射、Web 结果格式与缺 key | `test/unit/web-tools.test.ts` |
 | SSRF、逐跳重定向、HTML 文本化、抓取上限 | `test/unit/web-tools.test.ts` |
-| 回合步数上限与重复调用熔断 | `test/unit/runtime-loop.test.ts` |
+| 回合无步数上限与重复调用熔断 | `test/unit/runtime-loop.test.ts` |
 | `tools --json` CLI 接线 | `test/e2e/cli.test.ts`（`tools` 用例） |
 | MCP stdio 初始化、发现、调用、坏服务器降级 | `test/unit/mcp-client.test.ts` |
 | 命名 CLI 工具无 shell、argv、审批门 | `test/unit/cli-source.test.ts` |
@@ -391,7 +391,22 @@ node --test test/integration/
 | 滚动对齐 | `test/unit/desktop-scroll-policy.test.mjs`、`test/unit/desktop-process-card.test.mjs` | unit | 贴底 24px 判定、发送/回合结束/切会话强制落底、上翻不被新内容拽走（回归：发送后视图停在上一轮） |
 | IPC 通道 | `test/unit/desktop-contracts.test.mjs` | unit | `desktop:app:quit` 与 preload 一致、通道名唯一 |
 
-## P29 启动失败诊断与本地配置留存（2026-12，0.5.0 终端版本）
+## P30 目标轮次、软令牌与停滞看门狗（2026-12，0.5.0 终端版本）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| goal 状态机 | `test/unit/goal-state.test.ts` | unit | 创建/编辑/暂停/恢复/完成/阻塞、200 轮与 1B 默认、`stalledRounds`、旧行缺字段容错、`time-limit` 仅解码 |
+| 轮次驱动 | `test/unit/goal-runner.test.ts` | unit | 准入只计一次、人类抢占让位、取消/异常暂停不重试、round-limit、stalled、令牌 80%/100% 提醒、clear 后旧驱动不写回 |
+| 会话级生命周期 | `test/unit/goal-session.test.ts` | unit | 只显式创建、未完成不可替换、pause/resume/clear、load 后 disarmed；clear 先停续行再落墓碑，落盘失败也保持 disarmed |
+| `/goal` 解析与状态 | `test/unit/goal-command.test.ts` | unit | show/create/edit/pause/resume/clear、控制词必须占满整行、`/goal edit` 缺目标 `CONFIG` |
+| goal 配置 | `test/unit/settings-goal.test.ts` | unit | 默认 200/1B/60/120/3、范围错误、abort 必须大于 warn、五项环境变量覆盖 |
+| 停滞看门狗 | `test/unit/runtime-loop-stall.test.ts` | unit | 完全无事件先 warning 后 `TIMEOUT`；持续文本事件超过 abort 阈值仍正常完成（回归：把总时长当硬闸） |
+| goal 持久化 | `test/unit/runtime-store.test.ts` | unit | `goal` 行往返、null 墓碑、最后合法行胜出、旧会话无行返回 null |
+| 桌面目标条 | `test/unit/desktop-chat-state.test.mjs` | unit | `goal-*` 投影到 `state.goal`、提醒进入时间线、clear 后清空 |
+| 会话仓储兼容 | `test/unit/session-repository.test.ts`、`test/unit/session-reference.test.ts` | unit | MemoryRepository/fixture 带 `goal:null`，旧构造不破 |
+| 无步数上限回归 | `test/unit/runtime-turn.test.ts`、`test/unit/subagent-driver.test.ts` | unit | 主/子回合均无 64/16 步截断；预算只由 `maxTokens` 收口 |
+
+
 
 | 能力 | 测试文件 | 层级 | 抓什么 |
 | --- | --- | --- | --- |

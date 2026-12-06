@@ -18,7 +18,7 @@ class MemoryRepository implements SessionRepository {
   async create(input: { cwd: string; model: string }): Promise<SessionMeta> {
     const id = `mem${String(this.records.size + 1)}`
     const meta: SessionMeta = { id, createdAt: new Date(0).toISOString(), cwd: input.cwd, model: input.model, title: '' }
-    this.records.set(id, { meta, messages: [], checkpoint: null, todos: [], turnStats: [] })
+    this.records.set(id, { meta, messages: [], checkpoint: null, todos: [], goal: null, turnStats: [] })
     return meta
   }
 
@@ -52,6 +52,14 @@ class MemoryRepository implements SessionRepository {
 
   async loadTodos(id: string): Promise<TodoItem[]> {
     return [...this.get(id).todos]
+  }
+
+  async appendGoal(id: string, goal: import('../../src/runtime/goal.ts').GoalState | null): Promise<void> {
+    this.get(id).goal = goal
+  }
+
+  async loadGoal(id: string): Promise<import('../../src/runtime/goal.ts').GoalState | null> {
+    return this.get(id).goal
   }
 
   async retitle(id: string, title: string): Promise<void> {

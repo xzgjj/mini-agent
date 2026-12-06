@@ -7,6 +7,18 @@ const require = createRequire(import.meta.url)
 const Chat = require('../../desktop/renderer/chat-state.cjs')
 
 describe('chat-state 事件归约', () => {
+  it('goal 帧投影到目标条，提醒进入时间线，clear 后清空', () => {
+    const goal = { id: 'g1', phase: 'active', objective: '完成 P30', roundsStarted: 2, maxRounds: 200, tokensUsed: 10, maxTokens: 1000, armed: true }
+    let state = Chat.applyEvent(Chat.emptyState(), { type: 'goal-start', goal })
+    assert.equal(state.goal.objective, '完成 P30')
+    state = Chat.applyEvent(state, { type: 'goal-warning', goal: { ...goal, phase: 'blocked' }, kind: 'stalled', message: '连续 3 轮无进展' })
+    assert.equal(state.goal.phase, 'blocked')
+    assert.equal(state.messages.at(-1).role, 'system')
+    assert.match(state.messages.at(-1).text, /连续 3 轮无进展/u)
+    state = Chat.applyEvent(state, { type: 'goal-state', goal: null })
+    assert.equal(state.goal, null)
+  })
+
   it('turn-start + text-delta 聚合成一条流式消息', () => {
     let state = Chat.emptyState()
     state = Chat.applyEvent(state, { type: 'turn-start', turnId: 't1' })

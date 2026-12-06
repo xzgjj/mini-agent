@@ -4,7 +4,7 @@
  * Everything funnels through `main`: one error handler, one exit-code map.
  * Legacy bridge commands (ask/run/demo) are delegated unchanged.
  */
-import { UsageError, intFlag, parseArgv, textFlag } from './args.ts'
+import { UsageError, parseArgv, textFlag } from './args.ts'
 import { authCommand } from './auth.ts'
 import { createContext } from './context.ts'
 import { contextCommand, doctorCommand, modelCommand, sessionsCommand, toolsCommand, updateCommand, webCommand, whoamiCommand, balanceCommand } from './commands.ts'
@@ -38,7 +38,6 @@ const HELP = `dsh-min — 零依赖终端 Agent（不装 DSH 也能跑）
   -s, --session <id>            继续已有会话（前缀可唯一匹配）
   --save                        保存本次会话
   --cwd <路径>                  工作目录
-  --timeout <毫秒>              回合看门狗（默认 1200000）
 
 管理命令:
   sessions [list|show|rm|new]   会话
@@ -67,6 +66,7 @@ const HELP = `dsh-min — 零依赖终端 Agent（不装 DSH 也能跑）
 export async function main(argv: readonly string[]): Promise<number> {
   try {
     const parsed = parseArgv(argv)
+    assertNoTotalTimeout(parsed)
     const early = earlyCode(parsed)
     if (early !== null) return early
     switch (parsed.command) {
@@ -120,6 +120,14 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
 }
 
+/** Turns no longer have a total time limit; bridge commands keep their own `--timeout`. */
+function assertNoTotalTimeout(parsed: ReturnType<typeof parseArgv>): void {
+  const bridge = parsed.command === 'run' || parsed.command === 'ask' || parsed.command === 'demo'
+  if (!bridge && parsed.flags.has('timeout')) {
+    throw new UsageError('--timeout was removed: turns have no total time limit; set goal.stallAbortMinutes for the stall guard')
+  }
+}
+
 /** `--version` / `--help` are answered before any command work. */
 function earlyCode(parsed: ReturnType<typeof parseArgv>): number | null {
   if (parsed.flags.has('version')) {
@@ -151,6 +159,5 @@ async function runDefault(parsed: ReturnType<typeof parseArgv>): Promise<number>
 async function printFrom(parsed: ReturnType<typeof parseArgv>): Promise<number> {
   const prompt = textFlag(parsed, 'print') ?? parsed.positionals.join(' ').trim()
   if (prompt === '') throw new UsageError('print needs a prompt: -p "<text>"')
-  intFlag(parsed, 'timeout', 1_200_000, 1)
   return await runPrint(parsed, prompt, parsed.flags.has('json') || textFlag(parsed, 'mode') === 'json')
 }

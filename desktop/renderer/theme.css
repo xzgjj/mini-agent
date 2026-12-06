@@ -1883,3 +1883,17 @@ button { cursor: pointer; }
 .process-row-open:hover { color: inherit; border-color: var(--accent-ink); }
 .resource-long-head { margin-bottom: 6px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); padding: 3px 10px; font: inherit; font-size: 11px; cursor: pointer; }
 .resource-long-head:hover { color: inherit; border-color: var(--accent-ink); }
+
+/* ---- goal strip (P30) ---- */
+.goal-strip { display: flex; align-items: center; gap: 8px; margin: 0 12px 8px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-flat); font-size: 12px; }
+.goal-strip[hidden] { display: none; }
+.goal-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-ink); flex: none; }
+.goal-strip[data-phase="paused"] .goal-dot { background: var(--muted); }
+.goal-strip[data-phase="blocked"] .goal-dot { background: var(--danger, #c45a4a); }
+.goal-strip[data-phase="complete"] .goal-dot { background: var(--ok, #4f8f6b); }
+.goal-phase { white-space: nowrap; }
+.goal-objective { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goal-meta { margin-left: auto; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.goal-action { border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); padding: 2px 8px; font: inherit; font-size: 11px; cursor: pointer; }
+.goal-action:hover { color: inherit; border-color: var(--accent-ink); }
+.goal-action:disabled { opacity: .45; cursor: default; }

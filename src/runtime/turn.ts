@@ -72,7 +72,7 @@ interface TurnHooks {
    * a turn that fails during preparation must not burn a round (DSH admits a
    * round only when its goal message actually enters a step).
    */
-  onFirstStep?(): void
+  onFirstStep?(): Promise<void> | void
   /**
    * Interception stages applied to every frame before `onEvent`, left to right
    * (masking, filtering). A stage returning `null` drops the frame.
@@ -290,7 +290,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
       toolContext,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
-      onFirstStep: () => { options.hooks?.onFirstStep?.() },
+      onFirstStep: async () => { await options.hooks?.onFirstStep?.() },
       ...(options.compaction === undefined ? {} : { contextWindow: options.compaction.contextWindow }),
       onContextOverflow: async () => {
         const changed = await compactForOverflow(options, transcript)

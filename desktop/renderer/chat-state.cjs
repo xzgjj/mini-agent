@@ -27,6 +27,8 @@
       step: 0,
       /** 每回合统计（`turn-stats`），按 turnIndex 排序；直播回合会被替换。 */
       turns: [],
+      /** Active goal projection; `null` when the session has no goal. */
+      goal: null,
       pending: null,
       title: '',
       lastError: null
@@ -38,6 +40,7 @@
       ...state,
       messages: state.messages.map(message => ({ ...message })),
       turns: Array.isArray(state.turns) ? state.turns.slice() : [],
+      goal: state.goal ? { ...state.goal } : null,
       pending: state.pending === null ? null : { ...state.pending }
     }
   }
@@ -57,6 +60,25 @@
     const state = clone(input)
     if (!event || typeof event.type !== 'string') return state
     switch (event.type) {
+      case 'goal-start':
+      case 'goal-state':
+      case 'goal-end': {
+        state.goal = event.goal ?? null
+        break
+      }
+      case 'goal-round': {
+        state.goal = event.goal ?? state.goal
+        break
+      }
+      case 'goal-warning': {
+        state.goal = event.goal ?? state.goal
+        push(state, { role: 'system', text: `目标提醒：${event.message}` })
+        break
+      }
+      case 'stall-warning': {
+        push(state, { role: 'system', text: event.message })
+        break
+      }
       case 'turn-start': {
         state.busy = true
         state.lastError = null

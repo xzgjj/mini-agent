@@ -18,6 +18,7 @@ export const CHANNELS = Object.freeze({
   agentCancel: 'desktop:agent:cancel',
   agentRespond: 'desktop:agent:respond',
   agentCompact: 'desktop:agent:compact',
+  agentGoal: 'desktop:agent:goal',
   agentPermissionSet: 'desktop:agent:permission',
   agentModelSet: 'desktop:agent:model',
   agentSessionNew: 'desktop:agent:session:new',

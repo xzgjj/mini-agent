@@ -12,6 +12,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { RuntimeError } from './errors.ts'
+import { isGoalState, type GoalState } from './goal.ts'
 import type { CompactionCheckpoint, SessionMeta, SessionRecord, SessionRepository } from './repository.ts'
 import { sessionDirectory } from './spill-local.ts'
 import type { ChatMessage, MessageContent, TodoItem } from './types.ts'
@@ -30,6 +31,7 @@ type StoredLine =
   | { type: 'title'; title: string }
   | (CompactionCheckpoint & { type: 'compact' })
   | { type: 'todo'; items: TodoItem[]; at: string }
+  | { type: 'goal'; goal: GoalState | null; at: string }
   | { type: 'turn-error'; turnId: string; code: string; message: string; at: string }
   | (TurnStats & { type: 'turn-stats' })
 
@@ -103,6 +105,16 @@ export class SessionStore implements SessionRepository {
     })
   }
 
+  /** Persist a full goal snapshot; `null` writes a clear tombstone. */
+  async appendGoal(id: string, goal: GoalState | null): Promise<void> {
+    if (goal !== null && !isGoalState(goal)) throw new RuntimeError('CONFIG', 'refusing to persist a malformed goal')
+    const resolved = await this.resolve(id)
+    const line = { type: 'goal', goal, at: new Date().toISOString() }
+    await appendFile(this.path(resolved), `${JSON.stringify(line)}\n`, 'utf8').catch(error => {
+      throw new RuntimeError('CONFIG', `cannot append session ${id}: ${errorMessage(error)}`)
+    })
+  }
+
   /** Persist a derived title (first user line). */
   async retitle(id: string, title: string): Promise<void> {
     const resolved = await this.resolve(id)
@@ -146,7 +158,7 @@ export class SessionStore implements SessionRepository {
     const resolved = await this.resolve(id)
     const raw = await readFile(this.path(resolved), 'utf8')
     const lines = raw.split('\n').filter(line => line.trim() !== '')
-    const state: LoadState = { header: null, messages: [], turnStats: [], title: '', checkpoint: null, todos: [] }
+    const state: LoadState = { header: null, messages: [], turnStats: [], title: '', checkpoint: null, todos: [], goal: null }
     for (const line of lines) {
       try {
         applyStoredLine(JSON.parse(line), state)
@@ -162,6 +174,7 @@ export class SessionStore implements SessionRepository {
       messages: state.messages,
       checkpoint: state.checkpoint,
       todos: state.todos,
+      goal: state.goal,
       // Keep every turn: the trajectory is a ledger of the whole session, and
       // the raw transcript is still stored even when a checkpoint summarizes it.
       turnStats: state.turnStats,
@@ -185,6 +198,28 @@ export class SessionStore implements SessionRepository {
       }
     }
     return items
+  }
+
+  /** Scan the log for the last valid goal snapshot. */
+  async loadGoal(id: string): Promise<GoalState | null> {
+    const resolved = await this.resolve(id)
+    const raw = await readFile(this.path(resolved), 'utf8').catch(error => {
+      throw new RuntimeError('CONFIG', `cannot read session ${id}: ${errorMessage(error)}`)
+    })
+    let goal: GoalState | null = null
+    for (const line of raw.split('\n')) {
+      if (!line.includes('"type":"goal"')) continue
+      try {
+        const parsed = JSON.parse(line) as StoredLine
+        if (parsed.type === 'goal') {
+          if (parsed.goal === null) goal = null
+          else if (isGoalState(parsed.goal)) goal = parsed.goal
+        }
+      } catch {
+        // torn write: keep the previous snapshot
+      }
+    }
+    return goal
   }
 
   /** Newest sessions first; unreadable files are skipped. */
@@ -301,6 +336,7 @@ interface LoadState {
   title: string
   checkpoint: CompactionCheckpoint | null
   todos: TodoItem[]
+  goal: GoalState | null
 }
 
 /** What `list` needs from one log: header, derived title and the first user line. */
@@ -352,6 +388,11 @@ const STORED_ROWS: Readonly<Record<string, RowHandler>> = {
   todo: (value, state) => {
     const items = (value as { items?: unknown }).items
     if (isTodoList(items)) state.todos = items
+  },
+  goal: (value, state) => {
+    const goal = (value as { goal?: unknown }).goal
+    if (goal === null) state.goal = null
+    else if (isGoalState(goal)) state.goal = goal
   },
   'turn-stats': (value, state) => {
     if (isTurnStats(value)) state.turnStats.push({ ...value, final: true })

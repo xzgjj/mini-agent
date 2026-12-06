@@ -345,6 +345,7 @@ function render() {
   renderHeader()
   renderChat()
   renderApproval()
+  renderGoal()
   renderStatus()
   renderStats()
   if (railPending) {
@@ -519,6 +520,47 @@ function systemUnit() {
     },
     destroy: () => {}
   }
+}
+
+/** Goal strip: objective, phase, round/token budget and one pause/resume action. */
+const GOAL_PHASE_LABELS = { active: '进行中', paused: '已暂停', blocked: '受阻', complete: '已完成' }
+
+function goalPhaseLabel(phase) {
+  return GOAL_PHASE_LABELS[phase] ?? String(phase)
+}
+
+function goalMetaText(goal) {
+  const parts = [
+    `轮 ${String(goal.roundsStarted ?? 0)}/${String(goal.maxRounds ?? 0)}`,
+    `token ${Chat.formatTokens(goal.tokensUsed ?? 0)}/${Chat.formatTokens(goal.maxTokens ?? 0)}`,
+    goal.armed ? '续行中' : '续行停'
+  ]
+  if (goal.blocker) parts.push(`${goal.blocker.code}：${goal.blocker.message}`)
+  return parts.join(' · ')
+}
+
+function goalToggleState(goal) {
+  if (goal.phase === 'complete') return { label: '继续', hidden: true, disabled: true }
+  const disabled = goal.phase === 'blocked' && goal.blocker?.code === 'round-limit'
+  return { label: goal.armed ? '暂停' : '继续', hidden: false, disabled }
+}
+
+function renderGoal() {
+  const goal = state.goal
+  const strip = $('goal-strip')
+  if (!goal) {
+    strip.hidden = true
+    return
+  }
+  strip.hidden = false
+  strip.dataset.phase = String(goal.phase)
+  $('goal-phase').textContent = `目标 · ${goalPhaseLabel(goal.phase)}`
+  $('goal-objective').textContent = String(goal.objective ?? '')
+  $('goal-meta').textContent = goalMetaText(goal)
+  const toggle = goalToggleState(goal)
+  $('goal-toggle').textContent = toggle.label
+  $('goal-toggle').hidden = toggle.hidden
+  $('goal-toggle').disabled = toggle.disabled
 }
 
 function renderApproval() {
@@ -715,12 +757,23 @@ function applyCompletion(index = null, execute = false) {
   if (applied.keepOpen) refreshCompletion()
 }
 
+async function runGoalSlash(rest) {
+  try {
+    if (state.session === null) await newSession()
+    const result = await api.agent.goal(rest, state.session)
+    pushSystem(result?.text || '目标状态已更新', 'muted')
+  } catch (error) {
+    pushSystem(`目标命令失败：${errorText(error)}`, 'danger')
+  }
+}
+
 async function executeSlash(command) {
   const name = String(command).split(/\s+/u)[0]
   const rest = String(command).trim().slice(name.length).trim()
   if (name === '/help') pushSystem(`可用命令：${Completion.SLASH_COMMANDS.map(item => item.name).join(' · ')}`)
   else if (name === '/new') await newSession()
   else if (name === '/model' || name === '/permission') await openSettings()
+  else if (name === '/goal') await runGoalSlash(rest)
   else if (name === '/compact') await compact(rest)
   else if (name === '/trace') showView(traceVisible ? 'chat' : 'trace')
   else if (name === '/tools') await showTools()
@@ -1713,6 +1766,11 @@ function bindChrome() {
   })
   $('trace-drawer-close').addEventListener('click', () => { $('trace-drawer').hidden = true })
   $('compact').addEventListener('click', () => void compact())
+  $('goal-toggle').addEventListener('click', () => {
+    const armed = state.goal?.armed === true
+    void executeSlash(armed ? '/goal pause' : '/goal resume')
+  })
+  $('goal-clear').addEventListener('click', () => void executeSlash('/goal clear'))
   $('approval-allow').addEventListener('click', () => void respond(true))
   $('approval-deny').addEventListener('click', () => void respond(false))
   $('send').addEventListener('click', () => void sendPrompt())
