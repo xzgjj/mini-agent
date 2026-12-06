@@ -21,7 +21,6 @@ const request: SubagentRequest = {
   maxSteps: 2,
   maxTokens: 1000,
   permission: 'ask',
-  runInBackground: false,
   cwd: process.cwd(),
 }
 
@@ -61,6 +60,34 @@ test('子回合有独立 transcript，父历史不变；结果带 completed 与 
   assert.equal(seen[0]?.length, 3)
   assert.equal(seen[0]?.at(-1)?.content, 'inspect only')
   assert.equal(parent.at(-1)?.toolCallId, undefined)
+})
+
+test('子会话真的落盘：transcript 写进子会话，而不是只留 header', async () => {
+  const appended: { id: string; messages: readonly ChatMessage[] }[] = []
+  const driver = startSubagent(request, {
+    provider: providerOf(async () => ({
+      content: 'child report', reasoning: '', toolCalls: [], usage: { promptTokens: 3, completionTokens: 2, totalTokens: 5 }, finishReason: 'stop',
+    })),
+    messages: parent,
+    tools: () => [],
+    toolRuntime: new ToolRuntime([]),
+    model: 'm',
+    parentContext: { cwd: process.cwd(), permission: 'ask' },
+    createSession: async () => 'child-session',
+    persistence: {
+      append: async (id, messages) => { appended.push({ id, messages }) },
+      appendTurnStats: async () => {},
+      appendError: async () => {},
+      appendTodos: async () => {},
+      loadTodos: async () => [],
+    },
+    idFactory: () => 'sub-persist',
+  })
+  const result = await driver.result
+  assert.equal(result.sessionId, 'child-session')
+  assert.equal(appended[0]?.id, 'child-session')
+  assert.deepEqual(appended[0]?.messages.map(message => message.role), ['user', 'assistant'])
+  assert.equal(appended[0]?.messages.at(-1)?.content, 'child report')
 })
 
 test('父取消级联到子信号，结果明确为 aborted 而不是 reject', async () => {

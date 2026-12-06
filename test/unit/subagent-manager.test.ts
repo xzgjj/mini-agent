@@ -14,7 +14,6 @@ const request = (label: string): SubagentRequest => ({
   maxSteps: 2,
   maxTokens: 100,
   permission: 'ask',
-  runInBackground: false,
   cwd: process.cwd(),
 })
 
@@ -103,4 +102,33 @@ test('事件在 started 与 finished 各发一次，finished 带正文', async (
   await handle.result
   assert.deepEqual(events.map(event => event.type), ['started', 'finished'])
   assert.equal(events[1]?.type === 'finished' ? events[1].text : '', 'body')
+})
+
+test('已结算记录按条数保留（maxBackground），运行中的永远不被清理', async () => {
+  let clock = 1_700_000_000_000
+  const manager = new SubagentManager({ maxSettled: 1, now: () => clock })
+  for (const label of ['old', 'new']) {
+    const handle = manager.run(request(label), deps(async () => result(label)))
+    await handle.result
+    clock += 1_000
+  }
+  const settled = manager.list()
+  assert.equal(settled.length, 1)
+  assert.equal(settled[0]?.label, 'new')
+
+  const live = manager.run(request('live'), deps(async signal => await pending(signal)))
+  await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(manager.list().length, 2)
+  await manager.interrupt(live.id)
+  await live.result
+})
+
+test('已结算记录超过保留天数后在下次 list 时清除', async () => {
+  let clock = 1_700_000_000_000
+  const manager = new SubagentManager({ maxSettled: 8, retentionMs: 60_000, now: () => clock })
+  const handle = manager.run(request('expired'), deps(async () => result('done')))
+  await handle.result
+  assert.equal(manager.list().length, 1)
+  clock += 60_001
+  assert.equal(manager.list().length, 0)
 })

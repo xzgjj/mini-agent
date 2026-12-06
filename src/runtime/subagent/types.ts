@@ -20,7 +20,6 @@ export interface SubagentRequest {
   maxTokens: number
   permission: SubagentPermission
   toolFilter?: readonly string[]
-  runInBackground: boolean
   cwd: string
 }
 

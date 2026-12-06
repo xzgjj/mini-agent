@@ -533,7 +533,10 @@ function switchMode(permission: 'read-only' | 'ask' | 'write'): 'plan' | 'ask' |
     // first or refresh would fail on duplicate tool names.
     for (const id of ['subagent', 'memory', 'session-reference']) await ctx.toolRuntime.remove(id)
     const manager = new SubagentManager({
-      maxConcurrent: ctx.config.subagent.maxConcurrent,
+      // 用户开关是硬上限，内部并发不得超过它；两者取小。
+      maxConcurrent: Math.max(1, Math.min(settings.concurrency, ctx.config.subagent.maxConcurrent)),
+      maxSettled: settings.maxBackground,
+      retentionMs: settings.retentionDays * 24 * 60 * 60 * 1_000,
       onEvent: frame => {
         if (frame.type === 'started') event({ type: 'subagent.started', subagent: frame.snapshot })
         else event({ type: 'subagent.finished', subagent: frame.snapshot, text: frame.text })
@@ -547,6 +550,7 @@ function switchMode(permission: 'read-only' | 'ask' | 'write'): 'plan' | 'ask' |
       maxDepth: ctx.config.subagent.maxDepth,
       maxSteps: settings.maxSteps,
       maxTokens: 64_000,
+      permission: settings.permission,
       ...(settings.toolFilter.length === 0 ? {} : { toolFilter: settings.toolFilter }),
       buildDeps: childContext => ({
         provider: needContext().provider,
@@ -555,10 +559,14 @@ function switchMode(permission: 'read-only' | 'ask' | 'write'): 'plan' | 'ask' |
         toolRuntime: needContext().toolRuntime,
         model: settings.model === '' ? needContext().config.model.model : settings.model,
         parentContext: childContext,
-        createSession: async () => {
-          const meta = await needContext().store.create({ cwd: needContext().cwd, model: needContext().config.model.model })
+        createSession: async title => {
+          const store = needContext().store
+          const meta = await store.create({ cwd: needContext().cwd, model: needContext().config.model.model })
+          await store.retitle(meta.id, title)
           return meta.id
         },
+        // 子会话必须真的能写盘：只有 header 的话，列表里点进去是空壳。
+        persistence: needContext().store,
       }),
     }))
     return manager

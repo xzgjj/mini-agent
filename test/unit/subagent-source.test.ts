@@ -27,6 +27,7 @@ function options(seen: SubagentRequest[] = []): SubagentSourceOptions {
     maxDepth: 2,
     maxSteps: 8,
     maxTokens: 500,
+    permission: 'ask',
     toolFilter: ['read'],
     buildDeps: () => ({}) as never,
   }
@@ -48,7 +49,7 @@ test('权限快照：只读父模式给 plan，写模式给 acceptEdits，其它
 
 test('请求冻结父深度、预算与白名单，结果带 stopReason 头', async () => {
   const seen: SubagentRequest[] = []
-  const result = await executeSubagent({ label: ' 探查 ', prompt: ' do it ', run_in_background: true }, context({
+  const result = await executeSubagent({ label: ' 探查 ', prompt: ' do it ' }, context({
     depth: 1, maxDepth: 2, permission: 'ask', maxConcurrent: 1, toolFilter: ['read'],
   }), options(seen))
   assert.equal(result.isError, false)
@@ -57,7 +58,22 @@ test('请求冻结父深度、预算与白名单，结果带 stopReason 头', as
   assert.equal(seen[0]?.parentDepth, 1)
   assert.equal(seen[0]?.permission, 'ask')
   assert.deepEqual(seen[0]?.toolFilter, ['read'])
-  assert.equal(seen[0]?.runInBackground, true)
+  assert.equal(seen[0]?.maxSteps, 8)
+  assert.equal(seen[0]?.maxTokens, 500)
+})
+
+test('配置的子代理权限只收紧不放宽：更严的一方生效', async () => {
+  const seen: SubagentRequest[] = []
+  const strict = { ...options(seen), permission: 'plan' as const }
+  await executeSubagent({ label: 'x', prompt: 'y' }, context({ depth: 0, maxDepth: 2, permission: 'acceptEdits', maxConcurrent: 1 }), strict)
+  assert.equal(seen[0]?.permission, 'plan')
+})
+
+test('工具 schema 不再宣称后台执行（一次性委派，必然返回结果）', async () => {
+  const source = createSubagentSource(options())
+  const [tool] = await source.list()
+  const properties = tool?.schema.function.parameters['properties'] as Record<string, unknown>
+  assert.deepEqual(Object.keys(properties), ['label', 'prompt'])
 })
 
 test('超过最大深度是 PERMISSION，而不是启动一个子代理', async () => {
