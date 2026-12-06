@@ -18,7 +18,7 @@ import { resumeFromCheckpoint } from '../runtime/checkpoint.ts'
 import { estimateMessagesTokens } from '../runtime/compact.ts'
 import { RuntimeError, describeError, isRuntimeError } from '../runtime/errors.ts'
 import { redactSecrets } from '../runtime/event-pipe.ts'
-import { TurnGate, createTurnContext } from '../runtime/turn-context.ts'
+import { TurnGate, createTurnContext, type Turn, type TurnContext } from '../runtime/turn-context.ts'
 import type { LoopEvent } from '../runtime/loop.ts'
 import { SubagentManager } from '../runtime/subagent/manager.ts'
 import { createSubagentSource } from '../runtime/subagent/subagent-source.ts'
@@ -67,6 +67,17 @@ interface PendingApproval {
   requestId: string
   kind: 'tool' | 'plan'
   resolve: (value: boolean | PlanApproval) => void
+}
+
+/** Everything `startPrompt` decided before the asynchronous body takes over. */
+interface PromptRun {
+  id: string | number | undefined
+  ctx: CliContext
+  controller: AbortController
+  turn: Turn
+  context: TurnContext
+  message: string
+  images: readonly string[]
 }
 
 /** Wire event: LoopEvent plus desktop-only frames. */
@@ -339,16 +350,31 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
       model: ctx.config.model.model,
       permission,
     })
+    void runPromptTurn({ id, ctx, controller, turn, context, message, images })
+  }
 
-    void (async () => {
-      let outcome: Awaited<ReturnType<typeof runTurn>>
-      let input: Awaited<ReturnType<typeof promptContent>>
+  /**
+   * One prompt, from image preprocessing to its boundary frame.
+   *
+   * Gate ownership covers this entire body. Preprocessing can fail before there
+   * is a `runTurn` to own the token, and that path must still release it —
+   * otherwise every later prompt in the process is refused with `BUSY` and not
+   * even `cancel` can recover. The inner `finally` releases before the boundary
+   * frame so a client that promptly sends the next prompt cannot race us; the
+   * outer one is the guarantee, and `TurnGate.leave` ignores a controller that
+   * is not the active one, so releasing twice is safe.
+   */
+  const runPromptTurn = async (run: PromptRun): Promise<void> => {
+    const { id, ctx, controller, turn, context, message, images } = run
+    try {
+      let input: MessageContent
       try {
         input = await promptContent(ctx, message, images)
       } catch (error) {
         send({ id, error: { code: isRuntimeError(error) ? error.code : 'PROVIDER', message: describeError(error) } })
         return
       }
+      let outcome: Awaited<ReturnType<typeof runTurn>>
       try {
         outcome = await runTurn({
           context,
@@ -422,7 +448,13 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
       if (outcome.started) event({ type: 'turn-stats', stats: outcome.stats })
       event({ type: 'turn-error', turnId: turn.id, code: outcome.error.code, message: text })
       send({ id, error: { code: outcome.error.code, message: text } })
-    })()
+    } catch (error) {
+      // Only `send`/`event` themselves can land here; keep one error exit anyway.
+      send({ id, error: { code: 'INTERNAL', message: describeError(error) } })
+    } finally {
+      // The safety net: preprocessing failures return before the inner finally.
+      gate.leave(controller)
+    }
   }
 
 /** Client-supplied image paths; anything not a string is ignored. */
@@ -439,15 +471,22 @@ function imagePaths(raw: unknown): string[] {
  */
 async function promptContent(ctx: CliContext, message: string, paths: readonly string[]): Promise<MessageContent> {
   if (paths.length === 0) return message
-  const inputs = await Promise.all(paths.map(async path => {
-    if (!isAbsolute(path)) throw new RuntimeError('CONFIG', `image path must be absolute: ${path}`)
-    return { bytes: await readFile(path), name: basename(path) }
-  }))
+  const inputs = await Promise.all(paths.map(async path => ({ bytes: await readImageFile(path), name: basename(path) })))
   const built = await buildImageBlocks(inputs, {
     store: new ImageStore(),
     acceptsImages: ctx.config.inputModalities.includes('image'),
   })
   return [{ type: 'text', text: message }, ...built.blocks]
+}
+
+/** An unreadable attachment is bad input, not a provider failure: report it as `CONFIG`. */
+async function readImageFile(path: string): Promise<Buffer> {
+  if (!isAbsolute(path)) throw new RuntimeError('CONFIG', `image path must be absolute: ${path}`)
+  try {
+    return await readFile(path)
+  } catch (error) {
+    throw new RuntimeError('CONFIG', `cannot read image ${path}`, error)
+  }
 }
 
 /** `read-only` / `write` are the settings vocabulary; the runtime uses three modes. */

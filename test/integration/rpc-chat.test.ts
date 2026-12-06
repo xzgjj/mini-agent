@@ -630,3 +630,47 @@ test('turn-stats：步级用量入账、落盘并随 session.trace 恢复，续�
   assert.equal((third.stats as Record<string, unknown>).turnId, 'turn-3')
   await reloaded.request('shutdown')
 })
+
+test('图片读取失败：报 CONFIG，闸门释放，下一条 prompt 不被 BUSY 拒绝', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-image-home-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-image-cwd-'))
+  dirs.push(home, workspace)
+
+  // 预处理在模型请求之前失败，所以这里不需要可用的 provider。
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      USERPROFILE: home,
+      HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'deepseek',
+      DSH_MIN_MODEL: 'test-model',
+      DSH_MIN_BASE_URL: 'http://127.0.0.1:9',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  children.push(child)
+  const client = new Client(child)
+  await client.request('initialize', { permission: 'ask', newSession: true })
+
+  await assert.rejects(
+    client.request('prompt', { message: '看一眼', images: [join(workspace, 'missing.png')] }),
+    (error: Error) => /CONFIG/.test(error.message) && /missing\.png/.test(error.message),
+  )
+
+  // 同一进程的下一条：闸门若泄漏，这里会是 BUSY。真实失败（连不上 provider）才是预期。
+  await assert.rejects(
+    client.request('prompt', { message: '接着来' }),
+    (error: Error) => {
+      assert.doesNotMatch(error.message, /BUSY/)
+      return true
+    },
+  )
+
+  const startedAt = Date.now()
+  await client.request('shutdown')
+  assert.ok(Date.now() - startedAt < 10_000, 'shutdown 不应等满 30 s 的 waitIdle 兜底')
+})

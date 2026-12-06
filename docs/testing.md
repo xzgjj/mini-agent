@@ -355,3 +355,9 @@ node --test test/integration/
 | 轻量索引 | `test/unit/memory-index.test.ts` | unit | CJK 二元切词、命中排序、空查询回退 |
 | 写入权限矩阵 | `test/unit/memory-tools.test.ts` | unit | plan/deny 拒绝、私有必确认、项目直写、参数错误写前失败 |
 | 跨会话引用 | `test/unit/session-reference.test.ts` | unit | 快照截断、XML 转义、未知 id 抛 CONFIG、无 sessions 明确失败 |
+
+## P26 回合内核可靠性与入口收口（0.5.0）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 门闩释放 | `test/integration/rpc-chat.test.ts` | integration | 图片读取失败报 `CONFIG`、同进程下一条 prompt 不被 `BUSY` 拒绝、`shutdown` 不等 30 s 兜底（回归 2026-12-06 的永久 BUSY） |
