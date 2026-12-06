@@ -40,6 +40,8 @@ export function analyzeSource(file, text, config) {
   const fromLayer = layerOf(path.relative(ROOT, file), config);
   if (fromLayer === null) return [];
   const allowed = config.importBoundaries.allow[fromLayer] ?? [];
+  const roots = config.importBoundaries.watch;
+  const outsideLabel = `outside ${roots.map((root) => `${root}/`).join(" | ")}`;
   const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const violations = [];
   for (const spec of specifiersOf(sourceFile)) {
@@ -47,9 +49,15 @@ export function analyzeSource(file, text, config) {
     const target = path
       .relative(ROOT, path.resolve(path.dirname(file), spec))
       .replace(/\\/g, "/");
+    // 只有分层根（src/）在分层图里。越出它的相对导入不能被「未登记层」放过：
+    // src/runtime 直接 import desktop/ 或 scripts/ 同样是越层依赖。
+    if (!roots.some((root) => target.startsWith(`${root}/`))) {
+      violations.push({ spec, target: outsideLabel });
+      continue;
+    }
     const targetLayer = layerOf(target, config);
-    if (targetLayer === null) continue;
-    if (!allowed.includes(targetLayer)) violations.push({ spec, target: targetLayer });
+    // layerOf 对分层根内路径恒有归属；这里的 null 分支只作失败即拒绝的兜底。
+    if (!allowed.includes(targetLayer)) violations.push({ spec, target: targetLayer ?? "unknown" });
   }
   return violations;
 }

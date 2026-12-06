@@ -51,3 +51,13 @@ test('re-export 与动态 import 同样受检查', () => {
   ].join('\n')
   assert.deepEqual(analyze('src/runtime/fake.ts', source).map(v => v.target).sort(), ['settings', 'web'])
 })
+
+test('逃出 src/ 的相对导入判违规，不因未登记层被放过', () => {
+  assert.deepEqual(analyze('src/cli/fake.ts', "import { x } from '../../desktop/main.mjs'").map(v => v.target), ['outside src/'])
+  assert.deepEqual(analyze('src/runtime/fake.ts', "import { x } from '../../scripts/ci/lib-ci.mjs'").map(v => v.target), ['outside src/'])
+})
+
+test('src 内但不在任何层里仍按 root 判，不受逃逸规则影响', () => {
+  assert.deepEqual(analyze('src/runtime/fake.ts', "import { x } from '../legacy.ts'").map(v => v.target), ['root'])
+  assert.deepEqual(analyze('src/cli/fake.ts', "import { x } from '../legacy.ts'"), [])
+})
