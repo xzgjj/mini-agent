@@ -25,7 +25,7 @@ import type { ToolRuntime } from '../runtime/tool-runtime.ts'
 import { compactTranscript, createTurn, runTurn } from '../runtime/turn.ts'
 import { LiveTranscript } from '../runtime/live-transcript.ts'
 import { createTurnContext } from '../runtime/turn-context.ts'
-import type { ChatMessage, PermissionMode, PlanApproval, ToolContext } from '../runtime/types.ts'
+import type { ChatMessage, PermissionMode, PlanApproval, TodoItem, ToolContext } from '../runtime/types.ts'
 import { textOf } from '../runtime/types.ts'
 import {
   apiKeyFor,
@@ -90,6 +90,8 @@ class TuiApp {
   private model: ModelConfig
   private provider: ChatProvider
   private messages: ChatMessage[] = []
+  /** Task list mirrored from the session; handed to the next turn as-is. */
+  private todos: TodoItem[] = []
   private streaming = ''
   private text = ''
   private cursor = 0
@@ -148,6 +150,7 @@ class TuiApp {
       // Continue numbering after the persisted ledger; restarting at 1 would
       // collide with stored turn ids and pair stats with the wrong turn.
       this.turnIndex = stored.turnStats.reduce((max, turn) => Math.max(max, turn.turnIndex), 0)
+      this.todos = stored.todos
     }
     this.input.setRawMode(true)
     this.input.resume()
@@ -449,6 +452,8 @@ class TuiApp {
           loadTodos: async session => await this.context.store.loadTodos(session),
         },
         spill: this.context.spill,
+        // 任务单跟着回合走；不再每回合从会话文件重新加载一遍。
+        todos: this.todos,
         compaction: {
           contextWindow: this.contextWindow,
           persist: async (summary, focus, retained) => {
@@ -463,6 +468,7 @@ class TuiApp {
         },
       })
       this.turnIndex += 1
+      this.todos = [...outcome.todos]
       if (this.streaming !== '') this.commit({ role: 'assistant', text: this.streaming })
       this.streaming = ''
       if (outcome.ok) {

@@ -272,3 +272,31 @@ describe('process-card: 回合重建', () => {
     assert.equal(units[2].card.turn, 2)
   })
 })
+
+describe('时间线增量构建', () => {
+  const first = [
+    { id: 'u1', role: 'user', text: '第一问' },
+    { id: 'a1', role: 'assistant', text: '第一答', status: 'done', streaming: false, startedAt: 1, endedAt: 2 },
+    { id: 'u2', role: 'user', text: '第二问' },
+    { id: 'a2', role: 'assistant', text: '正在', status: 'running', streaming: true, startedAt: 3, endedAt: null }
+  ]
+
+  it('前缀不变时只重建最后一个回合，结果与全量构建一致', () => {
+    const cache = { messages: null, units: [] }
+    const before = ProcessCard.buildTimeline(first, undefined, cache)
+    const grown = [...first.slice(0, 3), { ...first[3], text: '正在写' }]
+    const incremental = ProcessCard.buildTimeline(grown, undefined, cache)
+    assert.deepEqual(incremental, ProcessCard.buildTimeline(grown))
+    // 已完成回合的单元对象被原样复用，不再重新算卡片。
+    assert.equal(incremental[0], before[0])
+    assert.equal(incremental[1], before[1])
+    assert.notEqual(incremental[3], before[3])
+  })
+
+  it('历史被改写（压缩/重载）时回退整段重建', () => {
+    const cache = { messages: null, units: [] }
+    ProcessCard.buildTimeline(first, undefined, cache)
+    const replaced = [{ id: 'u9', role: 'user', text: '压缩后的摘要' }, { id: 'a9', role: 'assistant', text: '继续', status: 'done', streaming: false }]
+    assert.deepEqual(ProcessCard.buildTimeline(replaced, undefined, cache), ProcessCard.buildTimeline(replaced))
+  })
+})

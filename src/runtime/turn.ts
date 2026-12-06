@@ -124,6 +124,8 @@ interface TurnSuccess {
   persisted: boolean
   /** Open `tool_calls` the invariant pass had to answer (0 on a healthy turn). */
   repaired: number
+  /** Final task list, so callers never re-read the session to stay in sync. */
+  todos: readonly TodoItem[]
 }
 
 interface TurnFailure {
@@ -135,6 +137,8 @@ interface TurnFailure {
   started: boolean
   persisted: boolean
   repaired: number
+  /** Whatever the task list looked like when the turn stopped. */
+  todos: readonly TodoItem[]
 }
 
 type TurnOutcome = TurnSuccess | TurnFailure
@@ -261,6 +265,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
   })
   let mark = transcript.mark()
   let started = false
+  let todoState: TodoState | null = null
   try {
     mark = await prepareTurn(options, transcript)
     started = true
@@ -268,6 +273,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     messages.push({ role: 'user', content: options.input })
 
     const todos = await createTodoState(options)
+    todoState = todos
     const toolContext = toolContextFor(options, todos)
 
     const result = await runLoop({
@@ -300,7 +306,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     const stats = recorder.finish()
     options.hooks?.onStats?.(stats)
     const persisted = await persistSuccess(options.session, transcript.sliceSince(mark), stats)
-    return { ok: true, turn, text: result.text, steps: result.steps, toolCalls: result.toolCalls, usage: result.usage, stats, persisted, repaired }
+    return { ok: true, turn, text: result.text, steps: result.steps, toolCalls: result.toolCalls, usage: result.usage, stats, persisted, repaired, todos: todos.items }
   } catch (error) {
     const runtimeError = toRuntimeError(error)
     // Any abort between "assistant pushed" and "tool results pushed" leaves an
@@ -311,7 +317,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     const persisted = started
       ? await persistFailure(options.session, transcript.sliceSince(mark), stats, runtimeError)
       : false
-    return { ok: false, turn, error: runtimeError, stats, started, persisted, repaired }
+    return { ok: false, turn, error: runtimeError, stats, started, persisted, repaired, todos: todoSnapshot(todoState) }
   }
 }
 
@@ -352,6 +358,11 @@ function toolContextFor(options: TurnOptions, todos: TodoState): () => ToolConte
       ...(readRoots.length === 0 ? {} : { readRoots }),
     }
   }
+}
+
+/** Task list as of a stopped turn; before it exists the list is simply empty. */
+function todoSnapshot(state: TodoState | null): readonly TodoItem[] {
+  return state === null ? [] : state.items
 }
 
 /** Compact once after a provider `CONTEXT`; failures are reported but not fatal. */

@@ -421,6 +421,8 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
             },
           },
           spill: ctx.spill,
+          // 任务单随回合传递：每回合重新读文件是 O(会话长度) 的重复 I/O。
+          todos: loadedTodos,
           hooks: {
             // The desktop renders frames verbatim; mask anything key-shaped the
             // model echoed before a frame leaves this process.
@@ -451,12 +453,14 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         gate.leave(controller)
       }
       if (outcome.ok) {
+        loadedTodos = [...outcome.todos]
         loadedTurns = [...loadedTurns.filter(item => item.turnId !== outcome.stats.turnId), outcome.stats]
         event({ type: 'turn-stats', stats: outcome.stats })
         event({ type: 'turn-end', turnId: turn.id, text: outcome.text, steps: outcome.steps, toolCalls: outcome.toolCalls })
         send({ id, result: { text: outcome.text, steps: outcome.steps, toolCalls: outcome.toolCalls, usage: outcome.usage } })
         return
       }
+      loadedTodos = [...outcome.todos]
       const text = describeError(outcome.error)
       if (outcome.started) event({ type: 'turn-stats', stats: outcome.stats })
       event({ type: 'turn-error', turnId: turn.id, code: outcome.error.code, message: text })

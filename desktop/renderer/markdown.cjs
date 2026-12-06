@@ -97,6 +97,9 @@
 
   const isTableDelimiter = line => line.includes('-') && TABLE_DELIM.test(line)
 
+  /** 统一换行后再切行：CRLF 归一只能有一次口径。 */
+  const splitLines = text => text.replace(/\r\n?/g, '\n').split('\n')
+
   /** 表格行 → 单元格；`\|` 是转义竖线，不是分隔。 */
   function splitRow(line) {
     let row = line.trim()
@@ -137,9 +140,16 @@
    * @param prefix - 嵌套（引用、列表项）时的 key 前缀。
    */
   function parseBlocks(text, prefix = '') {
-    const lines = text.replace(/\r\n?/g, '\n').split('\n')
-    const blocks = []
-    let cursor = 0
+    return parseLines(splitLines(text), prefix, 0, []).blocks
+  }
+
+  /**
+   * 从 `startCursor` 行继续解析，`blocks` 里已解析的块原样保留（key 按序号续接）。
+   * @returns `{ blocks, lastStart }`；`lastStart` 是最后一个块的首行，增量重解析从这里开始。
+   */
+  function parseLines(lines, prefix, startCursor, blocks) {
+    let cursor = startCursor
+    let lastStart = startCursor
     const emit = block => {
       block.key = `${prefix}${String(blocks.length)}`
       blocks.push(block)
@@ -151,6 +161,7 @@
         cursor += 1
         continue
       }
+      lastStart = cursor
 
       const fence = FENCE.exec(line)
       if (fence !== null) {
@@ -237,7 +248,7 @@
       emit({ kind: 'p', text: paragraph.join('\n') })
       cursor = index
     }
-    return blocks
+    return { blocks, lastStart }
   }
 
   /**
@@ -304,6 +315,32 @@
     }
 
     return { block: { kind: 'list', ordered, start, loose, items }, next: cursor }
+  }
+
+  /**
+   * 增量块解析器：流式追加时只重解析最后一个块。
+   *
+   * 文本以旧文本为前缀时，保留除最后一块外的全部结果，从最后一块的首行继续；
+   * 块是行级产物，回调只会让最后一块增长，因此前缀块永远稳定。
+   */
+  function createBlockParser() {
+    let state = { text: null, blocks: [], lastStart: 0 }
+    return {
+      parse(text) {
+        if (state.text !== null && state.blocks.length > 1 && text.startsWith(state.text)) {
+          const head = state.blocks.slice(0, -1)
+          const next = parseLines(splitLines(text), '', state.lastStart, head)
+          state = { text, blocks: next.blocks, lastStart: next.lastStart }
+          return state.blocks
+        }
+        const full = parseLines(splitLines(text), '', 0, [])
+        state = { text, blocks: full.blocks, lastStart: full.lastStart }
+        return state.blocks
+      },
+      reset() {
+        state = { text: null, blocks: [], lastStart: 0 }
+      }
+    }
   }
 
   /* ------------------------------------------------------------------
@@ -542,6 +579,7 @@
     let lastText = null
     let lastStreaming = null
     let plain = false
+    const parser = createBlockParser()
 
     const paintPlain = text => {
       // 降级：超长回答不解析，保留原始换行，至少不卡。
@@ -550,6 +588,7 @@
       cache.clear()
       order = ''
       lastText = text
+      parser.reset()
       container.textContent = text
     }
 
@@ -572,7 +611,7 @@
         if (lastStreaming === true && streaming === false) cache.clear()
         lastStreaming = streaming
 
-        const blocks = parseBlocks(text)
+        const blocks = parser.parse(text)
         const frozen = Math.max(0, blocks.length - UNSTABLE_TAIL)
         const nodes = []
         let changed = false
@@ -610,10 +649,11 @@
       },
       destroy() {
         cache.clear()
+        parser.reset()
         container.replaceChildren()
       }
     }
   }
 
-  return { create, parseBlocks, renderInline, highlight, PLAIN_TEXT_LIMIT }
+  return { create, createBlockParser, parseBlocks, renderInline, highlight, PLAIN_TEXT_LIMIT }
 })

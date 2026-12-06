@@ -5,6 +5,7 @@
  * a linear scan, which keeps crash recovery trivial (a torn last line is ignored).
  */
 import { randomUUID } from 'node:crypto'
+import type { Stats } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { appendFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -39,6 +40,8 @@ const SESSION_ID = /^[a-f0-9]{8}$/u
 export class SessionStore implements SessionRepository {
   readonly root: string
   private readonly spillRoot: string
+  /** Header cache keyed by file name; invalidated by size+mtime. */
+  private readonly listCache = new Map<string, { mtimeMs: number; size: number; meta: SessionMeta | null }>()
 
   constructor(root = join(process.env['DSH_MIN_HOME'] ?? join(homedir(), '.dsh-min'), 'sessions')) {
     this.root = root
@@ -192,37 +195,45 @@ export class SessionStore implements SessionRepository {
     } catch {
       return []
     }
-    const metas: SessionMeta[] = []
+    const metas: Array<{ meta: SessionMeta; at: number }> = []
     for (const name of names) {
       if (!name.endsWith('.jsonl')) continue
+      const file = join(this.root, name)
       try {
-        const raw = await readFile(join(this.root, name), 'utf8')
-        const lines = raw.split('\n').filter(line => line.trim() !== '')
-        const state: ListState = { header: null, title: '', first: [] }
-        const fileId = name.slice(0, -'.jsonl'.length)
-        for (const line of lines) {
-          try {
-            applyListRow(JSON.parse(line), fileId, state)
-          } catch {
-            continue // torn write: ignore the last partial line
-          }
-        }
-        if (state.header !== null) metas.push({ ...state.header, title: state.title === '' ? deriveTitle(state.first) : state.title })
+        const info = await stat(file)
+        const meta = await this.#metaOf(name, file, info)
+        if (meta !== null) metas.push({ meta, at: info.mtimeMs })
       } catch {
-        continue
+        this.listCache.delete(name)
       }
     }
-    const withTime = await Promise.all(
-      metas.map(async meta => {
-        try {
-          const info = await stat(join(this.root, `${meta.id}.jsonl`))
-          return { meta, at: info.mtimeMs }
-        } catch {
-          return { meta, at: 0 }
-        }
-      }),
-    )
-    return withTime.sort((a, b) => b.at - a.at).map(item => item.meta)
+    return metas.sort((a, b) => b.at - a.at).map(item => item.meta)
+  }
+
+  /**
+   * Parse a session header once per file version.
+   *
+   * `sessions list` used to read every session's bytes on every call; the panel
+   * refreshes after each turn, so the cost grew with the whole history. Size and
+   * mtime change on any append, which makes them a sufficient cache key.
+   */
+  async #metaOf(name: string, file: string, info: Stats): Promise<SessionMeta | null> {
+    const cached = this.listCache.get(name)
+    if (cached !== undefined && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.meta
+    const raw = await readFile(file, 'utf8')
+    const state: ListState = { header: null, title: '', first: [] }
+    const fileId = name.slice(0, -'.jsonl'.length)
+    for (const line of raw.split('\n')) {
+      if (line.trim() === '') continue
+      try {
+        applyListRow(JSON.parse(line), fileId, state)
+      } catch {
+        continue // torn write: ignore the last partial line
+      }
+    }
+    const meta = state.header === null ? null : { ...state.header, title: state.title === '' ? deriveTitle(state.first) : state.title }
+    this.listCache.set(name, { mtimeMs: info.mtimeMs, size: info.size, meta })
+    return meta
   }
 
   /** Delete one session and its spill directory. */
@@ -417,3 +428,5 @@ function countMessageLines(raw: string): number {
   }
   return count
 }
+
+

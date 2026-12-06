@@ -185,6 +185,17 @@ test('append 只接受 8 位十六进制 id，别的直接 CONFIG', async () => 
   }
 })
 
+test('list 的元数据缓存随追加与改名失效', async () => {
+  const store = new SessionStore(root)
+  const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
+  await store.append(meta.id, [{ role: 'user', content: '旧标题' }])
+  assert.equal((await store.list()).find(row => row.id === meta.id)?.title, '旧标题')
+  await store.retitle(meta.id, '新标题')
+  assert.equal((await store.list()).find(row => row.id === meta.id)?.title, '新标题')
+  await store.append(meta.id, [{ role: 'assistant', content: '追加' }])
+  assert.equal((await store.list()).find(row => row.id === meta.id)?.title, '新标题')
+})
+
 test('list 的 id 取文件名，头里的 id 不参与', async () => {
   const store = new SessionStore(root)
   const meta = await store.create({ cwd: root, model: 'deepseek-chat' })

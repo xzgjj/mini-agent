@@ -372,6 +372,8 @@ function modelLine() {
 
 /** Keyed entries by unit, so a frame only touches what actually changed. */
 const chatUnits = new Map()
+/** Last timeline, so only the still-growing turn is rebuilt. */
+const timelineCache = { messages: null, units: [] }
 
 function renderChat() {
   const log = $('chat-log')
@@ -388,9 +390,14 @@ function renderChat() {
   }
   const alive = new Set()
   log.querySelector('.chat-empty')?.remove()
-  for (const unit of ProcessCard.buildTimeline(state.messages)) {
+  let previous = null
+  for (const unit of ProcessCard.buildTimeline(state.messages, undefined, timelineCache)) {
     alive.add(unit.key)
-    log.append(unitNode(unit, log))
+    const node = unitNode(unit, log)
+    // 只在位置真的不对时才动 DOM：每帧 append 既有节点会不断把这些节点搬到末尾。
+    const at = previous === null ? log.firstChild : previous.nextSibling
+    if (node.parentNode !== log || node !== at) log.insertBefore(node, at)
+    previous = node
   }
   for (const [key, entry] of chatUnits) {
     if (alive.has(key)) continue
@@ -404,6 +411,8 @@ function renderChat() {
 function resetChatUnits() {
   for (const entry of chatUnits.values()) entry.destroy()
   chatUnits.clear()
+  timelineCache.messages = null
+  timelineCache.units = []
 }
 
 function emptyChat() {
@@ -417,9 +426,14 @@ function unitNode(unit, log) {
   let entry = chatUnits.get(unit.key)
   if (entry === undefined) {
     entry = createUnit(unit, log)
+    entry.stamp = undefined
     chatUnits.set(unit.key, entry)
   }
-  entry.update(unit)
+  // 单元的内容引用没变就不重建：已完成回合的 Markdown 与卡片不会被逐帧重算。
+  if (entry.stamp !== unit.stamp) {
+    entry.update(unit)
+    entry.stamp = unit.stamp
+  }
   return entry.node
 }
 

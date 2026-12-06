@@ -463,3 +463,26 @@ test('token 预算在请求前生效：超预算的下一请求以 BUDGET 失败
   assert.equal(!outcome.ok && outcome.error.code, 'BUDGET')
   assert.equal(calls, 1)
 })
+
+test('回合结果带最终任务单，调用方不必回读会话', async () => {
+  const provider = fakeProvider([
+    result({ toolCalls: [{ id: 'c1', name: 'todo_write', arguments: '{}' }] }),
+    result({ content: 'done' }),
+  ])
+  const runtime = {
+    schemas: () => [],
+    isReadOnly: () => false,
+    execute: async (_call: unknown, context: { todos?: { replace(items: readonly unknown[]): Promise<void> } }) => {
+      await context.todos?.replace([{ content: '写测试', status: 'completed' }])
+      return { content: 'ok', isError: false }
+    },
+  }
+  const outcome = await runTurn(options({
+    messages: [{ role: 'system', content: 'sys' }],
+    provider,
+    toolRuntime: runtime as never,
+    todos: [],
+  }))
+  assert.equal(outcome.ok, true)
+  assert.deepEqual(outcome.todos, [{ content: '写测试', status: 'completed' }])
+})

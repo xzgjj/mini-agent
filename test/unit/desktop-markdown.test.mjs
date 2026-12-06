@@ -124,3 +124,22 @@ describe('代码着色', () => {
     assert.equal(Markdown.highlight('普通文字', 'text'), '普通文字')
   })
 })
+
+describe('增量块解析', () => {
+  it('逐字追加的结果与一次性解析完全一致', () => {
+    const text = '# 标题\n\n第一段\n\n- [x] 项\n  - 子项\n\n| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n\n```js\nconst a = 1\n```\n\n> 引用\n\n末尾一段'
+    const parser = Markdown.createBlockParser()
+    for (let end = 1; end <= text.length; end += 1) {
+      const view = text.slice(0, end)
+      assert.deepEqual(parser.parse(view), Markdown.parseBlocks(view), `第 ${String(end)} 个字符处不一致`)
+    }
+  })
+
+  it('文本回退或改写时重新全量解析，不残留旧块', () => {
+    const parser = Markdown.createBlockParser()
+    parser.parse('# 甲\n\n乙')
+    const rewritten = '# 丙'
+    assert.deepEqual(parser.parse(rewritten), Markdown.parseBlocks(rewritten))
+    assert.equal(parser.parse(rewritten).length, 1)
+  })
+})
