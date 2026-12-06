@@ -74,7 +74,10 @@
   }
 
   /**
-   * 一批候选（`{ name, size }`）能不能进当前附件列表。
+   * 一批候选（主进程给的 `{ path, name, size }`）能不能进当前附件列表。
+   *
+   * `path` 是附件的身份：发送时图片只递路径给主进程，文本也靠它读内容。
+   * 候选缺路径就没有可用的东西，整条拒收而不是收半个附件。
    * @returns `{ kept, rejected }`，`rejected` 里带人话原因。
    */
   function acceptBatch(current, candidates) {
@@ -83,8 +86,13 @@
     const state = summarize(current)
     for (const candidate of Array.isArray(candidates) ? candidates : []) {
       const name = String(candidate?.name ?? '附件')
+      const path = typeof candidate?.path === 'string' ? candidate.path : ''
       const size = Number(candidate?.size) || 0
       const kind = kindOf(name)
+      if (path === '') {
+        rejected.push({ name, reason: '缺少文件路径' })
+        continue
+      }
       if (kind === 'other') {
         rejected.push({ name, reason: '不支持这种类型' })
         continue
@@ -113,7 +121,7 @@
         rejected.push({ name, reason: `最多 ${String(LIMITS.maxTextFiles)} 个文本` })
         continue
       }
-      kept.push({ name, size, kind, mime: mimeOf(name) })
+      kept.push({ path, name, size, kind, mime: mimeOf(name) })
       state.total += 1
       if (kind === 'image') {
         state.images += 1

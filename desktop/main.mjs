@@ -340,17 +340,22 @@ async function smokeDrop() {
   const dir = join(tmpdir(), `mini-agent-smoke-drop-${String(process.pid)}`)
   await mkdir(dir, { recursive: true })
   const note = join(dir, 'note.txt')
+  const shot = join(dir, 'shot.png')
   const blob = join(dir, 'blob.exe')
   await writeFile(note, 'smoke 内容', 'utf8')
+  await writeFile(shot, 'png-bytes', 'utf8')
   await writeFile(blob, 'x', 'utf8')
   dropProbe = await win.webContents.executeJavaScript(`(async () => {
     const api = window.miniAgent.attachments
-    const batch = await api.accept(${JSON.stringify([note, blob])})
+    const batch = await api.accept(${JSON.stringify([note, shot, blob])})
+    const kept = window.AttachmentModel.acceptBatch([], batch.accepted)
     const read = await api.read(batch.accepted[0].path)
     return {
       entry: typeof api.accept,
       accepted: batch.accepted.map(item => item.kind),
       rejected: batch.rejected.map(item => item.reason),
+      keptPaths: kept.kept.map(item => item.path),
+      keptImages: kept.kept.filter(item => item.kind === 'image').map(item => item.path),
       text: read.ok === true ? read.text : '',
       readOk: read.ok === true
     }

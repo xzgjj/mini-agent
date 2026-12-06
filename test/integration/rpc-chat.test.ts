@@ -674,3 +674,61 @@ test('图片读取失败：报 CONFIG，闸门释放，下一条 prompt 不被 B
   await client.request('shutdown')
   assert.ok(Date.now() - startedAt < 10_000, 'shutdown 不应等满 30 s 的 waitIdle 兜底')
 })
+
+test('图片附件走完 RPC：provider 收到 image_url data URL，回合正常结束', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-image-ok-home-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-image-ok-cwd-'))
+  dirs.push(home, workspace)
+
+  // 1x1 PNG：只需可被识别为 png，内容不做解码。
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex')
+  const imagePath = join(workspace, 'shot.png')
+  await writeFile(imagePath, png)
+  // 路由声明自己收图，图片才会进请求体（否则退化成文本句柄）。
+  await writeFile(join(home, 'config.json'), JSON.stringify({ model: { inputModalities: ['text', 'image'] } }), 'utf8')
+
+  let body = ''
+  const baseUrl = await serve((_request, res, req) => {
+    let raw = ''
+    req.on('data', chunk => { raw += String(chunk) })
+    req.on('end', () => {
+      body = raw
+      sse(res, textTurn('看到了'))
+    })
+  })
+
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      USERPROFILE: home,
+      HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'deepseek',
+      DSH_MIN_MODEL: 'test-model',
+      DSH_MIN_BASE_URL: baseUrl,
+      DSH_MIN_PERMISSION: 'ask',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  children.push(child)
+  const client = new Client(child)
+  await client.request('initialize', { permission: 'ask', newSession: true })
+
+  const reply = await client.request('prompt', { message: '看图', images: [imagePath] })
+  assert.equal(reply.text, '看到了')
+
+  const sent = JSON.parse(body) as { messages: { role: string; content: unknown }[] }
+  const last = sent.messages.at(-1)
+  assert.equal(last?.role, 'user')
+  const blocks = last?.content as { type: string; text?: string; image_url?: { url: string } }[]
+  assert.equal(blocks[0]?.type, 'text', '文字块在前')
+  assert.equal(blocks[0]?.text, '看图')
+  const image = blocks.find(block => block.type === 'image_url')
+  assert.ok(image?.image_url !== undefined, '请求体里应有图片块')
+  assert.match(image.image_url.url, /^data:image\/png;base64,/u)
+
+  await client.request('shutdown')
+})

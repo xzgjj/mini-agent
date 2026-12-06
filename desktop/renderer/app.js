@@ -527,7 +527,15 @@ async function sendPrompt() {
     await executeSlash(text)
     return
   }
-  const outgoing = await composeOutgoing(text)
+  let outgoing
+  try {
+    outgoing = await composeOutgoing(text)
+  } catch (error) {
+    // 读附件失败时保留输入框内容，用户可以移除附件后再发。
+    state.busy = false
+    toast(`附件读取失败：${errorText(error)}`, true)
+    return
+  }
   const shown = draftWithAttachmentNote(text)
   input.value = ''
   autoGrow()
@@ -1717,7 +1725,7 @@ async function acceptDropped(files) {
     toast('当前版本不支持拖入文件', true)
     return
   }
-  const paths = files.map(file => api.attachments.pathOf(file)).filter(path => path !== '')
+  const paths = files.map(file => api.attachments.pathOf(file)).filter(path => typeof path === 'string' && path !== '')
   if (paths.length === 0) {
     toast('读不到拖入文件的路径', true)
     return
@@ -1744,8 +1752,10 @@ async function acceptDropped(files) {
 
 /** 文本附件读内容内联进消息；图片只带路径与元信息。 */
 async function composeOutgoing(text) {
-  const images = attachments.filter(item => item.kind === 'image').map(item => item.path)
-  const rest = attachments.filter(item => item.kind !== 'image')
+  // 没有路径的条目什么都做不了：不递 undefined 进 IPC，也不假装它是附件。
+  const ready = attachments.filter(item => typeof item.path === 'string' && item.path !== '')
+  const images = ready.filter(item => item.kind === 'image').map(item => item.path)
+  const rest = ready.filter(item => item.kind !== 'image')
   if (rest.length === 0) return { text, images }
   const items = []
   for (const item of rest) {

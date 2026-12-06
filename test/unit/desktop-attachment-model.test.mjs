@@ -66,6 +66,19 @@ describe('准入', () => {
     assert.deepEqual(result.kept.map(item => item.name), ['b.txt'])
     assert.deepEqual(result.rejected.map(item => item.name), ['a.exe'])
   })
+
+  it('kept 必须带路径：发送时图片就靠它交给主进程', () => {
+    const result = Model.acceptBatch([], [file('shot.png', 10)])
+    assert.equal(result.kept.length, 1)
+    assert.equal(result.kept[0].path, 'D:\\tmp\\shot.png')
+    assert.equal(result.kept[0].kind, 'image')
+  })
+
+  it('候选没有路径时整条拒收，不留半个附件', () => {
+    const result = Model.acceptBatch([], [{ name: 'a.png', size: 10 }])
+    assert.equal(result.kept.length, 0)
+    assert.match(result.rejected[0].reason, /路径/u)
+  })
 })
 
 describe('展示与拼装', () => {
