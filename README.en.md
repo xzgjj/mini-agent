@@ -2,8 +2,6 @@
 
 [中文](README.md) | **English**
 
-*Chinese is the primary README; this translation may lag behind it.*
-
 ## About
 
 - A minimal terminal agent: its features and architecture borrow from pi and DeepSeek Harness, refined over several rounds of experiments.
@@ -19,13 +17,17 @@ It follows the feature design of several agents and covers chat and project work
 - **Extensible tool sources**: MCP stdio servers and named CLI tools are declared in `config.json` and exposed to the model as `mcp__<server>__<tool>` and `cli__<name>`; CLI arguments are passed as argv and never through a shell, and a broken MCP server degrades instead of taking the session down.
 - **Reliable turns**: a 1,200,000 ms watchdog, tool failures returned as tool results, reminders on the 3rd/5th exact repeat, a hard stop only on the 8th identical call with the same result (or an 8th side-effecting call), and a 64-step cap per turn; an interrupted turn distinguishes `TOOL_OUTCOME_UNKNOWN` from `TOOL_NOT_STARTED` and fills in orphaned tool calls, so the next request never hits the provider's 400.
 - **Compactable long sessions**: token counts are estimated from CJK/ASCII; at 80% of the window oversized tool results are pruned without the model, and only then is a structured summary generated with the most recent 16% kept verbatim; the summary is stored as a checkpoint and resume rebuilds “summary + retained tail + messages after the checkpoint”.
+- **Image input**: `read_image` and desktop attachments share one six-step pipeline (magic sniffing → sha256 content addressing → three budgets for image size, image count and 20 MiB → capability-gate placeholder → provider assembly); pixels are only sent when `model.inputModalities` declares `image`, otherwise a fixed placeholder text is used.
+- **Sub-agents**: the `subagent` tool runs a one-shot subtask in its own message array and tool surface, while the parent freezes depth, permissions, allowlist and budget; aborting the parent cascades to the child, and the result comes back as a single tool message. Off by default; enable with `settings set enabled true`.
+- **Memory and cross-session**: project-level and private-level JSONL memory (de-duplicated, appended under a lock, bad lines skipped), and the system prompt injects at most 5 entries / 4,000 chars; `reference_session` replays an 8,000-char snapshot of another session read-only.
+- **Desktop resource view**: text, images, Markdown and HTML share one tab set, with the viewer dispatched by priority → detect → extension; read paths are pinned to the root via realpath, and HTML runs in a sandbox without `allow-same-origin`.
 - **Terminal experience (TUI)**: full-screen UI, status bar, `@` file completion, `/` command palette, per-call approval cards; answers render as ANSI Markdown, so headings, lists, tables and code blocks no longer show raw source, and wrapping follows display width (CJK counts as 2 columns).
 
 ## Install
 
 ### Build the desktop app (Windows x64)
 
-No binaries are published in this repo; build the installer locally. Requires Node.js >= 22.19 and git:
+Installers are built locally for now — the agent can walk you through installing — and need Node.js >= 22.19 and git:
 
 ```powershell
 git clone https://github.com/xzgjj/mini-agent.git
@@ -54,7 +56,7 @@ The script copies `bin/`, `src/` and `package.json` to `%LOCALAPPDATA%\dsh-min`,
 
 ### From source (Linux / macOS)
 
-Same requirements as the Windows section above.
+Requires Node.js >= 22.19 and git:
 
 ```sh
 git clone https://github.com/xzgjj/mini-agent.git
@@ -103,7 +105,7 @@ sh scripts/install.sh --uninstall
 
 ## Desktop app
 
-A windowed build is provided so the agent is easy to download and use.
+A terminal build is provided so the agent is easy to download and use.
 
 `desktop/` is an Electron + node-pty + xterm.js shell: the same `dsh-min` still runs inside the terminal. The product is named **mini-agent**; the CLI command is still `dsh-min`. It behaves like the common terminals people already know, so it is easy to pick up.
 
@@ -153,7 +155,7 @@ TUI and desktop share the same input rules: type `@` at line start or after whit
 | `model [show\|list\|set]` | model, endpoint, output and reasoning |
 | `context [show\|set\|reset]` | manual context limit |
 | `tools [--json]` | tool sources, health and permission projection |
-| `balance [--json]` | balances: query vendor billing APIs with the configured key |
+| `balance [--json]` | balances: look up DeepSeek / OpenRouter / Kimi with the API credential |
 | `login / logout / whoami` | credentials (shared with DSH) |
 | `doctor [--json]` | Node, config, credential source, session count, git |
 | `update [--check]` | upgrade guidance |
