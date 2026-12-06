@@ -199,15 +199,25 @@ function initState(init, permission) {
   next.session = init.session ?? null
   next.handle = init.handle ?? null
   next.permission = init.permission ?? permission
-  next.model = typeof init.model === 'object' && init.model !== null
-    ? `${String(init.model.provider ?? '')}/${String(init.model.model ?? '')}`
-    : next.model
+  next.model = modelRef(init.model) ?? next.model
   next.contextWindow = Number(init.contextWindow ?? 0)
   next.contextLimit = Number(init.contextWindowLimit ?? next.contextWindow)
   next.imageCapability = typeof init.imageCapability === 'string' ? init.imageCapability : 'unknown'
   next.messages = Chat.fromHistory(init.messages ?? [])
-  next.turns = Array.isArray(init.turns) ? init.turns.filter(item => item !== null && typeof item === 'object' && typeof item.turnId === 'string') : []
+  next.turns = normalizeTurns(init.turns)
   return next
+}
+
+/** The `provider/model` label of an initialize payload, or null when absent. */
+function modelRef(value) {
+  if (typeof value !== 'object' || value === null) return null
+  return `${String(value.provider ?? '')}/${String(value.model ?? '')}`
+}
+
+/** Kept rows must be structurally usable by the trajectory view. */
+function normalizeTurns(value) {
+  if (!Array.isArray(value)) return []
+  return value.filter(item => item !== null && typeof item === 'object' && typeof item.turnId === 'string')
 }
 
 function applyInit(init, permission) {
