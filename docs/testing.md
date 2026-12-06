@@ -324,9 +324,10 @@ node --test test/integration/
 
 | 能力 | 测试文件 | 层级 | 抓什么 |
 | --- | --- | --- | --- |
-| 一次性子代理驱动 | `test/unit/subagent-driver.test.ts` | unit | 平衡前缀不含在飞轮、父子数组互不串改、失败 stopReason、取消级联、dispose 幂等、maxSteps |
-| 管理器并发与快照 | `test/unit/subagent-manager.test.ts` | unit | FIFO 信号量、waiting/running/settled、started/finished 配对、未知 interrupt no-op |
-| 委派工具 schema 与深度 | `test/unit/subagent-source.test.ts` | unit | run_in_background、权限快照、toolFilter 强制拦截、深度上限 PERMISSION |
+| 一次性子代理驱动 | `test/unit/subagent-driver.test.ts` | unit | 平衡前缀不含在飞轮、父子数组互不串改、失败 stopReason、取消级联、dispose 幂等、maxSteps 与 token 预算、失败保留步数、子会话 transcript 落盘 |
+| 管理器并发与快照 | `test/unit/subagent-manager.test.ts` | unit | FIFO 信号量、waiting/running/settled、started/finished 配对、未知 interrupt no-op、已结算记录按条数/保留期清理 |
+| 委派工具 schema 与深度 | `test/unit/subagent-source.test.ts` | unit | 无后台参数、权限只收紧不放宽、toolFilter 强制拦截、深度上限 PERMISSION |
+| 子会话可视化 | `test/integration/rpc-subagent.test.ts` | integration | 子会话文件含完整 transcript、列表 sessionId 可打开、父回合拿到报告 |
 | 七项设置 | `test/unit/settings-ui.test.ts`、`test/unit/settings-subagent.test.ts` | unit | 默认值、非法枚举/越界 CONFIG、原子写回只改目标键 |
 | 设置分页 | `test/unit/desktop-settings-nav.test.mjs` | unit | 子 Agent 页命中、既有六页顺序、未知页回退 |
 | 同步契约 | `test/unit/settings-sync-contract.test.ts` | unit | 八类不同步字段白名单、冲突解析 |
@@ -370,3 +371,13 @@ node --test test/integration/
 | 视觉代看 | `test/unit/vision-fallback.test.ts`、`test/integration/rpc-chat.test.ts` | unit+integration | 纯文本主路由下选同厂商视觉模型 → 跨厂商 → 无候选返回 null；同厂商多款视觉模型全部入列、隐藏路由排最后；代看请求真的带 `image_url`，主请求收到描述且仍无像素；只认该厂商自己的凭据（回归 2026-12-06 的“图片依然看不到”） |
 | 大图预算 | `test/unit/image-budget.test.ts` | unit | 3.4M base64（2.5 MB 截图）在默认 6 MiB 单图预算内不再被丢弃（回归 2026-12-06 的“大 PNG 只剩 all images were omitted”） |
 | 长提示词 | `test/unit/desktop-contracts.test.mjs`、`test/e2e/desktop-smoke.test.mjs` | unit+e2e | 52k 字符经 IPC 可发送、1,000,001 才拒绝（回归 2026-12-06 的 `prompt too long`） |
+
+## P27 六项 P0/P1 修复（2026-12，0.5.0 终端版本）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 回合内实时权限 | `test/unit/runtime-turn.test.ts`、`test/integration/rpc-chat.test.ts` | unit+integration | 同回合 plan→acceptEdits 后 write 真正落盘（回归 P0：权限上下文被展开固化）、allow→plan 后下一次调用立即拒绝 |
+| 步数与令牌预算 | `test/unit/runtime-turn.test.ts`、`test/unit/subagent-driver.test.ts` | unit | maxSteps 透传后第 N 步停止、超预算下一请求 `BUDGET`、子代理收口为 `max-tokens` 且保留已执行步数 |
+| 门禁全绿与统一 | `tests/contract/ci-contract.test.mjs`、`test/unit/desktop-agent-contract.test.mjs` | contract+unit | `test/` 与 `tests/` 同等禁删、prompt 上限 1M（回归 20k 误拒）、复杂度基线只降不升 |
+| 会话级路由 | `test/unit/desktop-session-pool.test.mjs` | unit | subagent 查询只发给拥有该会话的进程、未打开返回空、空闲 LRU 淘汰且运行中不淘汰 |
+| 资源热点 | `test/unit/runtime-store.test.ts`、`test/unit/runtime-turn.test.ts`、`test/unit/desktop-markdown.test.mjs`、`test/unit/desktop-process-card.test.mjs` | unit | 会话列表元数据缓存随写入失效、回合返回最终任务单、Markdown 增量解析与全量解析逐字符等价、时间线前缀复用且结果与全量一致 |

@@ -79,7 +79,7 @@
 | `read_image` | magic bytes 认 PNG/JPEG/WebP/GIF，入库后回 image block | 只读、受能力门与三档预算约束；不认格式报 `IMAGE_UNSUPPORTED_FORMAT` |
 | `memory_write` | 写项目层或私有层长期记忆 | 项目层 `acceptEdits` 直写；私有层永远要确认；`plan`/`deny` 拒绝 |
 | `reference_session` | 读取另一个会话的只读快照 | 按 id 或唯一前缀；快照上限 8,000 字符，不复制统计/待办 |
-| `subagent` | 一次性子代理，可后台 | `subagent.enabled` 为真才出现；深度/并发/步数受设置约束 |
+| `subagent` | 一次性子代理，同步返回最终报告 | `subagent.enabled` 为真才出现；深度/并发/步数受设置约束；子权限取父快照与 `ui.subagent.permission` 中更严的一侧；没有后台模式 |
 | `bash` | 捕获 stdout/stderr，末尾标记退出码 | 默认超时 120 s、最大 600 s；捕获上限 4 MiB；超时/取消保留已产生的部分输出，标记 `[timed out after N ms]` / `[canceled]`；成功或失败都以 `[exit code: N]` 结尾 |
 | spill | 工具结果超过 12,500 估算 token 时落盘，只把首尾预览写回转录 | 存在 `$DSH_MIN_HOME/spill/session-<hash>/`；`read` 与错误结果豁免；通知含完整路径，可用 `read`/`bash grep` 取回；保存失败保留原文 |
 | 压缩 | 上下文达到 80% 先修剪超大工具结果；仍不够才让模型生成结构化摘要 | 摘要保留最近 16% 窗口的逐字尾部；摘要不缩小则拒绝；溢出只压缩重试一次；手动 `compact` 允许极小历史 |
@@ -106,7 +106,7 @@
 | `context.set` | `value`、`reset?` | 上下文上限 | 仅空闲时允许 |
 | `session.new` / `session.load` / `session.delete` / `session.rename` | `session`、`title` | 会话状态 | 全部要求空闲 |
 | `session.list` / `session.trace` | `session?` | 会话列表 / 完整轨迹 | `trace` 可读在跑会话 |
-| `subagent.list` / `subagent.interrupt` | `id`（interrupt） | 快照列表 / `{accepted}` | 只列出子任务快照；未知 id 的 interrupt 是 no-op |
+| `subagent.list` / `subagent.interrupt` | `id`（interrupt） | 快照列表 / `{accepted}` | 会话级数据：桌面必须路由到拥有该会话的子进程；未知 id 的 interrupt 是 no-op |
 | `config.get` | — | 当前配置 | 与桌面状态栏同源 |
 | `compact` | `focus?` | `{ok,summary,tokens}` | 手动压缩，要求空闲 |
 | `shutdown` | — | `{bye:true}` | 先等回合结束（30 s 后强制取消） |
@@ -176,6 +176,18 @@
 
 `ui.*` 三项即时生效（字号/语言/密度）；`subagent.*` 四项在 RPC 会话初始化时冻结，改完需重开会话（桌面重连或重启 `dsh-min rpc`）才生效。七项都可用 `settings set` 或桌面「设置 → 通用 / 子 Agent」修改，非法值在落盘前以 `CONFIG` 失败。
 
+`ui.subagent` 是内部调参（不是第八项设置页开关），同样写进 `config.json`，语义如下：
+
+| 键 | 默认 | 生效方式 |
+| --- | --- | --- |
+| `concurrency` | 2 | 与 `subagent.maxConcurrent` 取小值作为存活并发上限 |
+| `model` | 空 | 空串继承父会话模型，否则子代理单独走该模型 |
+| `maxSteps` | 16 | 子代理单回合步数上限，必须 ≤ 父回合上限 |
+| `permission` | `ask` | 与父快照取更严的一侧，子代理永远不会比父更宽 |
+| `toolFilter` | 空 | 空数组继承父工具集；非空即子代理白名单 |
+| `maxBackground` | 4 | 已结算子任务记录的保留条数（父会话列表口径），超出即淘汰最旧 |
+| `retentionDays` | 7 | 已结算子任务记录的保留天数，过期在下次 `subagent.list` 时清理 |
+
 模型目录：内置 23 家厂商（`src/settings/providers.ts`，对齐 DSH 的 pi-ai 目录）：DeepSeek、OpenAI、Anthropic、Google Gemini、Moonshot AI（国际/国内）、Z.AI（含 Coding CN）、MiniMax（国际/国内）、xAI、Groq、Mistral、Together、OpenRouter、NVIDIA、Cerebras、Hugging Face Router、Ant Ling、Fireworks、小米 MiMo、Qwen Token Plan（国际/国内）。每条带自己的 `apiKeyEnv`、`baseURL`、模型上限与协议（`openai-completions` 或 `anthropic-messages`）；`providers.<id>` 合并成同一个 resolved 目录；未知模型保留配置上限，`min(配置, 模型上限)` 生效。需要云端 IAM / 部署 id / OAuth 应用的厂商（Bedrock、Vertex、Azure OpenAI、Codex、Copilot、Cloudflare 账号路由）未列入——没有对应鉴权流程就不在设置页里假装可用。provider 行与凭据状态由 `model list --json` 统一产出，CLI、TUI、桌面设置页读同一份。
 
 ## 4 凭据
@@ -214,7 +226,9 @@
 
 ## 7 退出码
 
-`0` 成功 · `2` 用法/配置 · `3` UNAVAILABLE · `4` BUSY · `5` 空回复 · `6` 取消 · `7` 超时 · `8` 协议 · `9` PROVIDER/AUTH/CONTEXT/TOOL/内部 · `10` 提问失败。
+`0` 成功 · `2` 用法/配置 · `3` UNAVAILABLE · `4` BUSY · `5` 空回复 · `6` 取消 · `7` 超时 · `8` 协议 · `9` PROVIDER/AUTH/CONTEXT/TOOL/BUDGET/内部 · `10` 提问失败。
+
+`BUDGET` 表示回合令牌预算在请求前耗尽（子代理的 `maxTokens`），映射 `9`；与 `TOOL` 的步数上限一样，属于「可重试但应先缩小任务」的错误。
 
 `TOOL_OUTCOME_UNKNOWN`（已派发但结果未知）与 `TOOL_NOT_STARTED`（未派发）都映射 `9`；它们的区别只在错误码与回填文案，不会改变进程退出码。RPC 客户端应把两者当作可重试性不同的错误：前者仅在只读/幂等时才可安全重试。
 
@@ -274,9 +288,10 @@ dsh-min settings set maxConcurrent 2
 
 # 子 Agent / 记忆 / 跨会话（模型在回合内按需调用）
 dsh-min -p "把这个仓库的 CI 失败原因拆成两个子任务并行调查" --permission acceptEdits
+# 子 Agent 的预算与保留量在 config.json 的 ui.subagent 里（见 §3），改完重开会话：
+#   concurrency=2  maxSteps=16  permission=ask  maxBackground=4  retentionDays=7
 dsh-min -p "记住：这个项目只用 pnpm，构建前先跑 npm run check"
 dsh-min -p "把上一个会话里关于 CI 的结论引用过来"
-
 # 凭据
 echo "sk-..." | dsh-min login --provider deepseek
 dsh-min whoami --json
@@ -306,6 +321,11 @@ dsh-min -p "总结 docs/SPEC-P6.md" --mode json | jq -r 'select(.type=="text") |
 ```
 
 因此选一次 `allow`（完全允许，对齐 DSH 的完全访问）之后，重启 CLI、桌面、新会话都保持该模式；`--permission` / `DSH_MIN_PERMISSION` / `--yolo` 只作为本次启动的覆盖值，不会改动配置文件。
+
+**回合内即时生效**：权限不是回合开始时的快照。每次工具调用前都会重新读一次当前模式——
+`plan` 下 `exit_plan_mode` 获批后，同一回合的下一步就能写文件；回合中途把 `allow` 降回 `plan`，
+下一次调用立即被 `PERMISSION` 拒绝，不需要等回合结束或重开会话。`TurnContext.permission` 只记录
+回合开始时的值，用于归因，不参与执行判定。
 
 ## 10 Shell 方言（bash 工具）
 

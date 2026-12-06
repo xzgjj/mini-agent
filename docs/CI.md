@@ -24,18 +24,24 @@
 | 文档策略 | `node scripts/docs-policy.mjs` | docs 追踪边界 |
 | 分层方向 | `node scripts/ci/check-import-boundaries.mjs` | 越层 import（白名单见 `ci-config.importBoundaries`） |
 | TS 复杂度 | `node scripts/ci/check-complexity-ts.mjs` | 新函数 > 10；已登记基线只降不升；陈旧条目必须收紧 |
+| 类型剥离 | `npm run check:strip` | node 直跑 `.ts` 时的语法兼容 |
+| 密钥 | `npm run check:secrets` | 已跟踪文件里的 key/token 形态 |
+| 测试保护 | `npm run check:guard` | `test/`、`tests/` 禁删；契约层改动须批准；规则文件改动须批准 |
 | 打包冒烟 | `npm pack --dry-run --json` + `bin/dsh-min.mjs help` | 发布产物含 bin、入口可执行 |
 | 总闸门 | `scripts/ci.mjs` | 以上顺序执行，首错即停 |
+
+远端四个 job 只调用同一组命令，不另写检查：docs=`check:docs`；quality=`typecheck, lint, unused, check:imports, check:complexity, check:strip, test:registry, test`；smoke=`check:agent`；governance=`check:secrets, check:diff, check:guard`。本地 `npm run ci` 就是这些命令的并集，因此「本地绿、远端红」只可能来自环境差异，不会是门禁集合不同。
 
 两道新闸门都读 `ci-config.json`，不复制阈值：
 
 - **分层**：`runtime` 只能 import `runtime`；`tui` 不能 import `cli`。相对导入必须落在分层根（`src/`）之内——`../../desktop/main.mjs` 这种越出根目录的写法一律判违规，不会被「未登记层」放过。想越层先在配置里讨论，不在代码里绕。
-- **复杂度**：`eslint` 的 `complexity` 规则读不到 `.ts`（没有 TS parser），所以用已安装的 `typescript` 编译器 API 直接算分支数。超阈值的函数登记在 `scripts/ci/complexity-baseline.json`（51 条历史欠账），`npm run complexity:update` 只能收紧、拒绝放宽；显式 `--allow-regression` 才可动，且须在 PR 说明理由。
+- **复杂度**：`eslint` 的 `complexity` 规则读不到 `.ts`（没有 TS parser），所以用已安装的 `typescript` 编译器 API 直接算分支数。超阈值的函数登记在 `scripts/ci/complexity-baseline.json`（47 条历史欠账），`npm run complexity:update` 只能收紧、拒绝放宽；显式 `--allow-regression` 才可动，且须在 PR 说明理由。
 
 ## 3 分支与提交
 
 - 主线工作分支：`branch-1`（从 `main` 创建）。
 - 一次提交一个意图；每个阶段结束先更新 `docs/testing.md` 与本节，再提交。
+- 2026-12 六项 P0/P1 修复在 `07-six-issue-hardening` 上推进：运行时契约 → CI 门禁 → 子代理控制面 → 桌面路由 → 资源热点，逐阶段单测 + `npm run ci` 后提交；终端版本保持 0.5.0。
 - 0.5.0 回合内核重构在 `refactor/p0-p2-turn-core` 上推进，按 P0（回合成为一等对象）、P1（边界/复杂度闸门 + 公共面）、P2（事件管道 / 仓储 / 回合状态）分阶段提交，每阶段先过 `npm run check` 再 commit。
 - 过程卡（P10）在 `feat/process-card` 上推进：模型/DOM/单测/演示页与桌面接入分两次提交，E2E 随接入走。
 - **推送需要用户批准**，本地提交不等于发布。
@@ -71,4 +77,5 @@
 
 1. `node dist/bin/dsh-min.mjs version` 退出码为 0，且输出里的版本号与 `package.json` 一致——版本三处（`package.json`、`src/version.ts`、`desktop/package.json`）不一致会在这里被抓住；
 2. `node dist/bin/dsh-min.mjs help` 能加载整条 CLI 链——新增文件漏拷或相对 import 断掉时，冒烟先于用户发现。
-| 安全回归 | `desktop-contracts`/`desktop-paths`/`desktop-cli` 锁 allowlist、密钥不进 argv、realpath 边界 |
+
+桌面安全回归（`desktop-contracts`/`desktop-paths`/`desktop-cli`）锁 allowlist、密钥不进 argv、realpath 边界。
