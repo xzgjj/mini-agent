@@ -197,52 +197,20 @@ More numbers (read 2,000 lines / 2,000 chars / 51,200 bytes, bash 120 s default 
 
 ## Architecture
 
-```
-bin/dsh-min.mjs                  # the only executable entry: argv → cli/main, exit code owned by main
-src/cli/                         # entry layer
-  main.ts                        #   four-mode routing, management commands, unified error mapping and exit codes
-  args.ts / context.ts           #   argv parsing; per-invocation assembly (config/provider/store/tool surface/system prompt)
-  print.ts / repl.ts / rpc.ts    #   single turn, line REPL, NDJSON-RPC (the desktop app uses this one)
-  tool-wiring.ts                 #   web/MCP/CLI tool sources are built here; the core only receives ports
-  commands.ts / auth.ts          #   sessions, model, context, tools, web, doctor…
-  legacy.ts                      #   demo/ask/run bridge commands, forwarded to the original bridge
-src/runtime/                     # agent core (never imports cli/tui/settings/mcp; enforced by check:imports)
-  turn.ts                        #   turn transaction: compact → user message → loop → stats → persist (success and failure)
-  turn-context.ts                #   Turn/TurnContext identity snapshot + TurnGate (who runs, who cancels)
-  loop.ts                        #   model step → tool calls → tool results → next step; every frame leaves via emit
-  event-pipe.ts                  #   frame interception stages (one seam for masking and other cross-cutting work)
-  provider.ts / sse.ts           #   OpenAI-compatible streaming provider and SSE parsing
-  tool-runtime.ts                #   unified tool surface projected per permission; external sources injected
-  tools.ts / permissions.ts      #   read/write/edit/todo_write/bash/exit_plan_mode; approval matrix (pure functions)
-  approval.ts / repeat-guard.ts  #   approval signal race; 3/5 reminders and the 8th-call stop
-  spill.ts / spill-local.ts      #   tool-result spill policy and private local store
-  prune.ts / compact.ts          #   model-free pruning, structured summaries and tail retention
-  checkpoint.ts                  #   resume view over summary checkpoints (including the retained tail)
-  repository.ts / store.ts       #   session repository port; append-only JSONL implementation
-  transcript.ts                  #   orphaned tool_call repair and turn invariants
-  system-prompt.ts / limits.ts   #   shared system prompt; watchdog and output ceiling (contract re-exports limits)
-src/web/                         # web_search / web_fetch tool source (search API + local fetch)
-src/mcp/                         # MCP stdio client and tool source
-src/settings/                    # config precedence merge, credentials, model catalog
-src/tui/                         # zero-dependency full-screen UI: app / render / markdown / completion / keys / width
-src/index.ts                     # public surface: runtime only; the Harness bridge lives in src/legacy.ts
-src/agent.ts / contract.ts / events.ts  # original DSH bridge (runTurn/cancelTurn/event decoding), kept unchanged
-desktop/                         # Electron shell: renderer → IPC → session-pool → one RPC child per session
-launcher/ scripts/               # thin launcher, install, build and CI scripts
-```
+- One-way, layered
 
-Data flow:
+| Layer | Main modules | Responsibilities |
+| ---------- | ------------------------------------------------------------ | ------------------------------------------------------------ |
+| Base vocabulary | `runtime/types.ts`, `errors.ts`, `permissions.ts`, `limits.ts` | Defines messages, permissions, error codes and runtime limits shared by every other module. |
+| Agent core | `runtime/turn.ts`, `loop.ts`, `transcript.ts`, `compact.ts`, `turn-stats.ts` | `runTurn()` owns one user turn; `runLoop()` advances the model and tool steps; transcript rules, compaction, stats and failure records also live in the runtime. |
+| Capabilities and adapters | `runtime/factory.ts`, `tool-runtime.ts`, `web/`, `mcp/` | The model protocol is adapted behind `ChatProvider`; tools from every source are gathered by `ToolRuntime`; Web and MCP each provide their own implementation. |
+| Config and sessions | `settings/`, `runtime/repository.ts`, `store.ts`, `spill*.ts` | Resolves model, credential and permission config; sessions are read and written through `SessionRepository`, whose default implementation appends messages, stats, errors and compaction checkpoints to JSONL; large tool results can be stored out of band. |
+| Orchestration entry | `cli/main.ts`, `cli/context.ts`, `cli/rpc.ts`, `desktop/main.mjs` | Parses the launch mode, builds dependencies, coordinates turns and the process lifecycle. CLI and desktop each have their own composition root. |
+| Interfaces | `tui/`, `desktop/renderer/`, `desktop/preload.cjs` | The TUI renders and collects input in the terminal; the desktop renderer calls the main process through the limited surface preload exposes and never reaches Node filesystem APIs directly. |
 
-```
-bin → cli/main → cli/context
-      ├ settings/config + credentials         model routing, credentials, default permission
-      ├ cli/tool-wiring                       web + MCP + CLI sources → ToolSource (the core never sees config)
-      └ runtime/turn.runTurn(context)         turn transaction; TurnGate keeps exactly one turn in flight
-           ├ runtime/loop                    emit → event pipe (masking) → consumers
-           ├ provider.stream                streaming text/reasoning deltas
-           └ repository.append / compact     JSONL persistence and summary checkpoints
-      ↑ LoopEvent is consumed by tui/app and cli/rpc; desktop reuses the same chain over RPC
-```
+- **One turn kernel connects the model, tools, session storage and every interface.** CLI and desktop each own their assembly and interaction; the core agent logic lives only in `runtime/`, so interface differences never leak into the kernel.
+
+![Call chain: desktop / CLI → composition root → runTurn → runLoop → model and tools](assets/architecture.jpg)
 
 - Only `runtime/loop.ts` runs the loop: TUI, print/json, RPC and the desktop app are all views over it; nobody implements a second agent.
 - `runTurn` (`runtime/turn.ts`) is the public turn entry: compaction, persistence, failure records and boundary events are written once, not copied into four orchestrators.

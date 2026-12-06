@@ -230,8 +230,6 @@ CLI 工具参数按 argv 传递、不经过 shell；未标记 `readOnly` 的 CLI
 
 ## 架构
 
-
-
 - 单向分层架构
 
 | 层次       | 主要模块                                                     | 职责与实现                                                   |
@@ -243,11 +241,9 @@ CLI 工具参数按 argv 传递、不经过 shell；未标记 `readOnly` 的 CLI
 | 编排入口   | `cli/main.ts`、`cli/context.ts`、`cli/rpc.ts`、`desktop/main.mjs` | 解析启动模式、创建依赖、协调回合和进程生命周期。CLI 与桌面分别有组合根。 |
 | 交互界面   | `tui/`、`desktop/renderer/`、`desktop/preload.cjs`           | TUI 在终端显示和收集输入；桌面渲染进程通过 preload 暴露的有限接口调用主进程，不直接访问 Node 文件系统能力 |
 
-- **通过统一的回合内核连接模型、工具、会话存储和多种交互界面**。CLI 和桌面端各自负责装配与交互，核心 Agent 运行逻辑放
+- **通过统一的回合内核连接模型、工具、会话存储和多种交互界面**。CLI 和桌面端各自负责装配与交互，核心 Agent 运行逻辑只放在 `runtime/`，界面的差异不会渗进内核。
 
-![PixPin_2026-12-06_09-54-35](../../图片/md/PixPin_2026-12-06_09-54-35.jpg)
-
-
+![调用链：桌面端 / CLI → 组合根 → runTurn → runLoop → 模型与工具](assets/architecture.jpg)
 
 - 只有 `runtime/loop.ts` 一个循环：TUI、print/json、RPC、桌面端都是它的视图，没人实现第二套 Agent。
 - 回合的公共入口是 `runTurn`（`runtime/turn.ts`）：压缩、落盘、失败留痕、边界事件只写一遍，四个入口不再各抄一份。
