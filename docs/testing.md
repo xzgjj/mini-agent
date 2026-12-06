@@ -381,3 +381,12 @@ node --test test/integration/
 | 门禁全绿与统一 | `tests/contract/ci-contract.test.mjs`、`test/unit/desktop-agent-contract.test.mjs` | contract+unit | `test/` 与 `tests/` 同等禁删、prompt 上限 1M（回归 20k 误拒）、复杂度基线只降不升 |
 | 会话级路由 | `test/unit/desktop-session-pool.test.mjs` | unit | subagent 查询只发给拥有该会话的进程、未打开返回空、空闲 LRU 淘汰且运行中不淘汰 |
 | 资源热点 | `test/unit/runtime-store.test.ts`、`test/unit/runtime-turn.test.ts`、`test/unit/desktop-markdown.test.mjs`、`test/unit/desktop-process-card.test.mjs` | unit | 会话列表元数据缓存随写入失效、回合返回最终任务单、Markdown 增量解析与全量解析逐字符等价、时间线前缀复用且结果与全量一致 |
+
+## P28 桌面交互（2026-12，0.5.0 终端版本）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 右键菜单模板 | `test/unit/desktop-context-menu.test.mjs` | unit | 输入框含粘贴且 editFlags 置灰生效、只读区只给复制/全选、空白不弹（回归：输入框无法右键粘贴） |
+| 关窗与托盘 | `test/unit/desktop-window-lifecycle.test.mjs` | unit | × 只 hide、托盘退出放行、无托盘退化为关闭、菜单动作映射（回归：点 × 直接退出） |
+| 滚动对齐 | `test/unit/desktop-scroll-policy.test.mjs`、`test/unit/desktop-process-card.test.mjs` | unit | 贴底 24px 判定、发送/回合结束/切会话强制落底、上翻不被新内容拽走（回归：发送后视图停在上一轮） |
+| IPC 通道 | `test/unit/desktop-contracts.test.mjs` | unit | `desktop:app:quit` 与 preload 一致、通道名唯一 |
