@@ -371,8 +371,8 @@ async function smokeImageSend() {
   const dir = join(tmpdir(), `mini-agent-smoke-image-${String(process.pid)}`)
   await mkdir(dir, { recursive: true })
   const shot = join(dir, 'shot.png')
-  // 1x1 PNG：走的是真实的魔数嗅探与 base64 编码。
-  await writeFile(shot, Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex'))
+  // 完整 1×1 PNG（含 IDAT/IEND）：真模型会解码，截断的头部会被 400 拒掉。
+  await writeFile(shot, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'))
   await win.webContents.executeJavaScript(`(async () => {
     const api = window.miniAgent
     try {

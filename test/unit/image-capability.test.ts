@@ -28,9 +28,9 @@ test('三态解析：声明优先于目录，目录缺失才是 unknown', () => 
   assert.equal(resolveImageCapability([], undefined), 'unknown')
 })
 
-test('deepseek 目录声明纯文本：默认路由不再尝试发图', async () => {
+test('deepseek-v4-pro 目录声明纯文本：不发图', async () => {
   await withHome({})
-  const config = await loadConfig({ provider: 'deepseek', model: 'deepseek-flash', baseUrl: 'http://127.0.0.1:9' })
+  const config = await loadConfig({ provider: 'deepseek', model: 'deepseek-v4-pro', baseUrl: 'http://127.0.0.1:9' })
   assert.equal(config.imageCapability, 'no')
   assert.deepEqual(config.inputModalities, ['text'])
 })
@@ -42,8 +42,15 @@ test('MiMo 目录声明收图：默认路由可以直接看图', async () => {
   assert.deepEqual(config.inputModalities, ['text', 'image'])
 })
 
+test('deepseek-flash 目录声明收图：默认路由直接发像素，不该再走代看', async () => {
+  await withHome({})
+  const config = await loadConfig({ provider: 'deepseek', model: 'deepseek-flash', baseUrl: 'http://127.0.0.1:9' })
+  assert.equal(config.imageCapability, 'yes')
+  assert.deepEqual(config.inputModalities, ['text', 'image'])
+})
+
 test('用户声明覆盖目录：给纯文本模型开图，或给多模态模型关图', async () => {
-  await withHome({ model: { provider: 'deepseek', model: 'deepseek-flash', inputModalities: ['text', 'image'] } })
+  await withHome({ model: { provider: 'deepseek', model: 'deepseek-v4-pro', inputModalities: ['text', 'image'] } })
   const opened = await loadConfig({ baseUrl: 'http://127.0.0.1:9' })
   assert.equal(opened.imageCapability, 'yes')
 
@@ -61,4 +68,5 @@ test('目录里没有的自定义模型是 unknown，不会被当成纯文本', 
   assert.equal(config.imageCapability, 'unknown')
   assert.deepEqual(config.inputModalities, [])
 })
+
 

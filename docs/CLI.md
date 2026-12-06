@@ -167,7 +167,7 @@
 | 状态 | 来源 | 行为 |
 | --- | --- | --- |
 | `yes` | `model.inputModalities` 或模型目录声明含 `image` | 装配 `image_url` / `image` 块 |
-| `no` | 任一来源声明为纯文本（如 `deepseek-flash`） | **视觉代看**：若另有已配置凭据的视觉路由，先让那条路由看图，把描述作为文本并入主请求；没有可用视觉路由时才退为占位文本（写明原因、sha256 与可读副本路径 `$DSH_MIN_HOME/images/<sha>.<ext>`） |
+| `no` | 任一来源声明为纯文本（如 `deepseek-v4-pro`） | **视觉代看**：若另有已配置凭据的视觉路由，先让那条路由看图，把描述作为文本并入主请求；没有可用视觉路由时才退为占位文本（写明原因、sha256 与可读副本路径 `$DSH_MIN_HOME/images/<sha>.<ext>`） |
 | `unknown` | 两侧都没说（多为自定义 provider） | 按支持图片发送一次真实的图请求，不静默降级 |
 
 显式声明仍用 `dsh-min model modalities text,image` 写入，优先于目录；`imageCapability` 与 `inputModalities` 都会出现在 RPC 的 `initialize` 结果与 `config` 事件里，桌面据此在拖入图片时提示。
@@ -341,3 +341,4 @@ Windows 上 `ls -la`、`rm -rf` 这类 POSIX 写法本来就不成立；换成 P
 | SiliconFlow | `GET /v1/user/info` | totalBalance / chargeBalance |
 
 其它厂商或套餐没有公开接口时返回 `unsupported`，不伪造 0 余额。桌面「设置 → 余额」读同一份 `balance --json`；DSH 的账号余额走 Platform 登录（`x-dsh-auth-token`），与 API key 不是同一条链路，不能复用。
+

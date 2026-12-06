@@ -20,7 +20,7 @@ test('纯文本主路由：优先选同厂商的视觉模型', async () => {
 test('同厂商无视觉模型时跨厂商选，且必须有自己的凭据', async () => {
   const asked: string[] = []
   const chosen = await pickVisionRoute(
-    { providers, model: { provider: 'deepseek', model: 'DeepSeek-V4.1-Flash', baseUrl: '' } },
+    { providers, model: { provider: 'deepseek', model: 'deepseek-v4-pro', baseUrl: '' } },
     async provider => {
       asked.push(provider)
       return provider === 'xiaomi' ? 'xiaomi-key' : ''
@@ -28,12 +28,12 @@ test('同厂商无视觉模型时跨厂商选，且必须有自己的凭据', as
   )
   assert.equal(chosen?.route.provider, 'xiaomi')
   assert.equal(chosen?.apiKey, 'xiaomi-key')
-  assert.equal(asked.includes('deepseek'), false, '当前路由不该被当作代看目标')
+  assert.notEqual(chosen?.route.model, 'deepseek-flash', '同厂商的 flash 没 key，不能凭空选它')
 })
 
 test('没有任何带凭据的视觉路由时返回 null，主流程退回占位', async () => {
   const chosen = await pickVisionRoute(
-    { providers, model: { provider: 'deepseek', model: 'DeepSeek-V4.1-Flash', baseUrl: '' } },
+    { providers, model: { provider: 'deepseek', model: 'deepseek-v4-pro', baseUrl: '' } },
     async () => '',
   )
   assert.equal(chosen, null)
@@ -43,7 +43,7 @@ test('模型页隐藏但仍有 key 的厂商：排在所有可见路由之后，
   const hiddenOnly = await pickVisionRoute(
     {
       providers: { ...providers, xiaomi: { ...providers['xiaomi']!, disabled: true } },
-      model: { provider: 'deepseek', model: 'DeepSeek-V4.1-Flash', baseUrl: '' },
+      model: { provider: 'deepseek', model: 'deepseek-v4-pro', baseUrl: '' },
     },
     async provider => (provider === 'xiaomi' ? 'k' : ''),
   )
@@ -57,7 +57,7 @@ test('模型页隐藏但仍有 key 的厂商：排在所有可见路由之后，
         xiaomi: { ...providers['xiaomi']!, disabled: true },
         sight: { id: 'sight', label: 'Sight', api: 'openai-completions', apiKeyEnv: 'SIGHT_API_KEY', baseURL: 'https://sight.test', defaultModel: 'v1', custom: true, models: [{ id: 'v1', label: 'v1', contextWindow: 1_000_000, maxTokens: 1000, inputModalities: ['text', 'image'] }] },
       },
-      model: { provider: 'deepseek', model: 'DeepSeek-V4.1-Flash', baseUrl: '' },
+      model: { provider: 'deepseek', model: 'deepseek-v4-pro', baseUrl: '' },
     },
     async provider => (provider === 'xiaomi' || provider === 'sight' ? 'k' : ''),
   )
@@ -66,7 +66,7 @@ test('模型页隐藏但仍有 key 的厂商：排在所有可见路由之后，
 
 test('同一厂商的多个视觉模型全部入列，供失败时逐条换', async () => {
   const choices = await pickVisionRoutes(
-    { providers, model: { provider: 'deepseek', model: 'DeepSeek-V4.1-Flash', baseUrl: '' } },
+    { providers, model: { provider: 'deepseek', model: 'deepseek-v4-pro', baseUrl: '' } },
     async provider => (provider === 'xiaomi' ? 'k' : ''),
   )
   assert.ok(choices.length >= 2, '小米的三款模型都应成为候选')
@@ -78,4 +78,5 @@ test('needsVisionBridge 只在明确 no 时触发', () => {
   assert.equal(needsVisionBridge('unknown'), false)
   assert.equal(needsVisionBridge('yes'), false)
 })
+
 

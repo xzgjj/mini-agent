@@ -54,7 +54,9 @@ export const BUILTIN_PROVIDERS: Readonly<Record<string, ProviderPreset>> = {
     defaultModel: 'deepseek-flash',
     custom: false,
     models: [
-      { id: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash', contextWindow: 1_000_000, maxTokens: 256_000, inputModalities: ['text'] },
+      // 实测 2026-12-06：flash 收 image_url 并正确描述画面；v4-pro 会把它当
+      // unsupported image（prompt 只剩文字 token），所以只有 flash 声明视觉。
+      { id: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash', contextWindow: 1_000_000, maxTokens: 256_000, inputModalities: ['text', 'image'] },
       { id: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro', contextWindow: 1_000_000, maxTokens: 256_000, inputModalities: ['text'] },
     ],
   },
