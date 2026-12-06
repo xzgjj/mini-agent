@@ -56,7 +56,7 @@ The script copies `bin/`, `src/` and `package.json` to `%LOCALAPPDATA%\dsh-min`,
 
 ### From source (Linux / macOS)
 
-Requires Node.js >= 22.19 and git:
+Same requirements as the Windows path above — Node.js >= 22.19 and git:
 
 ```sh
 git clone https://github.com/xzgjj/mini-agent.git
