@@ -230,52 +230,24 @@ CLI 工具参数按 argv 传递、不经过 shell；未标记 `readOnly` 的 CLI
 
 ## 架构
 
-```
-bin/dsh-min.mjs                  # 唯一可执行入口：argv → cli/main，退出码归 main
-src/cli/                         # 入口层
-  main.ts                        #   四模式路由、管理命令、统一错误映射与退出码
-  args.ts / context.ts           #   参数解析；每次调用的装配（配置/provider/store/工具面/系统提示）
-  print.ts / repl.ts / rpc.ts    #   单回合、行式 REPL、NDJSON-RPC（桌面端走这条）
-  tool-wiring.ts                 #   web/MCP/CLI 工具源装配（失败先回收已建源），内核只收端口
-  commands.ts / auth.ts          #   sessions、model、context、tools、web、doctor…
-  legacy.ts                      #   demo/ask/run 桥命令，转发给原桥
-src/runtime/                     # Agent 内核（不 import cli/tui/settings/mcp，由 check:imports 强制）
-  turn.ts                        #   回合事务：压缩 → 用户消息 → 循环 → 统计 → 落盘（成功与失败都留痕）
-  turn-context.ts                #   Turn/TurnContext 身份快照 + TurnGate（谁在跑、谁负责取消）
-  loop.ts                        #   模型步 → 工具调用 → 工具结果 → 下一模型步；每帧只经 emit 一个出口
-  event-pipe.ts                  #   帧拦截阶段（脱敏等横切关注点的统一入口）
-  provider.ts / sse.ts           #   OpenAI 兼容流式 provider 与 SSE 解析
-  tool-runtime.ts                #   统一工具面：按权限投影；外部源由调用方注入
-  tools.ts / permissions.ts      #   read/write/edit/todo_write/bash/exit_plan_mode；审批矩阵（纯函数）
-  approval.ts / repeat-guard.ts  #   审批 signal 竞速；3/5 提醒与 8 次熔断
-  spill.ts / spill-local.ts      #   工具结果落盘策略与本地私有目录
-  prune.ts / compact.ts          #   无模型修剪、结构化摘要与尾部保留
-  checkpoint.ts                  #   摘要检查点恢复视图（含 retained 尾部）
-  repository.ts / store.ts       #   会话仓储接口；JSONL 实现（追加式、撕裂末行容忍）
-  transcript.ts                  #   孤儿 tool_call 收尾与回合不变量
-  system-prompt.ts / limits.ts   #   共用系统提示；看门狗与输出上限（contract 反向 re-export）
-src/web/                         # web_search / web_fetch 工具源（搜索 API + 本地抓取）
-src/mcp/                         # MCP stdio 客户端与工具源
-src/settings/                    # 配置优先级合并、凭据、模型目录
-src/tui/                         # 零依赖全屏交互：app / render / markdown / completion / keys / width
-src/index.ts                     # 公共面：只导出 runtime；Harness 桥在 src/legacy.ts
-src/agent.ts / contract.ts / events.ts  # 原 DSH 桥实现（runTurn/cancelTurn/事件解码），保持不动
-desktop/                         # Electron 窗口壳：renderer → IPC → session-pool → 每会话一个 RPC 子进程
-launcher/ scripts/               # 薄启动器、安装、构建与 CI 脚本
-```
 
-数据流：
 
-```
-bin → cli/main → cli/context
-      ├ settings/config + credentials         模型路由、凭据、权限默认值
-      ├ cli/tool-wiring                       web + MCP + CLI 源 → ToolSource（内核不认识配置）
-      └ runtime/turn.runTurn(context)         回合事务边界，TurnGate 保证同一时刻只有一个在飞
-           ├ runtime/loop                    emit → 事件管道（脱敏）→ 消费者
-           ├ provider.stream                流式文本/推理增量
-           └ repository.append / compact      JSONL 落盘与摘要检查点
-      ↑ LoopEvent 由 tui/app 与 cli/rpc 消费；desktop 经 RPC 复用同一条链路
-```
+- 单向分层架构
+
+| 层次       | 主要模块                                                     | 职责与实现                                                   |
+| ---------- | ------------------------------------------------------------ | ------------------------------------------------------------ |
+| 基础词汇   | `runtime/types.ts`、`errors.ts`、`permissions.ts`、`limits.ts` | 定义消息、权限、错误码和运行限制，供其他模块共同使用。       |
+| Agent 内核 | `runtime/turn.ts`、`loop.ts`、`transcript.ts`、`compact.ts`、`turn-stats.ts` | `runTurn()` 管理一次用户回合；`runLoop()` 推进模型与工具步骤；转录本规则、上下文压缩、统计和失败收尾也集中在运行时。 |
+| 能力与适配 | `runtime/factory.ts`、`tool-runtime.ts`、`web/`、`mcp/`      | 模型协议由 `ChatProvider` 适配；工具由 `ToolRuntime` 汇总不同来源；Web 和 MCP 提供各自的实现。 |
+| 配置与会话 | `settings/`、`runtime/repository.ts`、`store.ts`、`spill*.ts` | 解析模型、凭据和权限配置；会话通过 `SessionRepository` 读写，默认实现以 JSONL 追加消息、统计、错误和压缩检查点；大型工具结果可以外置保存。 |
+| 编排入口   | `cli/main.ts`、`cli/context.ts`、`cli/rpc.ts`、`desktop/main.mjs` | 解析启动模式、创建依赖、协调回合和进程生命周期。CLI 与桌面分别有组合根。 |
+| 交互界面   | `tui/`、`desktop/renderer/`、`desktop/preload.cjs`           | TUI 在终端显示和收集输入；桌面渲染进程通过 preload 暴露的有限接口调用主进程，不直接访问 Node 文件系统能力 |
+
+- **通过统一的回合内核连接模型、工具、会话存储和多种交互界面**。CLI 和桌面端各自负责装配与交互，核心 Agent 运行逻辑放
+
+![PixPin_2026-12-06_09-54-35](../../图片/md/PixPin_2026-12-06_09-54-35.jpg)
+
+
 
 - 只有 `runtime/loop.ts` 一个循环：TUI、print/json、RPC、桌面端都是它的视图，没人实现第二套 Agent。
 - 回合的公共入口是 `runTurn`（`runtime/turn.ts`）：压缩、落盘、失败留痕、边界事件只写一遍，四个入口不再各抄一份。
