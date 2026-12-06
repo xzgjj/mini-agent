@@ -95,8 +95,8 @@ export async function executeSubagent(
     ...(filter === undefined ? {} : { toolFilter: filter }),
     cwd: context.cwd,
   }
-  // 一次性委派：结果以一条 tool 消息返回。父回合不会被挂起——子回合在返回前
-  // 已结算，父循环拿到的是结果而不是未来。
+  // 一次性委派：父步骤停在这次工具调用上，等子会话结算后拿回一条报告。
+  // 没有后台句柄，所以不存在「父回合继续跑、结果稍后回来」的语义。
   const handle = options.manager.run(request, {
     ...options.buildDeps(context),
     parentContext: context,

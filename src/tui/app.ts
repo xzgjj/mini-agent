@@ -468,7 +468,8 @@ class TuiApp {
         },
       })
       this.turnIndex += 1
-      this.todos = [...outcome.todos]
+      // 失败回合可能没建任务单（null），此时保留界面上的旧列表。
+      if (outcome.todos !== null) this.todos = [...outcome.todos]
       if (this.streaming !== '') this.commit({ role: 'assistant', text: this.streaming })
       this.streaming = ''
       if (outcome.ok) {

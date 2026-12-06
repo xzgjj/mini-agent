@@ -137,8 +137,8 @@ interface TurnFailure {
   started: boolean
   persisted: boolean
   repaired: number
-  /** Whatever the task list looked like when the turn stopped. */
-  todos: readonly TodoItem[]
+  /** Whatever the task list looked like when the turn stopped; `null` if it never got one. */
+  todos: readonly TodoItem[] | null
 }
 
 type TurnOutcome = TurnSuccess | TurnFailure
@@ -360,9 +360,9 @@ function toolContextFor(options: TurnOptions, todos: TodoState): () => ToolConte
   }
 }
 
-/** Task list as of a stopped turn; before it exists the list is simply empty. */
-function todoSnapshot(state: TodoState | null): readonly TodoItem[] {
-  return state === null ? [] : state.items
+/** Task list as of a stopped turn; `null` means the turn failed before building one. */
+function todoSnapshot(state: TodoState | null): readonly TodoItem[] | null {
+  return state === null ? null : state.items
 }
 
 /** Compact once after a provider `CONTEXT`; failures are reported but not fatal. */

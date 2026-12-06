@@ -460,7 +460,8 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         send({ id, result: { text: outcome.text, steps: outcome.steps, toolCalls: outcome.toolCalls, usage: outcome.usage } })
         return
       }
-      loadedTodos = [...outcome.todos]
+      // 失败回合可能在建任务单之前就停了（如压缩失败）：此时 null 表示「不知道」，保留旧值。
+      if (outcome.todos !== null) loadedTodos = [...outcome.todos]
       const text = describeError(outcome.error)
       if (outcome.started) event({ type: 'turn-stats', stats: outcome.stats })
       event({ type: 'turn-error', turnId: turn.id, code: outcome.error.code, message: text })

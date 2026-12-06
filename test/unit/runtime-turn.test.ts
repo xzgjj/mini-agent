@@ -486,3 +486,17 @@ test('回合结果带最终任务单，调用方不必回读会话', async () =>
   assert.equal(outcome.ok, true)
   assert.deepEqual(outcome.todos, [{ content: '写测试', status: 'completed' }])
 })
+
+test('失败早于任务单建立时返回 null，调用方保留原有列表', async () => {
+  const { session } = fakeSession()
+  const broken = {
+    ...session,
+    ensure: async () => {
+      throw new RuntimeError('INTERNAL', 'session header write failed')
+    },
+  } satisfies TurnSession
+  const outcome = await runTurn(options({ session: broken }))
+  assert.equal(outcome.ok, false)
+  // null 而非空数组：空数组会把界面上的任务单清掉。
+  assert.equal(outcome.todos, null)
+})
