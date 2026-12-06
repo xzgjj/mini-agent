@@ -664,13 +664,17 @@ function registerIpc() {
   handle(CHANNELS.agentTrace, async payload => await pool.requestAny('session.trace', {
     session: payload?.session === undefined ? undefined : assertSessionId(payload.session)
   }))
-  handle(CHANNELS.agentSubagents, async payload => await pool.requestAny('subagent.list', {
-    session: payload?.session === undefined ? undefined : assertSessionId(payload.session)
-  }))
-  handle(CHANNELS.agentSubagentInterrupt, async payload => await pool.requestAny('subagent.interrupt', {
-    session: payload?.session === undefined ? undefined : assertSessionId(payload.session),
-    id: assertTitle(payload?.id)
-  }))
+  handle(CHANNELS.agentSubagents, async payload => {
+    // 会话级数据必须问拥有它的进程；其它进程的 subagent 列表属于别的会话。
+    const session = typeof payload?.session === 'string' && payload.session !== '' ? assertSessionId(payload.session) : null
+    const pending = pool.requestOwned(session, 'subagent.list', {})
+    return pending === null ? [] : await pending
+  })
+  handle(CHANNELS.agentSubagentInterrupt, async payload => {
+    const session = typeof payload?.session === 'string' && payload.session !== '' ? assertSessionId(payload.session) : null
+    const pending = pool.requestOwned(session, 'subagent.interrupt', { id: assertTitle(payload?.id) })
+    return pending === null ? false : await pending
+  })
   handle(CHANNELS.cliRun, async payload => await cli.run(payload?.command, payload?.args ?? []))
   handle(CHANNELS.cliLogin, async payload => await cli.login(String(payload?.provider ?? ''), String(payload?.key ?? '')))
   handle(CHANNELS.appState, async () => await appState())

@@ -186,3 +186,39 @@ test('open replays the whole initialize snapshot, not just messages', async () =
   assert.deepEqual(again.turns, opened.turns)
   pool.closeAll()
 })
+
+test('requestOwned asks the session that owns the data, null when it is not open', async () => {
+  FakeClient.created = []
+  const { pool } = makePool()
+  const a = await pool.open({ newSession: true, cwd: 'C:/a' })
+  const b = await pool.open({ newSession: true, cwd: 'C:/b' })
+  await pool.requestOwned(a.session, 'subagent.list', {})
+  assert.deepEqual(FakeClient.created[0].requested.at(-1), ['subagent.list', {}])
+  assert.equal(FakeClient.created[1].requested.length, 0, 'b 不该收到 a 的查询')
+  assert.equal(pool.requestOwned('s-missing', 'subagent.list'), null)
+  pool.close(a.session)
+  assert.equal(pool.requestOwned(a.session, 'subagent.list'), null)
+  pool.closeAll()
+  assert.equal(pool.requestOwned(b.session, 'subagent.list'), null, '关闭后不再有可达子进程')
+})
+
+test('live children stay bounded: idle LRU is evicted, a running turn is kept', async () => {
+  FakeClient.created = []
+  const { pool } = makePool()
+  pool.closeAll()
+  const bounded = new SessionPool({
+    createClient: cwd => new FakeClient(cwd),
+    onEvent: () => {},
+    maxLive: 2
+  })
+  const first = await bounded.open({ newSession: true, cwd: 'C:/a' })
+  const second = await bounded.open({ newSession: true, cwd: 'C:/b' })
+  FakeClient.created[1].emit({ type: 'turn-start' })
+  const third = await bounded.open({ newSession: true, cwd: 'C:/c' })
+  // 第一个空闲会话被淘汰，正在出字的第二个保留。
+  assert.equal(bounded.get(first.session), undefined)
+  assert.equal(bounded.get(second.session).client.running, true)
+  assert.equal(bounded.get(third.session).client.running, true)
+  assert.equal(bounded.ids().length, 2)
+  bounded.closeAll()
+})
