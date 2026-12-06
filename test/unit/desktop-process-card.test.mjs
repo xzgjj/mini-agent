@@ -4,6 +4,7 @@ import { describe, it } from 'node:test'
 
 const require = createRequire(import.meta.url)
 const ProcessCard = require('../../desktop/renderer/process-card.cjs')
+const ScrollPolicy = require('../../desktop/renderer/scroll-policy.cjs')
 
 /** Deep-freeze a fixture so any accidental mutation throws in strict mode. */
 function frozen(value) {
@@ -157,10 +158,10 @@ describe('process-card: 滚动', () => {
   })
 
   it('只有贴底 24px 内才跟随', () => {
-    assert.equal(ProcessCard.shouldFollow(1_000, 700, 300), true)
-    assert.equal(ProcessCard.shouldFollow(1_000, 676, 300), true)
-    assert.equal(ProcessCard.shouldFollow(1_000, 600, 300), false)
-    assert.equal(ProcessCard.shouldFollow(1_000, 700, 300, 0), true)
+    assert.equal(ScrollPolicy.stickAfterScroll({ scrollHeight: 1_000, scrollTop: 700, clientHeight: 300 }), true)
+    assert.equal(ScrollPolicy.stickAfterScroll({ scrollHeight: 1_000, scrollTop: 676, clientHeight: 300 }), true)
+    assert.equal(ScrollPolicy.stickAfterScroll({ scrollHeight: 1_000, scrollTop: 600, clientHeight: 300 }), false)
+    assert.equal(ScrollPolicy.stickAfterScroll({ scrollHeight: 1_000, scrollTop: 700, clientHeight: 300 }, 0), true)
   })
 })
 

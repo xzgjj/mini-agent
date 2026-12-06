@@ -12,6 +12,7 @@ const Completion = window.Completion
 const TurnRail = window.TurnRail
 const TurnRailUI = window.TurnRailUI
 const ProcessCard = window.ProcessCard
+const ScrollPolicy = window.ScrollPolicy
 const ProcessCardUI = window.ProcessCardUI
 const MiniMarkdown = window.MiniMarkdown
 const ComposerModel = window.ComposerModel
@@ -222,6 +223,7 @@ function normalizeTurns(value) {
 
 function applyInit(init, permission) {
   state = initState(init, permission)
+  chatPinPending = true
   // 附件属于当前草稿，换会话不把它带过去。
   clearAttachments()
   resetTraceView()
@@ -302,7 +304,11 @@ function afterEvent(event) {
     renderWorkspaceList()
     void refreshSessions()
   }
-  if (event.type === 'turn-end' || event.type === 'turn-error') refreshRail()
+  // 回答结束把视图对齐到最后一条回答：用户不必手动往下找结果。
+  if (event.type === 'turn-end' || event.type === 'turn-error') {
+    refreshRail()
+    pinChat()
+  }
   touchBalanceAfter(event)
   if (event.type === 'session' || event.type === 'turn-end' || event.type === 'turn-error') void refreshSessions()
   if (event.type === 'turn-end' && traceVisible) void refreshTrace()
@@ -374,13 +380,15 @@ function modelLine() {
 const chatUnits = new Map()
 /** Last timeline, so only the still-growing turn is rebuilt. */
 const timelineCache = { messages: null, units: [] }
+/** 用户是否贴在底部；只有它（或显式的发送/完成/切会话）才允许拉动视图。 */
+let chatStick = true
+/** 切开/载入会话后的第一帧要落到底部。 */
+let chatPinPending = false
 
 function renderChat() {
   const log = $('chat-log')
-  const previousTop = log.scrollTop
-  // Follow only while the reader is already near the bottom: a 24 px band keeps
-  // the tail in view without yanking someone who scrolled up to read.
-  const follow = ProcessCard.shouldFollow(log.scrollHeight, log.scrollTop, log.clientHeight)
+  const pin = chatPinPending || ScrollPolicy.shouldPin('frame', chatStick)
+  chatPinPending = false
   if (state.messages.length === 0) {
     resetChatUnits()
     // Build the opening state once: a later render must not restart its entrance
@@ -405,7 +413,21 @@ function renderChat() {
     entry.node.remove()
     chatUnits.delete(key)
   }
-  log.scrollTop = follow ? log.scrollHeight : previousTop
+  if (pin) {
+    // 贴底时浏览器会把内容增长换算成更大的 scrollHeight，这里显式落到底；
+    // 不贴底就什么都不做——用户正在读历史，不该被新内容推走。
+    log.scrollTop = log.scrollHeight
+  }
+}
+
+/** 强制落到最底部（发送、回答结束、切会话），并跟一张后续帧对齐图片等异步高度。 */
+function pinChat() {
+  const log = $('chat-log')
+  chatStick = true
+  log.scrollTop = log.scrollHeight
+  requestAnimationFrame(() => {
+    if (chatStick) log.scrollTop = log.scrollHeight
+  })
 }
 
 function resetChatUnits() {
@@ -570,7 +592,10 @@ async function sendPrompt() {
   state.messages = [...state.messages, { id: `u${String(Date.now())}`, role: 'user', text: shown }]
   state.busy = true
   refreshRail()
+  // 自己发消息一定对齐自己的消息：强制贴底，不等用户先滚到底。
+  chatStick = true
   render()
+  pinChat()
   try {
     await api.agent.prompt(outgoing.text, state.session, outgoing.images)
   } catch (error) {
@@ -911,6 +936,7 @@ async function switchSession(item) {
     }
     rail?.resetView()
     refreshRail()
+    chatPinPending = true
     render()
     await refreshSessions()
     if (traceVisible) void refreshTrace()
@@ -930,6 +956,7 @@ async function newSession() {
     if (key !== null) sessionStates.set(key, state)
     rail?.resetView()
     refreshRail()
+    chatPinPending = true
     render()
     await refreshSessions()
     toast('新对话已建立')
@@ -1657,6 +1684,11 @@ async function applyPermission(mode) {
 }
 
 function bindChrome() {
+  // 记录用户的阅读位置：只有停在底部时才让新内容继续贴底。
+  $('chat-log').addEventListener('scroll', () => {
+    const log = $('chat-log')
+    chatStick = ScrollPolicy.stickAfterScroll(log)
+  }, { passive: true })
   $('win-min').addEventListener('click', () => void api.window.minimize())
   $('win-max').addEventListener('click', () => void api.window.toggle())
   $('win-close').addEventListener('click', () => void api.window.close())

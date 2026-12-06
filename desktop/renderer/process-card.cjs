@@ -23,8 +23,6 @@
 
   /** A live title must stay put for this long before it may change again. */
   const MIN_TITLE_MS = 150
-  /** Distance from the bottom that still counts as "following" the stream. */
-  const FOLLOW_THRESHOLD_PX = 24
   /** Reasoning collapses to one line; this is its character budget. */
   const REASONING_LIMIT = 120
   /** A tool row shows one target line; same budget as `summarizeArguments`. */
@@ -241,11 +239,6 @@
     const next = Number(scrollTop) + (Number(anchorTopAfter) - Number(anchorTopBefore))
     const max = Math.max(0, Number(maxScrollTop) || 0)
     return Math.max(0, Math.min(next, max))
-  }
-
-  /** Only auto-scroll while the reader is already at the bottom. */
-  function shouldFollow(scrollHeight, scrollTop, clientHeight, threshold = FOLLOW_THRESHOLD_PX) {
-    return Number(scrollHeight) - Number(scrollTop) - Number(clientHeight) <= threshold
   }
 
   function turnStatus(messages) {
@@ -528,7 +521,6 @@
 
   return {
     MIN_TITLE_MS,
-    FOLLOW_THRESHOLD_PX,
     REASONING_LIMIT,
     REASONING_STEP,
     TARGET_LIMIT,
@@ -545,7 +537,6 @@
     statusTitle,
     stableTitle,
     anchorScroll,
-    shouldFollow,
     buildCard,
     buildCards,
     buildTimeline
