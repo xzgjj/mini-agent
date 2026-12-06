@@ -212,6 +212,11 @@ export function configPath(home = homeDir()): string {
   return join(home, 'config.json')
 }
 
+/** Path of the one-generation backup kept beside the config. */
+export function configBackupPath(home = homeDir()): string {
+  return `${configPath(home)}.bak`
+}
+
 /** Read config.json; a missing file means "all defaults". */
 async function readFileConfig(home = homeDir()): Promise<FileConfig> {
   let raw: string
@@ -572,8 +577,20 @@ function optionalPositive(value: unknown, fallback: number, min: number, max: nu
   return value
 }
 
+/**
+ * Persist the resolved file, keeping the previous version beside it.
+ *
+ * The desktop and the CLI can both save settings, and a lost `providers` block
+ * is not something a user can retype from memory. One generation of backup
+ * (`config.json.bak`) makes a bad write recoverable without a version store;
+ * the copy is skipped when the content is unchanged so idle saves stay cheap.
+ */
 async function writeConfig(home: string, config: FileConfig): Promise<void> {
-  await writeAtomic(configPath(home), `${JSON.stringify(config, null, 2)}\n`)
+  const next = `${JSON.stringify(config, null, 2)}\n`
+  const path = configPath(home)
+  const previous = await readFile(path, 'utf8').catch(() => null)
+  if (previous !== null && previous !== next) await writeAtomic(configBackupPath(home), previous)
+  await writeAtomic(path, next)
 }
 
 /** Write via temp+rename so a crash cannot leave half a config. */
