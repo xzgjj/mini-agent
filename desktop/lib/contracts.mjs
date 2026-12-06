@@ -84,9 +84,17 @@ export function assertPermissionMode(value) {
   return value
 }
 
+/**
+ * One prompt may inline text attachments up to the 512 KB attachment budget
+ * plus the user's own words; the runtime compresses the rest. A 20 k cap here
+ * rejected ordinary notes (`AI 提示词.md`, 52 k chars) before the runtime ever
+ * saw them, which read as "image/attachment cannot be sent".
+ */
+const MAX_PROMPT_CHARS = 1_000_000
+
 export function assertPrompt(value) {
   if (typeof value !== 'string' || value.trim() === '') throw new TypeError('prompt must be a non-empty string')
-  if (value.length > 20000) throw new TypeError('prompt too long')
+  if (value.length > MAX_PROMPT_CHARS) throw new TypeError(`prompt too long (max ${String(MAX_PROMPT_CHARS)} chars)`)
   return value
 }
 

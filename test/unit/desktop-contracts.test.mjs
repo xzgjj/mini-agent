@@ -10,6 +10,7 @@ import {
   assertCliRun,
   assertCompletionQuery,
   assertLoginStatus,
+  assertPrompt,
   assertSize,
   assertWriteData
 } from '../../desktop/lib/contracts.mjs'
@@ -104,5 +105,13 @@ describe('桌面 IPC 契约', () => {
   it('会话 id 只接受十六进制', () => {
     assert.ok(SESSION_ID.test('a1b2c3d4'))
     assert.ok(!SESSION_ID.test('../../x'))
+  })
+
+  it('长附件文本能进 prompt：52k 的笔记不再被判超长', () => {
+    const note = 'x'.repeat(52_098)
+    assert.equal(assertPrompt(note).length, 52_098)
+    assert.throws(() => assertPrompt('x'.repeat(1_000_001)), /prompt too long \(max 1000000 chars\)/)
+    assert.throws(() => assertPrompt('   '), /non-empty/)
+    assert.throws(() => assertPrompt(42), /string/)
   })
 })

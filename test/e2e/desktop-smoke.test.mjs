@@ -414,6 +414,68 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
     }
   })
 
+  it('声明纯文本的路由：不发像素，占位带可读副本路径', async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-text-only-'))
+    let body = ''
+    const server = createServer((request, response) => {
+      request.on('data', chunk => { body += chunk })
+      request.on('end', () => {
+        response.writeHead(200, { 'content-type': 'text/event-stream' })
+        response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '收到路径' } }] })}\n\n`)
+        response.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`)
+        response.end('data: [DONE]\n\n')
+      })
+    })
+    try {
+      await new Promise(listen => server.listen(0, '127.0.0.1', listen))
+      const port = server.address()?.port
+      await writeFile(join(home, 'config.json'), JSON.stringify({ model: { inputModalities: ['text'] } }), 'utf8')
+      const result = parse(await smoke({
+        DESKTOP_SMOKE_IMAGE: '1',
+        DSH_MIN_HOME: home,
+        DSH_HOME: home,
+        DSH_MIN_PROVIDER: 'deepseek',
+        DSH_MIN_MODEL: 'test-model',
+        DSH_MIN_BASE_URL: `http://127.0.0.1:${String(port)}`
+      }))
+      assert.equal(result.ui.image.error, '')
+      assert.equal(result.ui.image.reply, '收到路径')
+      assert.doesNotMatch(body, /"image_url"/u, '纯文本路由不得收到像素')
+      const last = JSON.parse(body).messages.at(-1)
+      const blocks = Array.isArray(last.content) ? last.content : [{ type: 'text', text: String(last.content ?? '') }]
+      const placeholder = blocks.map(block => String(block.text ?? '')).join('\n')
+      const stored = placeholder.match(/Stored at "([^"]+)"/u)?.[1] ?? ''
+      assert.notEqual(stored, '', `占位应给出可读副本；text=${placeholder.slice(0, 700)}`)
+      assert.equal(existsSync(stored), true, `副本应真的存在：${stored}`)
+    } finally {
+      server.close()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('52k 字符的提示词能通过 IPC，不再报 prompt too long', async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-long-'))
+    const { server, baseUrl } = await providerServer()
+    try {
+      const result = parse(await smoke({
+        DESKTOP_SMOKE_LONG: '1',
+        DSH_MIN_HOME: home,
+        DSH_HOME: home,
+        DSH_MIN_PROVIDER: 'deepseek',
+        DSH_MIN_MODEL: 'test-model',
+        DSH_MIN_BASE_URL: baseUrl
+      }))
+      assert.equal(result.ui.long.error, '', `长提示词失败：${result.ui.long.error}`)
+      assert.equal(result.ui.long.length, '52098')
+      assert.equal(result.ui.long.reply, '收到')
+    } finally {
+      server.close()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it('底部统计药丸出数，轨迹表按轮分组并可打开详情', async () => {
     if (!existsSync(ELECTRON)) return
     const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-trace-'))

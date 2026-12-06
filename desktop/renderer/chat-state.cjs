@@ -21,6 +21,8 @@
       model: null,
       contextWindow: 0,
       contextLimit: 0,
+      /** `yes` / `no` / `unknown`: whether the current route takes pixels. */
+      imageCapability: 'unknown',
       tokens: 0,
       step: 0,
       /** 每回合统计（`turn-stats`），按 turnIndex 排序；直播回合会被替换。 */
@@ -166,6 +168,7 @@
         if (event.permission !== undefined) state.permission = String(event.permission)
         if (event.contextWindow !== undefined) state.contextWindow = Number(event.contextWindow)
         if (event.contextWindowLimit !== undefined) state.contextLimit = Number(event.contextWindowLimit)
+        if (event.imageCapability !== undefined) state.imageCapability = String(event.imageCapability)
         break
       case 'session':
         state.session = event.session === null ? null : String(event.session)

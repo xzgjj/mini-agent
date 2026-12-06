@@ -70,6 +70,14 @@ describe('chat-state 事件归约', () => {
     assert.equal(state.contextLimit, 1_000_000)
   })
 
+  it('config 事件带上图片能力，未知就是 unknown', () => {
+    let state = Chat.applyEvent(Chat.emptyState(), { type: 'config', imageCapability: 'no' })
+    assert.equal(state.imageCapability, 'no')
+    state = Chat.applyEvent(state, { type: 'config', imageCapability: 'yes' })
+    assert.equal(state.imageCapability, 'yes')
+    assert.equal(Chat.emptyState().imageCapability, 'unknown')
+  })
+
   it('turn-error 落系统行并清除 busy', () => {
     const state = Chat.applyEvent(Chat.emptyState(), { type: 'turn-error', code: 'AUTH', message: 'bad key' })
     assert.equal(state.busy, false)

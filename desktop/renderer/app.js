@@ -204,6 +204,7 @@ function initState(init, permission) {
     : next.model
   next.contextWindow = Number(init.contextWindow ?? 0)
   next.contextLimit = Number(init.contextWindowLimit ?? next.contextWindow)
+  next.imageCapability = typeof init.imageCapability === 'string' ? init.imageCapability : 'unknown'
   next.messages = Chat.fromHistory(init.messages ?? [])
   next.turns = Array.isArray(init.turns) ? init.turns.filter(item => item !== null && typeof item === 'object' && typeof item.turnId === 'string') : []
   return next
@@ -1744,6 +1745,10 @@ async function acceptDropped(files) {
   const batch = AttachmentModel.acceptBatch(attachments, result.accepted)
   attachments = [...attachments, ...batch.kept]
   renderAttachments()
+  // 路由自己声明只看文本：现在就说清楚，别让模型回头答「我只收到一个 sha256」。
+  if (state.imageCapability === 'no' && batch.kept.some(item => item.kind === 'image')) {
+    toast('当前模型不支持图片输入：图片将按文本占位发送，换用支持图片的模型后才能看图')
+  }
   const rejected = [...result.rejected, ...batch.rejected.map(item => ({ name: item.name, reason: item.reason }))]
   if (rejected.length > 0) {
     toast(`已跳过 ${String(rejected.length)} 个：${rejected[0].name}（${rejected[0].reason}）`, true)

@@ -161,6 +161,7 @@ async function runSmoke() {
   await smokeMarkdown(win, { smokeValue, typePrompt })
   await smokeDrop()
   await smokeImageSend()
+  await smokeLongPrompt()
   await finishSmoke()
 }
 
@@ -390,6 +391,24 @@ async function smokeImageSend() {
   await delay(300)
 }
 
+/** 长提示词端到端：52k 字符（真实笔记体量）不再被 IPC 判超长。 */
+async function smokeLongPrompt() {
+  if (smokeValue('DESKTOP_SMOKE_LONG') !== '1' || win === null) return
+  await win.webContents.executeJavaScript(`(async () => {
+    const text = 'x'.repeat(52098)
+    try {
+      const sent = await window.miniAgent.agent.prompt(text, null, [])
+      document.body.dataset.smokeLongLength = String(text.length)
+      document.body.dataset.smokeLongReply = String(sent?.text ?? '')
+    } catch (error) {
+      document.body.dataset.smokeLongLength = String(text.length)
+      document.body.dataset.smokeLongReply = ''
+      document.body.dataset.smokeLongError = String(error?.message ?? error)
+    }
+  })()`)
+  await delay(300)
+}
+
 /** Screenshot the window to `target` (no-op when unset or no window). */
 async function captureShot(target) {
   if (typeof target !== 'string' || target === '' || win === null) return
@@ -499,6 +518,11 @@ async function probeUi() {
       images: document.body.dataset.smokeImageImages ?? '',
       reply: document.body.dataset.smokeImageReply ?? '',
       error: document.body.dataset.smokeImageError ?? ''
+    },
+    long: {
+      length: document.body.dataset.smokeLongLength ?? '',
+      reply: document.body.dataset.smokeLongReply ?? '',
+      error: document.body.dataset.smokeLongError ?? ''
     },
     settings: {
       open: !document.getElementById('settings').hidden,
