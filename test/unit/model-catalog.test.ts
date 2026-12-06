@@ -54,6 +54,16 @@ test('目录：自定义 provider 合并，内置不可重定义', () => {
   assert.equal(merged['moonshot']?.custom, true)
   assert.equal(merged['moonshot']?.api, 'openai-completions')
   assert.equal(merged['moonshot']?.models[0]?.contextWindow, 1_000_000)
+  assert.equal(merged['moonshot']?.models[0]?.inputModalities, undefined, '没声明就不猜能力')
+
+  const visionRoute = mergeProviders({
+    sight: { baseURL: 'https://sight.test', models: [{ id: 'v1', inputModalities: ['text', 'image'] }] },
+  })
+  assert.deepEqual(visionRoute['sight']?.models[0]?.inputModalities, ['text', 'image'], '自定义路由也能声明视觉能力')
+  assert.throws(
+    () => mergeProviders({ sight: { baseURL: 'https://sight.test', models: [{ id: 'v1', inputModalities: ['audio'] as unknown as ['text'] }] } }),
+    /inputModalities must be a non-empty subset/,
+  )
 
   const anthropicRoute = mergeProviders({
     proxy: { baseURL: 'https://proxy.test', api: 'anthropic-messages', models: [{ id: 'claude-sonnet-4-5' }] },

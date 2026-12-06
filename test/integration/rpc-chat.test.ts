@@ -788,6 +788,77 @@ test('声明纯文本的路由：不发像素，但占位里给出可读副本',
   await client.request('shutdown')
 })
 
+test('纯文本主路由 + 已配置视觉路由：视觉模型代看，主请求收到描述', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-bridge-home-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-bridge-cwd-'))
+  dirs.push(home, workspace)
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex')
+  const imagePath = join(workspace, 'shot.png')
+  await writeFile(imagePath, png)
+
+  const visionBodies: string[] = []
+  const visionUrl = await serve((_request, res, req) => {
+    let raw = ''
+    req.on('data', chunk => { raw += String(chunk) })
+    req.on('end', () => {
+      visionBodies.push(raw)
+      sse(res, textTurn('画面是一張分镜截图，主角穿红蓝衣。'))
+    })
+  })
+  await writeFile(join(home, 'config.json'), JSON.stringify({
+    model: { inputModalities: ['text'] },
+    providers: {
+      bridgevision: {
+        label: 'Bridge Vision',
+        baseURL: visionUrl,
+        models: [{ id: 'v1', label: '视觉代看', inputModalities: ['text', 'image'] }],
+      },
+    },
+  }), 'utf8')
+
+  let body = ''
+  const baseUrl = await serve((_request, res, req) => {
+    let raw = ''
+    req.on('data', chunk => { raw += String(chunk) })
+    req.on('end', () => {
+      body = raw
+      sse(res, textTurn('收到描述'))
+    })
+  })
+  const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/_API_KEY$/u.test(key)))
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...baseEnv,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      USERPROFILE: home,
+      HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'deepseek',
+      DSH_MIN_MODEL: 'test-model',
+      DSH_MIN_BASE_URL: baseUrl,
+      DSH_MIN_PERMISSION: 'ask',
+      BRIDGEVISION_API_KEY: 'bridge-key',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  children.push(child)
+  const client = new Client(child)
+  await client.request('initialize', { permission: 'ask', newSession: true })
+
+  const reply = await client.request('prompt', { message: '看图', images: [imagePath] })
+  assert.equal(reply.text, '收到描述')
+
+  assert.equal(visionBodies.length, 1, '每次附图应有一次代看请求')
+  assert.match(visionBodies[0]!, /"image_url"/u, '代看请求必须真的带像素')
+  assert.doesNotMatch(body, /"image_url"/u, '纯文本主路由仍然不得收到像素')
+  assert.match(body, /代看/u, '主请求要说明描述来自哪条视觉路由')
+  assert.match(body, /红蓝衣/u, '主请求要带上代看得到的画面描述')
+
+  await client.request('shutdown')
+})
+
 test('能力未知的路由：先按支持图片发送，不静默降级', async () => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-unknown-home-'))
   const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-unknown-cwd-'))

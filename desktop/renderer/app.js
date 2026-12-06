@@ -1746,8 +1746,9 @@ async function acceptDropped(files) {
   attachments = [...attachments, ...batch.kept]
   renderAttachments()
   // 路由自己声明只看文本：现在就说清楚，别让模型回头答「我只收到一个 sha256」。
+  // 已配置视觉路由时由代看兜底，提示里不要吓唬用户说图片一定白丢。
   if (state.imageCapability === 'no' && batch.kept.some(item => item.kind === 'image')) {
-    toast('当前模型不支持图片输入：图片将按文本占位发送，换用支持图片的模型后才能看图')
+    toast('当前模型只收文本：图片会先交给已配置的视觉模型代看，再把画面描述带给它')
   }
   const rejected = [...result.rejected, ...batch.rejected.map(item => ({ name: item.name, reason: item.reason }))]
   if (rejected.length > 0) {

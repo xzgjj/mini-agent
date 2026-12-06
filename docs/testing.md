@@ -367,4 +367,6 @@ node --test test/integration/
 | 持久化边界 | `test/unit/live-transcript.test.ts`、`test/unit/runtime-turn.test.ts` | unit | mark 只对同一代有效、replaceAll 保持数组身份、压缩后旧标记返回空切片、溢出压缩不重复追加摘要（回归 2026-12-06 的下标同步） |
 | 桌面图片附件 | `test/unit/desktop-attachment-model.test.mjs`、`test/e2e/desktop-smoke.test.mjs`、`test/integration/rpc-chat.test.ts` | unit+e2e+integration | 附件条目必须带 `path`（回归 2026-12-06 的 `attachment path must be a non-empty string`）、打包应用里拖入图片后 kept 条目保留路径、真实 PNG 经 RPC 送达 provider 时请求体含 `image_url` data URL |
 | 图片能力三态 | `test/unit/image-capability.test.ts`、`test/unit/image-pipeline.test.ts`、`test/integration/rpc-chat.test.ts` | unit+integration | 声明 > 目录 > unknown；unknown 不静默降级；纯文本路由无像素但占位给出可读副本（回归 2026-12-06 的“只留 sha256、工作区找不到图”） |
+| 视觉代看 | `test/unit/vision-fallback.test.ts`、`test/integration/rpc-chat.test.ts` | unit+integration | 纯文本主路由下选同厂商视觉模型 → 跨厂商 → 无候选返回 null；同厂商多款视觉模型全部入列、隐藏路由排最后；代看请求真的带 `image_url`，主请求收到描述且仍无像素；只认该厂商自己的凭据（回归 2026-12-06 的“图片依然看不到”） |
+| 大图预算 | `test/unit/image-budget.test.ts` | unit | 3.4M base64（2.5 MB 截图）在默认 6 MiB 单图预算内不再被丢弃（回归 2026-12-06 的“大 PNG 只剩 all images were omitted”） |
 | 长提示词 | `test/unit/desktop-contracts.test.mjs`、`test/e2e/desktop-smoke.test.mjs` | unit+e2e | 52k 字符经 IPC 可发送、1,000,001 才拒绝（回归 2026-12-06 的 `prompt too long`） |

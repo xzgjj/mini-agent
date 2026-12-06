@@ -37,7 +37,7 @@ test('deepseek 目录声明纯文本：默认路由不再尝试发图', async ()
 
 test('MiMo 目录声明收图：默认路由可以直接看图', async () => {
   await withHome({})
-  const config = await loadConfig({ provider: 'xiaomi', model: 'mimo-v2.5', baseUrl: 'http://127.0.0.1:9' })
+  const config = await loadConfig({ provider: 'xiaomi', model: 'mimo-v2.6-pro', baseUrl: 'http://127.0.0.1:9' })
   assert.equal(config.imageCapability, 'yes')
   assert.deepEqual(config.inputModalities, ['text', 'image'])
 })
@@ -47,7 +47,7 @@ test('用户声明覆盖目录：给纯文本模型开图，或给多模态模�
   const opened = await loadConfig({ baseUrl: 'http://127.0.0.1:9' })
   assert.equal(opened.imageCapability, 'yes')
 
-  await withHome({ model: { provider: 'xiaomi', model: 'mimo-v2.5', inputModalities: ['text'] } })
+  await withHome({ model: { provider: 'xiaomi', model: 'mimo-v2.6-pro', inputModalities: ['text'] } })
   const closed = await loadConfig({ baseUrl: 'http://127.0.0.1:9' })
   assert.equal(closed.imageCapability, 'no')
 })
@@ -61,3 +61,4 @@ test('目录里没有的自定义模型是 unknown，不会被当成纯文本', 
   assert.equal(config.imageCapability, 'unknown')
   assert.deepEqual(config.inputModalities, [])
 })
+

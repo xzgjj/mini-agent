@@ -1,6 +1,6 @@
 {
   "name": "mini-agent-desktop",
-  "version": "0.5.1",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "mini-agent desktop workbench (native chat, trace, workspace over Agent RPC)",

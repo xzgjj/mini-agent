@@ -167,10 +167,12 @@
 | 状态 | 来源 | 行为 |
 | --- | --- | --- |
 | `yes` | `model.inputModalities` 或模型目录声明含 `image` | 装配 `image_url` / `image` 块 |
-| `no` | 任一来源声明为纯文本（如 `deepseek-flash`） | 不发像素；占位文本写明原因、sha256 与**可读副本路径**（`$DSH_MIN_HOME/images/<sha>.<ext>`） |
+| `no` | 任一来源声明为纯文本（如 `deepseek-flash`） | **视觉代看**：若另有已配置凭据的视觉路由，先让那条路由看图，把描述作为文本并入主请求；没有可用视觉路由时才退为占位文本（写明原因、sha256 与可读副本路径 `$DSH_MIN_HOME/images/<sha>.<ext>`） |
 | `unknown` | 两侧都没说（多为自定义 provider） | 按支持图片发送一次真实的图请求，不静默降级 |
 
 显式声明仍用 `dsh-min model modalities text,image` 写入，优先于目录；`imageCapability` 与 `inputModalities` 都会出现在 RPC 的 `initialize` 结果与 `config` 事件里，桌面据此在拖入图片时提示。
+
+**视觉代看（vision bridge）** 只在主路由为 `no` 且用户确实附图时触发一次：候选顺序是「同厂商的其它视觉模型 → 别的厂商」，同一条厂商的多款视觉模型按目录顺序依次尝试（某款模型下线就换下一款，最多试 3 条）。凭据要求**该厂商自己的** key（`providers.<id>.apiKeyEnv`，不受 `DSH_MIN_API_KEY` 泛用 key 影响），当前模型本身永远跳过；在模型页被移除（`disabled`）但仍有 key 的厂商排在所有可见路由之后，描述里会注明「该路由在模型页已隐藏」。若本次请求一张像素都没能装上（单图编码后超过 6 MiB，或格式不认识），桥不会发请求，直接退回占位文本。调用上限 45 秒，失败、超时或空回答都静默退回占位，绝不阻断主回合；`DSH_MIN_VISION_BRIDGE=0` 可整体关闭。自定义 provider 也可在自己的 `models[]` 里声明 `inputModalities: ["text","image"]`，从而成为代看候选。
 
 `ui.*` 三项即时生效（字号/语言/密度）；`subagent.*` 四项在 RPC 会话初始化时冻结，改完需重开会话（桌面重连或重启 `dsh-min rpc`）才生效。七项都可用 `settings set` 或桌面「设置 → 通用 / 子 Agent」修改，非法值在落盘前以 `CONFIG` 失败。
 

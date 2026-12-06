@@ -25,6 +25,7 @@ import { createSubagentSource } from '../runtime/subagent/subagent-source.ts'
 import { MemoryStore } from '../runtime/memory-store.ts'
 import { buildImageBlocks } from '../runtime/image-pipeline.ts'
 import { ImageStore } from '../runtime/image-store.ts'
+import { describeImages, needsVisionBridge } from './vision-fallback.ts'
 import { createMemorySource } from '../runtime/memory-tools.ts'
 import { createReferenceSource } from '../runtime/session-reference-tool.ts'
 import { aliasPermission, permissionDeprecation, permissionHelp } from '../runtime/permissions.ts'
@@ -486,6 +487,16 @@ async function promptContent(ctx: CliContext, message: string, paths: readonly s
     store: new ImageStore(),
     acceptsImages: ctx.config.imageCapability !== 'no',
   })
+  if (needsVisionBridge(ctx.config.imageCapability)) {
+    // A text-only route cannot receive pixels, but another configured route
+    // may still describe them; the placeholder stays if no bridge is usable.
+    const seen = await describeImages({ config: ctx.config, inputs })
+    if (seen !== null) {
+      const hidden = seen.route.hidden === true ? '，该路由在模型页已隐藏' : ''
+      const header = `[图片由 ${seen.route.label}（${seen.route.provider}/${seen.route.model}${hidden}）代看，描述如下]`
+      return [{ type: 'text', text: `${message}\n\n${header}\n${seen.text}` }]
+    }
+  }
   return [{ type: 'text', text: message }, ...built.blocks]
 }
 

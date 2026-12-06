@@ -397,7 +397,9 @@ async function smokeLongPrompt() {
   await win.webContents.executeJavaScript(`(async () => {
     const text = 'x'.repeat(52098)
     try {
-      const sent = await window.miniAgent.agent.prompt(text, null, [])
+      // 空白会话在第一条 prompt 后就被占用；这里显式开一条，保证和图片探针可同时跑。
+      const opened = await window.miniAgent.agent.newSession('ask')
+      const sent = await window.miniAgent.agent.prompt(text, opened?.session ?? null, [])
       document.body.dataset.smokeLongLength = String(text.length)
       document.body.dataset.smokeLongReply = String(sent?.text ?? '')
     } catch (error) {

@@ -349,13 +349,12 @@ export const BUILTIN_PROVIDERS: Readonly<Record<string, ProviderPreset>> = {
     api: 'openai-completions',
     apiKeyEnv: 'XIAOMI_API_KEY',
     baseURL: 'https://api.xiaomimimo.com/v1',
-    defaultModel: 'mimo-v2.5-pro',
+    defaultModel: 'mimo-v2.6-pro',
     custom: false,
     models: [
-      { id: 'mimo-v2.5-pro', label: 'MiMo-V2.5-Pro', contextWindow: 1_048_576, maxTokens: 131_072, inputModalities: ['text', 'image'] },
-      { id: 'mimo-v2.5', label: 'MiMo-V2.5', contextWindow: 1_048_576, maxTokens: 131_072, inputModalities: ['text', 'image'] },
-      { id: 'mimo-v2-pro', label: 'MiMo-V2-Pro', contextWindow: 1_048_576, maxTokens: 131_072, inputModalities: ['text', 'image'] },
-      { id: 'mimo-v2-flash', label: 'MiMo-V2-Flash', contextWindow: 262_144, maxTokens: 65_536, inputModalities: ['text', 'image'] },
+      { id: 'mimo-v2.6-pro', label: 'MiMo-V2.6-Pro', contextWindow: 262_144, maxTokens: 65_536, inputModalities: ['text', 'image'] },
+      { id: 'mimo-v2.6-flash', label: 'MiMo-V2.6-Flash', contextWindow: 262_144, maxTokens: 65_536, inputModalities: ['text', 'image'] },
+      { id: 'mimo-v2.6-pro-ultraspeed', label: 'MiMo-V2.6-Pro Ultraspeed', contextWindow: 262_144, maxTokens: 65_536, inputModalities: ['text', 'image'] },
     ],
   },
   'qwen-token-plan-cn': {

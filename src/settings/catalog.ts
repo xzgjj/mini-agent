@@ -20,7 +20,14 @@ export interface CustomProviderConfig {
   apiKeyEnv?: string
   api?: string
   defaultModel?: string
-  models?: { id: string; label?: string; contextWindow?: number; maxTokens?: number }[]
+  models?: {
+    id: string
+    label?: string
+    contextWindow?: number
+    maxTokens?: number
+    /** Same vocabulary as built-in presets, so a custom route can declare vision too. */
+    inputModalities?: ('text' | 'image')[]
+  }[]
   /** Built-in rows can be removed from the model page without touching the code catalogue. */
   disabled?: boolean
 }
@@ -65,6 +72,7 @@ export function customProvider(id: string, entry: CustomProviderConfig): Provide
     label: model.label ?? model.id,
     contextWindow: positive(model.contextWindow, DEFAULT_CONTEXT_WINDOW),
     maxTokens: positive(model.maxTokens, DEFAULT_MAX_TOKENS),
+    ...(model.inputModalities === undefined ? {} : { inputModalities: modalitiesOf(model.inputModalities, `providers.${id}.models[${model.id}].inputModalities`) }),
   }))
   if (models.length === 0) throw new RuntimeError('CONFIG', `providers.${id} needs models[] with at least one id`)
   const defaultModel = entry.defaultModel ?? models[0]?.id ?? ''
@@ -89,6 +97,17 @@ function apiOf(value: string | undefined, label = 'api'): ProviderApi {
   const api = APIS.find(item => item === value)
   if (api === undefined) throw new RuntimeError('CONFIG', `${label} must be one of ${APIS.join(' | ')}`)
   return api
+}
+
+const MODALITIES: readonly ('text' | 'image')[] = ['text', 'image']
+
+/** Custom routes may declare vision; anything outside the vocabulary is rejected. */
+function modalitiesOf(value: readonly string[], label: string): ('text' | 'image')[] {
+  const picked = value.filter((item): item is 'text' | 'image' => MODALITIES.includes(item as 'text' | 'image'))
+  if (picked.length !== value.length || picked.length === 0) {
+    throw new RuntimeError('CONFIG', `${label} must be a non-empty subset of ${MODALITIES.join(' | ')}`)
+  }
+  return [...new Set(picked)]
 }
 
 export function isBuiltin(id: string): boolean {

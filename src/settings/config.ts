@@ -319,7 +319,7 @@ function normalizePermission(raw: string | undefined): PermissionMode {
  * The ref is the provider's own env name (`HF_TOKEN`, `XAI_API_KEY`, …) so the
  * same key works for `dsh-min` and DSH without duplication.
  */
-async function resolveApiKey(provider: string, providers: Providers = BUILTIN_PROVIDERS, cwd = process.cwd()): Promise<string> {
+export async function resolveApiKey(provider: string, providers: Providers = BUILTIN_PROVIDERS, cwd = process.cwd()): Promise<string> {
   const generic = process.env['DSH_MIN_API_KEY']
   if (generic !== undefined && generic !== '') return generic
   const ref = providers[provider]?.apiKeyEnv ?? credentialRef(provider)
@@ -329,6 +329,18 @@ async function resolveApiKey(provider: string, providers: Providers = BUILTIN_PR
 /** Public credential lookup for a `/model` switch to another provider. */
 export async function apiKeyFor(provider: string, providers: Providers = BUILTIN_PROVIDERS, cwd = process.cwd()): Promise<string> {
   return await resolveApiKey(provider, providers, cwd)
+}
+
+/**
+ * Provider-scoped credential, ignoring the generic `DSH_MIN_API_KEY`.
+ *
+ * The generic override belongs to the active route only; a bridge call to a
+ * *different* provider must prove that provider has its own key, otherwise one
+ * `DSH_MIN_API_KEY` would silently enable every catalogue route.
+ */
+export async function resolveProviderKey(provider: string, providers: Providers = BUILTIN_PROVIDERS, cwd = process.cwd()): Promise<string> {
+  const ref = providers[provider]?.apiKeyEnv ?? credentialRef(provider)
+  return (await resolveCredential(ref, cwd)).value
 }
 
 /**

@@ -20,7 +20,12 @@ export interface ImageLimits {
 
 export const IMAGE_LIMITS: ImageLimits = Object.freeze({
   maxTotalBase64Bytes: 20 * 1024 * 1024,
-  maxImageBytes: 1_500_000,
+  /**
+   * Applied to the **encoded** base64 length, not raw bytes. 6 MiB encoded is
+   * roughly a 4.5 MiB file: big enough for a 2.5 MB screenshot without a codec,
+   * still bounded well under the 20 MiB cumulative cap.
+   */
+  maxImageBytes: 6 * 1024 * 1024,
   maxImagesPerRequest: 10,
   longEdge: 1_568,
 })

@@ -6,6 +6,13 @@ import { IMAGE_LIMITS, planOffload } from '../../src/runtime/image-budget.ts'
 
 const limits = { ...IMAGE_LIMITS, maxImagesPerRequest: 3, maxTotalBase64Bytes: 300, maxImageBytes: 120 }
 
+test('默认预算按编码后长度算：2.5 MB 截图（≈3.4M base64）不再被单图丢弃', () => {
+  const encoded = Math.ceil(2_647_982 * 4 / 3)
+  const plan = planOffload([{ id: 'shot', base64Bytes: encoded, at: 1 }])
+  assert.deepEqual(plan.keep, ['shot'])
+  assert.deepEqual(plan.drop, [])
+})
+
 test('全部合规时不丢图', () => {
   const plan = planOffload([
     { id: 'a', base64Bytes: 100, at: 1 },
