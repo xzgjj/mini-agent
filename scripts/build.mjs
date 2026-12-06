@@ -1,5 +1,6 @@
 /**
  * Build a runnable distribution: payload + thin launcher + archive.
+ * Pass `--no-archive` to stop after `dist/` (desktop packaging only needs the tree).
  *
  * No bundler and no dependency install: the shipped tree runs under Node's
  * default type stripping. The launcher is optional and only built when the
@@ -15,6 +16,8 @@ const DIST = join(ROOT, 'dist')
 const RELEASE = join(ROOT, 'release')
 const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'))
 const version = String(pkg.version)
+/** `--no-archive`：只要 `dist/`，供桌面打包使用（release 只留两个 exe）。 */
+const writeArchive = !process.argv.includes('--no-archive')
 
 await rm(DIST, { recursive: true, force: true })
 // Keep the desktop installers: release/ also hosts electron-builder output.
@@ -68,13 +71,16 @@ const contract = JSON.parse(smoke(['contract', '--json']))
 if (!Array.isArray(contract.errorCodes) || contract.errorCodes.length !== 8) throw new Error('build: dist contract lost the closed error vocabulary')
 if (!Array.isArray(contract.events) || contract.events.length !== 11) throw new Error('build: dist contract lost the event vocabulary')
 
-const archive = join(RELEASE, `dsh-min-${version}-${process.platform}-${process.arch}.zip`)
-if (process.platform === 'win32') {
+/**
+ * `--no-archive` 只产 `dist/`：打桌面安装包时用它，避免 `release/` 里多出一份 CLI zip。
+ */
+const archive = writeArchive ? join(RELEASE, `dsh-min-${version}-${process.platform}-${process.arch}.zip`) : null
+if (archive && process.platform === 'win32') {
   const result = spawnSync('pwsh', ['-NoProfile', '-Command', `Compress-Archive -Path '${DIST}\\*' -DestinationPath '${archive}' -Force`], { stdio: 'inherit' })
   if (result.status !== 0) throw new Error('zip failed')
-} else {
+} else if (archive) {
   const result = spawnSync('tar', ['-czf', archive.replace(/\.zip$/, '.tar.gz'), '-C', DIST, '.'], { stdio: 'inherit' })
   if (result.status !== 0) throw new Error('tar failed')
 }
 
-console.log(`build: dist ready (${launcher ? 'with' : 'without'} launcher), archive at ${archive}`)
+console.log(`build: dist ready (${launcher ? 'with' : 'without'} launcher), ${archive ? `archive at ${archive}` : 'archive skipped (--no-archive)'}`)
