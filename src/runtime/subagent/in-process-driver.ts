@@ -86,9 +86,10 @@ export function startSubagent(request: SubagentRequest, deps: SubagentDriverDeps
         toolRuntime: gatedRuntime(deps.toolRuntime, allowed),
         toolContext,
         maxSteps: request.maxSteps,
+        maxTokens: request.maxTokens,
         signal: controller.signal,
       })
-      const summary = summarize(outcome, controller.signal.aborted, request.maxTokens)
+      const summary = summarize(outcome, controller.signal.aborted)
       usage = summary.usage
       steps = summary.steps
       return { ...summary, sessionId }
@@ -157,28 +158,30 @@ function gatedRuntime(runtime: ToolRuntime, allowed: ReadonlySet<string>): ToolR
 function summarize(
   outcome: Awaited<ReturnType<typeof runTurn>>,
   aborted: boolean,
-  maxTokens: number,
 ): Omit<SubagentResult, 'sessionId'> {
   if (!outcome.ok) {
     return {
       output: '',
-      stopReason: stopReasonOf(false, aborted, outcome.error.code, false),
+      stopReason: stopReasonOf(false, aborted, outcome.error.code),
       usage: outcome.stats.usage,
-      steps: 0,
+      // The ledger already counted every step that started; reporting 0 hid
+      // where a failed child actually stopped.
+      steps: outcome.stats.steps.length,
     }
   }
   return {
     output: outcome.text,
-    stopReason: stopReasonOf(true, aborted, null, outcome.usage.totalTokens > maxTokens),
+    stopReason: stopReasonOf(true, aborted, null),
     usage: outcome.usage,
     steps: outcome.steps,
   }
 }
 
-/** Map outcome/abort/context facts onto the four public stop reasons. */
-function stopReasonOf(ok: boolean, aborted: boolean, code: string | null, overBudget: boolean): SubagentStopReason {
+/** Map outcome/abort/error facts onto the four public stop reasons. */
+function stopReasonOf(ok: boolean, aborted: boolean, code: string | null): SubagentStopReason {
   if (aborted) return 'aborted'
-  if (!ok) return code === 'EMPTY' ? 'refusal' : 'error'
-  if (overBudget) return 'max-tokens'
-  return 'completed'
+  if (ok) return 'completed'
+  if (code === 'EMPTY') return 'refusal'
+  if (code === 'BUDGET') return 'max-tokens'
+  return 'error'
 }

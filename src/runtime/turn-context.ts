@@ -52,6 +52,11 @@ export interface TurnContext {
   readonly session: string | null
   readonly cwd: string
   readonly model: string
+  /**
+   * Permission mode when the turn started — a ledger fact for attribution.
+   * Tool execution does not read it: the live mode comes from the tool-context
+   * source at each call, so an approval or downgrade mid-turn is honoured.
+   */
   readonly permission: PermissionMode
 }
 

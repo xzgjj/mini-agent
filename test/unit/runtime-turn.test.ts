@@ -356,3 +356,110 @@ test('runLoop 直接调用仍保持旧语义（TurnRunner 之外的安全网）'
     (error: unknown) => error instanceof RuntimeError && error.code === 'EMPTY',
   )
 })
+
+test('工具上下文按调用实时读取：回合内从 plan 升到 acceptEdits 后立即生效', async () => {
+  let mode: 'plan' | 'acceptEdits' = 'plan'
+  const seen: string[] = []
+  const provider = fakeProvider([
+    result({ toolCalls: [{ id: 'c1', name: 'read', arguments: '{}' }] }),
+    result({ toolCalls: [{ id: 'c2', name: 'read', arguments: '{}' }] }),
+    result({ content: 'done' }),
+  ])
+  const runtime = {
+    schemas: () => [],
+    isReadOnly: () => true,
+    execute: async (_call: unknown, context: { permission: string }) => {
+      seen.push(context.permission)
+      // 模拟 exit_plan_mode 批准：同一回合内切换权限。
+      mode = 'acceptEdits'
+      return { content: 'ok', isError: false }
+    },
+  }
+  const outcome = await runTurn(options({
+    messages: [{ role: 'system', content: 'sys' }],
+    provider,
+    toolRuntime: runtime as never,
+    toolContext: {
+      cwd: process.cwd(),
+      get permission() { return mode },
+    },
+  }))
+  assert.equal(outcome.ok, true)
+  assert.deepEqual(seen, ['plan', 'acceptEdits'])
+})
+
+test('工具上下文按调用实时读取：回合内从 allow 降到 plan 后立即拒绝', async () => {
+  let mode: 'allow' | 'plan' = 'allow'
+  const seen: string[] = []
+  const provider = fakeProvider([
+    result({ toolCalls: [{ id: 'c1', name: 'write', arguments: '{}' }] }),
+    result({ toolCalls: [{ id: 'c2', name: 'write', arguments: '{}' }] }),
+    result({ content: 'done' }),
+  ])
+  const runtime = {
+    schemas: () => [],
+    isReadOnly: () => false,
+    execute: async (_call: unknown, context: { permission: string }) => {
+      seen.push(context.permission)
+      mode = 'plan'
+      return { content: 'ok', isError: false }
+    },
+  }
+  const outcome = await runTurn(options({
+    messages: [{ role: 'system', content: 'sys' }],
+    provider,
+    toolRuntime: runtime as never,
+    toolContext: () => ({ cwd: process.cwd(), permission: mode }),
+  }))
+  assert.equal(outcome.ok, true)
+  assert.deepEqual(seen, ['allow', 'plan'])
+})
+
+test('maxSteps 透传到循环：第 N 步之后不再请求模型', async () => {
+  let calls = 0
+  const provider = {
+    stream: async () => {
+      calls += 1
+      return result({ toolCalls: [{ id: `c${String(calls)}`, name: 'read', arguments: '{}' }] })
+    },
+  } as unknown as OpenAIProvider
+  const runtime = {
+    schemas: () => [],
+    isReadOnly: () => true,
+    execute: async () => ({ content: `result ${String(calls)}`, isError: false }),
+  }
+  const outcome = await runTurn(options({
+    messages: [{ role: 'system', content: 'sys' }],
+    provider,
+    toolRuntime: runtime as never,
+    maxSteps: 2,
+  }))
+  assert.equal(outcome.ok, false)
+  assert.equal(!outcome.ok && outcome.error.code, 'TOOL')
+  assert.match(!outcome.ok ? outcome.error.message : '', /step limit 2/u)
+  assert.equal(calls, 2)
+})
+
+test('token 预算在请求前生效：超预算的下一请求以 BUDGET 失败', async () => {
+  let calls = 0
+  const provider = {
+    stream: async () => {
+      calls += 1
+      return result({ toolCalls: [{ id: `c${String(calls)}`, name: 'read', arguments: '{}' }] })
+    },
+  } as unknown as OpenAIProvider
+  const runtime = {
+    schemas: () => [],
+    isReadOnly: () => true,
+    execute: async () => ({ content: 'ok', isError: false }),
+  }
+  const outcome = await runTurn(options({
+    messages: [{ role: 'system', content: 'sys' }],
+    provider,
+    toolRuntime: runtime as never,
+    maxTokens: 5,
+  }))
+  assert.equal(outcome.ok, false)
+  assert.equal(!outcome.ok && outcome.error.code, 'BUDGET')
+  assert.equal(calls, 1)
+})

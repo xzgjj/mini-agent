@@ -131,6 +131,21 @@ export interface ToolContext {
   sessions?: import('./repository.ts').SessionRepository
 }
 
+/**
+ * A tool context, or a factory re-read before every tool call.
+ *
+ * A plain object freezes whatever it held when the turn was assembled. Callers
+ * that own mutable session state — the permission mode above all — pass a
+ * factory (or an object with getters) so a mode switch made mid-turn reaches the
+ * tool that runs next instead of the turn after it.
+ */
+export type ToolContextSource = ToolContext | (() => ToolContext)
+
+/** Read a context source at the operation boundary. Never cache the result. */
+export function resolveToolContext(source: ToolContextSource): ToolContext {
+  return typeof source === 'function' ? source() : source
+}
+
 /** Lineage and budget of the delegation tool, frozen when the parent starts. */
 export interface SubagentToolContext {
   readonly depth: number

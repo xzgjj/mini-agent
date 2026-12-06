@@ -12,7 +12,8 @@ import { pruneToolResults } from './prune.ts'
 import { RepeatGuard, repeatReminderMessage, repeatStopMessage, type RepeatReminder } from './repeat-guard.ts'
 import { executeTool } from './tools.ts'
 import type { ToolRuntime } from './tool-runtime.ts'
-import type { ChatMessage, ContentBlock, ProviderResult, StreamEvent, ToolCall, ToolContext, ToolExecution, ToolSchema, TodoItem, Usage } from './types.ts'
+import type { ChatMessage, ContentBlock, ProviderResult, StreamEvent, ToolCall, ToolContext, ToolContextSource, ToolExecution, ToolSchema, TodoItem, Usage } from './types.ts'
+import { resolveToolContext } from './types.ts'
 import type { ChatProvider } from './factory.ts'
 import { closeOpenToolCalls } from './transcript.ts'
 import { addUsage } from './usage.ts'
@@ -44,11 +45,18 @@ interface LoopOptions {
   tools?: readonly ToolSchema[] | (() => readonly ToolSchema[])
   /** Unified dispatch; absent keeps the legacy built-in switch for bridge callers. */
   toolRuntime?: ToolRuntime
-  toolContext: ToolContext
+  /** Re-read before every call, so a mid-turn permission switch takes effect. */
+  toolContext: ToolContextSource
   signal?: AbortSignal
   timeoutMs?: number
   /** Hard cap on model steps in one turn. */
   maxSteps?: number
+  /**
+   * Turn token budget, checked before each model request. One step may exceed
+   * it by its own usage — the cost of a request is only known after it returns;
+   * the next request is refused with `BUDGET`.
+   */
+  maxTokens?: number
   /** Identical-call count that stops a read-only poll or a mutating call. */
   repeatStop?: number
   /** Context ceiling used for pre-request tool-result pruning. */
@@ -148,6 +156,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   try {
     for (;;) {
       if (steps >= maxSteps) throw new RuntimeError('TOOL', `step limit ${String(maxSteps)} exceeded`)
+      assertBudget(usage, options.maxTokens)
       steps += 1
       const stepStartedAt = Date.now()
       let firstTokenAt: number | null = null
@@ -216,6 +225,13 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   }
 }
 
+/** Refuse the next request once the turn has already spent its budget. */
+function assertBudget(usage: Usage, maxTokens: number | undefined): void {
+  if (maxTokens !== undefined && usage.totalTokens >= maxTokens) {
+    throw new RuntimeError('BUDGET', `token budget ${String(maxTokens)} exhausted after ${String(usage.totalTokens)} tokens`)
+  }
+}
+
 /**
  * Bridge a caller signal into the turn controller.
  *
@@ -277,7 +293,7 @@ async function executeOneCall(
   // Always answer every tool_call: an orphaned call makes the next request a 400.
   options.messages.push({ role: 'tool', content: toolMessageContent(execution), toolCallId: call.id })
   emit({ type: 'tool-end', call, content: execution.content, isError: execution.isError })
-  emitTodoUpdate(call, execution, options.toolContext, emit)
+  emitTodoUpdate(call, execution, resolveToolContext(options.toolContext), emit)
   state.started.delete(call.id)
   return { observation, ...(broken === undefined ? {} : { broken }) }
 }
@@ -291,7 +307,8 @@ async function dispatchCall(
 ): Promise<{ execution: ToolExecution; broken?: RuntimeError }> {
   const { options, controller, repeat } = state
   state.started.add(call.id)
-  let execution = await runTool(call, { ...options.toolContext, signal: controller.signal }, options.toolRuntime)
+  const base = resolveToolContext(options.toolContext)
+  let execution = await runTool(call, { ...base, signal: controller.signal }, options.toolRuntime)
   if (options.spill !== undefined) execution = await options.spill(execution, call)
   if (readOnly && repeat.noteResult(execution.content) && observation.count >= state.repeatStop) {
     const content = repeatStopMessage(call.name, observation.count, 'same-result')

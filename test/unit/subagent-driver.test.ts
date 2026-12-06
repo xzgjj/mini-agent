@@ -114,3 +114,53 @@ test('子代理的 toolFilter 由驱动强制，越权调用得到 PERMISSION �
   assert.equal(result.stopReason, 'completed')
   assert.equal(result.output, 'done')
 })
+
+/** Always asks for one more tool call, so only a budget can stop it. */
+function endlessProvider(calls: { count: number }) {
+  return providerOf(async () => {
+    calls.count += 1
+    return {
+      content: '',
+      reasoning: '',
+      toolCalls: [{ id: `c${String(calls.count)}`, name: 'read', arguments: '{}' }],
+      usage: { promptTokens: 3, completionTokens: 2, totalTokens: 5 },
+      finishReason: 'tool_calls',
+    }
+  })
+}
+
+test('子代理步数预算真的停住循环，失败结果保留已执行步数', async () => {
+  const calls = { count: 0 }
+  const driver = startSubagent({ ...request, maxSteps: 2 }, {
+    provider: endlessProvider(calls),
+    messages: parent,
+    tools: () => [],
+    toolRuntime: new ToolRuntime([]),
+    model: 'm',
+    parentContext: { cwd: process.cwd(), permission: 'ask' },
+    idFactory: () => 'sub-budget-steps',
+  })
+  const result = await driver.result
+  assert.equal(calls.count, 2)
+  assert.equal(result.stopReason, 'error')
+  // 旧实现固定写 0，现场丢失；现在必须等于实际步数。
+  assert.equal(result.steps, 2)
+})
+
+test('token 预算在执行前生效：子代理以 max-tokens 收口而不是先跑完', async () => {
+  const calls = { count: 0 }
+  const driver = startSubagent({ ...request, maxSteps: 16, maxTokens: 5 }, {
+    provider: endlessProvider(calls),
+    messages: parent,
+    tools: () => [],
+    toolRuntime: new ToolRuntime([]),
+    model: 'm',
+    parentContext: { cwd: process.cwd(), permission: 'ask' },
+    idFactory: () => 'sub-budget-tokens',
+  })
+  const result = await driver.result
+  assert.equal(result.stopReason, 'max-tokens')
+  assert.equal(calls.count, 1)
+  assert.equal(result.steps, 1)
+  assert.equal(result.usage.totalTokens, 5)
+})

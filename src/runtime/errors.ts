@@ -19,6 +19,7 @@ export type RuntimeErrorCode =
   | 'TOOL_NOT_STARTED'
   | 'PERMISSION'
   | 'EMPTY'
+  | 'BUDGET'
   | 'INTERNAL'
   | 'IMAGE_UNSUPPORTED_FORMAT'
 
@@ -37,6 +38,7 @@ const EXIT: Readonly<Record<RuntimeErrorCode, number>> = {
   TOOL_NOT_STARTED: 9,
   PERMISSION: 9,
   EMPTY: 5,
+  BUDGET: 9,
   INTERNAL: 9,
   IMAGE_UNSUPPORTED_FORMAT: 9,
 }

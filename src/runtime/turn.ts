@@ -35,8 +35,8 @@ import type { SpillStore } from './spill.ts'
 import { applySpill } from './spill.ts'
 import { createTurnRecorder, type TurnRecorder, type TurnStats } from './turn-stats.ts'
 import type { ToolRuntime } from './tool-runtime.ts'
-import type { ChatMessage, MessageContent, TodoItem, TodoState, ToolContext, ToolSchema, Usage } from './types.ts'
-import { textOf } from './types.ts'
+import type { ChatMessage, MessageContent, TodoItem, TodoState, ToolContext, ToolContextSource, ToolSchema, Usage } from './types.ts'
+import { resolveToolContext, textOf } from './types.ts'
 
 /** Turn identity lives with the rest of the turn state; re-exported for callers. */
 export { createTurn } from './turn-context.ts'
@@ -92,7 +92,12 @@ interface TurnOptions {
   toolRuntime: ToolRuntime
   /** Signal of the enclosing turn; the runner adds it to tool calls, not to itself. */
   signal?: AbortSignal
-  toolContext: ToolContext
+  /**
+   * Ambient tool facts. A factory (or an object with getters) is re-read before
+   * every tool call, which is what makes a mid-turn plan approval or permission
+   * downgrade reach the very next tool; a plain object is a frozen snapshot.
+   */
+  toolContext: ToolContextSource
   session?: TurnSession | null
   compaction?: TurnCompaction
   /** Local spill backend; absent keeps large tool results inline. */
@@ -101,6 +106,8 @@ interface TurnOptions {
   todos?: readonly TodoItem[]
   /** Per-turn step ceiling (child agents get a smaller budget than the parent). */
   maxSteps?: number
+  /** Per-turn token budget, enforced before every request after the first. */
+  maxTokens?: number
   hooks?: TurnHooks
   now?: () => number
 }
@@ -270,6 +277,8 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
       toolRuntime: options.toolRuntime,
       toolContext,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
+      ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
       ...(options.compaction === undefined ? {} : { contextWindow: options.compaction.contextWindow }),
       onContextOverflow: async () => {
         const changed = await compactForOverflow(options, transcript)
@@ -325,13 +334,23 @@ async function prepareTurn(options: TurnOptions, transcript: LiveTranscript): Pr
   return transcript.mark()
 }
 
-/** Add the session task list and every spill root allowed for `read`. */
-function toolContextFor(options: TurnOptions, todos: TodoState): ToolContext {
-  const readRoots = [...(options.toolContext.readRoots ?? []), ...(options.spill?.readRoots ?? [])]
-  return {
-    ...options.toolContext,
-    todos,
-    ...(readRoots.length === 0 ? {} : { readRoots }),
+/**
+ * Compose the per-call tool context: the caller's ambient facts plus this
+ * turn's task list and every spill root allowed for `read`.
+ *
+ * The result is a factory, not an object: `base` may be a live view (the TUI
+ * reads permission through a getter), and spreading it once here would freeze
+ * the mode for the rest of the turn.
+ */
+function toolContextFor(options: TurnOptions, todos: TodoState): () => ToolContext {
+  return () => {
+    const base = resolveToolContext(options.toolContext)
+    const readRoots = [...(base.readRoots ?? []), ...(options.spill?.readRoots ?? [])]
+    return {
+      ...base,
+      todos,
+      ...(readRoots.length === 0 ? {} : { readRoots }),
+    }
   }
 }
 

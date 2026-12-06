@@ -394,7 +394,9 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
           messages,
           tools: () => ctx.toolRuntime.schemas(permission),
           toolRuntime: ctx.toolRuntime,
-          toolContext: {
+          // Read at every tool call: a plan approval or a permission downgrade
+          // must reach the tool that runs next, not the next turn.
+          toolContext: () => ({
             cwd: ctx.cwd,
             permission,
             confirm: askTool,
@@ -409,7 +411,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
                 maxConcurrent: ctx.config.subagent.maxConcurrent,
               },
             }),
-          },
+          }),
           signal: controller.signal,
           session: turnSession,
           compaction: {

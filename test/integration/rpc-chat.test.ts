@@ -290,7 +290,7 @@ test('审批卡片等待中 cancel：关闭卡片，下一 prompt 不被 BUSY �
   await client.request('shutdown')
 })
 
-test('plan 模式 → exit_plan_mode 审批 → 切到 acceptEdits 并继续', async () => {
+test('plan 模式 → exit_plan_mode 审批 → 同回合的写入真的落盘', async () => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-plan-'))
   const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-plan-cwd-'))
   dirs.push(home, workspace)
@@ -299,6 +299,13 @@ test('plan 模式 → exit_plan_mode 审批 → 切到 acceptEdits 并继续', a
     if (request === 1) {
       sse(res, [
         { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_plan', type: 'function', function: { name: 'exit_plan_mode', arguments: '{"plan":"1. 读代码\\n2. 改一处"}' } }] }, finish_reason: 'tool_calls' }] }
+      ])
+      return
+    }
+    if (request === 2) {
+      // 批准之后的同一下一步：写工具必须已经可用，且执行时读到 acceptEdits。
+      sse(res, [
+        { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_write', type: 'function', function: { name: 'write', arguments: '{"path":"plan.txt","content":"approved"}' } }] }, finish_reason: 'tool_calls' }] }
       ])
       return
     }
@@ -334,6 +341,9 @@ test('plan 模式 → exit_plan_mode 审批 → 切到 acceptEdits 并继续', a
   assert.equal(changed.permission, 'acceptEdits')
   const reply = await turn
   assert.equal(reply.text, '计划已批准')
+  assert.equal(reply.toolCalls, 2)
+  // P0 回归：权限上下文被冻结时，这一步会以 PERMISSION 失败、文件不存在。
+  assert.equal((await readFile(join(workspace, 'plan.txt'), 'utf8')).trim(), 'approved')
   await client.request('shutdown')
 })
 
