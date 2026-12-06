@@ -168,7 +168,7 @@ TUI and desktop share the same input rules: type `@` at line start or after whit
 | --- | --- | --- |
 | `--model` | `deepseek/deepseek-flash` | provider preset / `model set` |
 | `--base-url` | `https://api.deepseek.com` | provider preset |
-| `--permission` | `ask` | `ask`/`acceptEdits`/`plan`/`allow`/`deny` (also accepts the `default` and `bypassPermissions` aliases) |
+| `--permission` | `ask` | `ask`/`acceptEdits`/`plan`/`allow`/`deny` (`deny` is deprecated and goes away in 0.6 — use `plan`; also accepts the `default` and `bypassPermissions` aliases) |
 | `--yolo` | off | same as `--permission allow` (bypass) |
 | `--timeout` | `1200000` ms | DSH turn watchdog `1_200_000` |
 | Context window | 1M (min(setting, model limit)) | `contextWindow` / `DSH_MIN_CONTEXT_WINDOW` |

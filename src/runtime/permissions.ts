@@ -104,5 +104,5 @@ export function permissionHelp(): string {
  * (`stderr`), so the policy stays testable without capturing a stream.
  */
 export function permissionDeprecation(mode: PermissionMode): string | null {
-  return mode === 'deny' ? 'deny 模式已弃用，将在 0.6 移除；请改用 plan（只读，且可申请退出只读）' : null
+  return mode === 'deny' ? 'deny 模式已弃用，将在 0.6 移除；请改用 plan' : null
 }

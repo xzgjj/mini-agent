@@ -29,7 +29,7 @@
 
 两道新闸门都读 `ci-config.json`，不复制阈值：
 
-- **分层**：`runtime` 只能 import `runtime`；`tui` 不能 import `cli`。想越层先在配置里讨论，不在代码里绕。
+- **分层**：`runtime` 只能 import `runtime`；`tui` 不能 import `cli`。相对导入必须落在分层根（`src/`）之内——`../../desktop/main.mjs` 这种越出根目录的写法一律判违规，不会被「未登记层」放过。想越层先在配置里讨论，不在代码里绕。
 - **复杂度**：`eslint` 的 `complexity` 规则读不到 `.ts`（没有 TS parser），所以用已安装的 `typescript` 编译器 API 直接算分支数。超阈值的函数登记在 `scripts/ci/complexity-baseline.json`（51 条历史欠账），`npm run complexity:update` 只能收紧、拒绝放宽；显式 `--allow-regression` 才可动，且须在 PR 说明理由。
 
 ## 3 分支与提交

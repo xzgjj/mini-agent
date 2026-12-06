@@ -195,7 +195,7 @@ TUI 与桌面端共用同一套输入规则：行首或空白后输入 `@` 打�
 | --- | --- | --- |
 | `--model` | `deepseek/deepseek-flash` | provider preset / `model set` |
 | `--base-url` | `https://api.deepseek.com` | provider preset |
-| `--permission` | `ask` | `ask`/`acceptEdits`/`plan`/`allow`/`deny`（也接受 `default`、`bypassPermissions` 别名） |
+| `--permission` | `ask` | `ask`/`acceptEdits`/`plan`/`allow`/`deny`（`deny` 已弃用，0.6 移除，改用 `plan`；也接受 `default`、`bypassPermissions` 别名） |
 | `--yolo` | 关 | 等同 `--permission allow`（bypass） |
 | `--timeout` | `1200000` ms | DSH 回合看门狗 `1_200_000` |
 | 上下文窗口 | 1M（min(设置, 模型上限)） | `contextWindow` / `DSH_MIN_CONTEXT_WINDOW` |
