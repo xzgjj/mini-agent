@@ -218,6 +218,31 @@ More numbers (read 2,000 lines / 2,000 chars / 51,200 bytes, bash 120 s default 
 - `runTurn` (`runtime/turn.ts`) is the public turn entry: compaction, persistence, failure records and boundary events are written once, not copied into four orchestrators.
 - The bridge (`src/agent.ts`, `contract.ts`, `events.ts`, …) is independent of the new runtime; `src/legacy.ts` only forwards to it and is not modified.
 
+### Frontend architecture
+
+The desktop Renderer owns the chat UI, settings and run-process views. The terminal entry point dispatches CLI modes to the TUI, REPL, print or RPC interfaces.
+
+![Frontend architecture: Renderer and terminal entry points](assets/architecture-frontend.jpg)
+
+### Backend architecture
+
+The Electron main process handles IPC routing and desktop capabilities such as windows and workspaces. It manages Agent child processes through `SessionPool`; desktop session requests enter a CLI RPC child before reaching the shared runtime. The terminal path builds its runtime context directly from the CLI/TUI entry point.
+
+`createContext` is the composition root for runtime dependencies, including model configuration, the tool runtime and session storage.
+
+![Backend architecture: desktop main process, RPC and shared runtime](assets/architecture-backend.jpg)
+
+### Model and runtime loop architecture
+
+`runTurn` and `runLoop` have distinct responsibilities:
+
+- **`runTurn` owns one user turn**: it prepares history, handles context compaction, appends the user input, records stats and persists successful or failed outcomes.
+- **`runLoop` owns the model steps within that turn**: it sends the conversation and available tools to the model; when the model requests a tool, it executes the tool, appends the result and calls the model again until a final answer is returned.
+
+The model adapter handles protocol conversion and streaming. It converts the shared message format to the provider's API format and returns streamed responses to the runtime. The runtime executes tool calls.
+
+![Model and runtime loop architecture: model calls, tools and turn control](assets/architecture-model-loop.jpg)
+
 ## Development and CI
 
 ```powershell
