@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 
 import { RuntimeError } from '../runtime/errors.ts'
 import { resumeFromCheckpoint } from '../runtime/checkpoint.ts'
-import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
+import { aliasPermission, permissionDeprecation, permissionHelp } from '../runtime/permissions.ts'
 import { createProvider, type ChatProvider } from '../runtime/factory.ts'
 import type { ToolRuntime } from '../runtime/tool-runtime.ts'
 import { SessionStore } from '../runtime/store.ts'
@@ -104,6 +104,8 @@ function parsePermission(raw: string | null): PermissionMode | null {
   if (raw === null) return null
   const mode = aliasPermission(raw)
   if (mode === null) throw new RuntimeError('CONFIG', `--permission must be ${permissionHelp()}; got ${raw}`)
+  const deprecation = permissionDeprecation(mode)
+  if (deprecation !== null) process.stderr.write(`${deprecation}\n`)
   return mode
 }
 

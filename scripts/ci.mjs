@@ -39,7 +39,7 @@ const testOutput = step('test (four tiers)', [
 const summary = testOutput.split('\n').filter(line => /^# (tests|pass|fail)/.test(line))
 for (const line of summary) console.log(`  ${line}`)
 
-const contractOutput = step('cli contract', ['--experimental-strip-types', 'src/cli.ts', 'contract', '--json'])
+const contractOutput = step('cli contract', ['--experimental-strip-types', 'bin/dsh-min.mjs', 'contract', '--json'])
 let contract
 try {
   contract = JSON.parse(contractOutput)
@@ -60,7 +60,7 @@ console.log('  contract: 8 error codes / 11 event types')
 step('question contract', ['--experimental-strip-types', 'scripts/questions-gate.mjs'])
 
 const askOutput = step('cli ask (smoke)', [
-  '--experimental-strip-types', 'src/cli.ts', 'ask', '--json',
+  '--experimental-strip-types', 'bin/dsh-min.mjs', 'ask', '--json',
   '--request', JSON.stringify({
     questions: [{ id: 'pkg', question: 'Which package manager?', options: [{ label: 'pnpm (Recommended)' }, { label: 'npm' }] }],
   }),

@@ -13,6 +13,8 @@
 | RPC | `dsh-min --mode rpc` | stdin/stdout NDJSON 协议，供宿主嵌入 |
 | 桥命令 | `demo` / `ask` / `run` | 既有协议，行为不变 |
 
+唯一入口是 `bin/dsh-min.mjs`，它只做一件事：`process.exitCode = await main(argv)`。所有模式、所有错误码都由 `src/cli/main.ts` 的同一个 `main` 分发与映射；0.5 起不再提供 `node src/cli.ts` 兼容壳（它绕过了这套映射），旧脚本请改成 `node bin/dsh-min.mjs …`。
+
 ### 1.1 回答渲染
 
 | 入口 | 回答长相 | 说明 |
@@ -35,7 +37,7 @@
 | `--context-window <tokens>` | 上下文设置上限（默认 1M，按模型上限收窄） |
 | `--max-tokens <tokens>` | 单次输出上限（默认 256K） |
 | `--reasoning off\|high\|max` | 推理档位 |
-| `--permission ask\|acceptEdits\|plan\|allow\|deny` | 工具审批模式 |
+| `--permission ask\|acceptEdits\|plan\|allow\|deny` | 工具审批模式（`deny` 已弃用，改用 `plan`） |
 | `--yolo` | 等同 `--permission allow` |
 | `-s, --session <id>` | 继续会话（前缀唯一匹配） |
 | `--save` | 保存本次会话 |
@@ -281,7 +283,9 @@ dsh-min -p "总结 docs/SPEC-P6.md" --mode json | jq -r 'select(.type=="text") |
 | `ask` | 全部（除 `exit_plan_mode`） | 每次审批 |
 | `acceptEdits` | 全部 | 写/改预批准，shell 仍审批 |
 | `allow` | 全部 | 全部放行（等同 `--yolo`） |
-| `deny` | 只读 | 全部拒绝 |
+| `deny` | `read`、`web_search`、`web_fetch`（**无** `exit_plan_mode`） | 全部拒绝 |
+
+`deny` 已弃用，0.6 移除：它不是 `plan` 的别名——`plan` 多给 `exit_plan_mode`，可以在只读状态下提交计划申请批准；`deny` 连这个入口也没有。现在的兼容行为是「照常生效 + 一条 stderr 提示」：`deny` 模式已弃用，将在 0.6 移除；请改用 plan。提示只写 stderr，`--json` / RPC 的 stdout 不受污染。
 
 ### 9.1 权限是设置，不是会话标志
 

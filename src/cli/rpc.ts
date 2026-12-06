@@ -27,7 +27,7 @@ import { buildImageBlocks } from '../runtime/image-pipeline.ts'
 import { ImageStore } from '../runtime/image-store.ts'
 import { createMemorySource } from '../runtime/memory-tools.ts'
 import { createReferenceSource } from '../runtime/session-reference-tool.ts'
-import { aliasPermission, permissionHelp } from '../runtime/permissions.ts'
+import { aliasPermission, permissionDeprecation, permissionHelp } from '../runtime/permissions.ts'
 import { createProvider } from '../runtime/factory.ts'
 import { repairTranscript, sanitizeMessages } from '../runtime/transcript.ts'
 import type { TurnSession } from '../runtime/turn.ts'
@@ -195,6 +195,9 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   const applyPermission = async (raw: string): Promise<PermissionMode> => {
     const mode = aliasPermission(raw)
     if (mode === null) throw new RuntimeError('CONFIG', `unknown permission "${raw}" (${permissionHelp()})`)
+    // stdout is the protocol stream; a hint about a deprecated mode goes to stderr.
+    const deprecation = permissionDeprecation(mode)
+    if (deprecation !== null) process.stderr.write(`${deprecation}\n`)
     // Same rule as DSH: the chosen mode is a setting, so a restart keeps it.
     // Persist before mutating, so a failed write never leaves memory and disk
     // disagreeing about what the user approved.

@@ -13,13 +13,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..', '..')
-const CLI = resolve(ROOT, 'src/cli.ts')
+/** The only entry: every mode is routed by `src/cli/main.ts` behind this launcher. */
 const MAIN = resolve(ROOT, 'bin/dsh-min.mjs')
-
-/** Run the CLI and return its status plus both streams. */
-function cli(args: string[], env: NodeJS.ProcessEnv = {}): { status: number | null; stdout: string; stderr: string } {
-  return run(CLI, args, env)
-}
 
 /** Run the real `dsh-min` entry, which routes the typed CLI commands. */
 function dsh(args: string[], env: NodeJS.ProcessEnv = {}): { status: number | null; stdout: string; stderr: string } {
@@ -36,7 +31,7 @@ function run(entry: string, args: string[], env: NodeJS.ProcessEnv): { status: n
 }
 
 it('contract --json exposes the closed vocabularies', () => {
-  const run = cli(['contract', '--json'])
+  const run = dsh(['contract', '--json'])
   assert.equal(run.status, 0)
   const payload = JSON.parse(run.stdout) as {
     errorCodes: string[]
@@ -54,25 +49,25 @@ it('contract --json exposes the closed vocabularies', () => {
 })
 
 it('an unknown command exits 2', () => {
-  const run = cli(['nope'])
+  const run = dsh(['nope'])
   assert.equal(run.status, 2)
   assert.match(run.stderr, /unknown command: nope/)
 })
 
 it('a malformed numeric flag exits 2 instead of being ignored', () => {
-  const run = cli(['run', '--message', 'hi', '--host', './src/demo.ts', '--timeout', 'abc'])
+  const run = dsh(['run', '--message', 'hi', '--host', './src/demo.ts', '--timeout', 'abc'])
   assert.equal(run.status, 2)
   assert.match(run.stderr, /--timeout needs an integer >= 1/)
 })
 
 it('a missing host module exits 3', () => {
-  const run = cli(['run', '--message', 'hi', '--host', './no-such-host.ts'])
+  const run = dsh(['run', '--message', 'hi', '--host', './no-such-host.ts'])
   assert.equal(run.status, 3)
   assert.match(run.stderr, /does not export an agent factory/)
 })
 
 it('run --json returns the projected turn', () => {
-  const run = cli(['run', '--message', 'hi', '--host', './src/demo.ts', '--json'])
+  const run = dsh(['run', '--message', 'hi', '--host', './src/demo.ts', '--json'])
   assert.equal(run.status, 0)
   const output = JSON.parse(run.stdout) as {
     reply: string
@@ -130,6 +125,26 @@ it('tools --json lists builtin/web sources and permission projection', async () 
   }
 })
 
+it('deny 模式照常工作，弃用提示只走 stderr', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-e2e-deny-'))
+  // 连不上的端点：只为让回合快速失败，弃用提示在装配上下文的阶段就已经写出。
+  const env = { DSH_MIN_HOME: home, DSH_MIN_API_KEY: 'test-key', DSH_MIN_BASE_URL: 'http://127.0.0.1:9' }
+  try {
+    const run = dsh(['-p', 'hi', '--permission', 'deny'], env)
+    assert.equal(run.status, 9, run.stderr)
+    assert.match(run.stderr, /deny 模式已弃用/u)
+    assert.doesNotMatch(run.stdout, /弃用/u)
+
+    const tools = dsh(['tools', '--json'], { DSH_MIN_HOME: home, DSH_MIN_API_KEY: 'test-key' })
+    const payload = JSON.parse(tools.stdout) as { visible: { plan: string[]; deny: string[] } }
+    // deny 与 plan 的差别仍在：不给 exit_plan_mode。
+    assert.equal(payload.visible.deny.includes('exit_plan_mode'), false)
+    assert.equal(payload.visible.plan.includes('exit_plan_mode'), true)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
 /** `ask --request` fixture: two questions, one skipping. */
 const ASK_REQUEST = JSON.stringify({
   questions: [
@@ -139,7 +154,7 @@ const ASK_REQUEST = JSON.stringify({
 })
 
 it('ask --json resolves a mocked answer batch through the broker', () => {
-  const run = cli([
+  const run = dsh([
     'ask', '--json', '--request', ASK_REQUEST,
     '--mock-answer', JSON.stringify({ answers: [{ id: 'scene', selected: ['当前对话本身 (Recommended)'] }, { id: 'note', selected: [], custom: '无' }] }),
   ])
@@ -150,13 +165,13 @@ it('ask --json resolves a mocked answer batch through the broker', () => {
 })
 
 it('ask without --request is a usage error', () => {
-  const run = cli(['ask'])
+  const run = dsh(['ask'])
   assert.equal(run.status, 2)
   assert.match(run.stderr, /ask requires --request/)
 })
 
 it('ask rejects a batch that does not match the frame and never hangs', () => {
-  const run = cli([
+  const run = dsh([
     'ask', '--json', '--request', ASK_REQUEST,
     '--mock-answer', JSON.stringify({ answers: [{ id: 'scene', selected: ['不存在'] }, { id: 'note', selected: [] }] }),
   ])
@@ -166,7 +181,7 @@ it('ask rejects a batch that does not match the frame and never hangs', () => {
 })
 
 it('ask surfaces malformed arguments as INVALID_ARGUMENTS', () => {
-  const run = cli(['ask', '--json', '--request', JSON.stringify({ questions: [{ id: '', question: 'q' }] })])
+  const run = dsh(['ask', '--json', '--request', JSON.stringify({ questions: [{ id: '', question: 'q' }] })])
   assert.equal(run.status, 10)
   assert.match(run.stderr, /INVALID_ARGUMENTS/)
 })

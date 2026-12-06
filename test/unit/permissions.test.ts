@@ -8,6 +8,7 @@ import {
   decidePermission,
   isReadOnly,
   nextPermission,
+  permissionDeprecation,
   permissionLabel,
 } from '../../src/runtime/permissions.ts'
 
@@ -66,4 +67,15 @@ test('状态栏标签短且稳定', () => {
   assert.equal(permissionLabel('acceptEdits'), 'accept edits')
   assert.equal(permissionLabel('plan'), 'plan')
   assert.equal(permissionLabel('allow'), 'bypass')
+})
+
+test('deny 有弃用提示，其余模式为 null', () => {
+  assert.match(permissionDeprecation('deny') ?? '', /已弃用/u)
+  for (const mode of ['ask', 'acceptEdits', 'plan', 'allow'] as const) assert.equal(permissionDeprecation(mode), null)
+})
+
+test('deny 与 plan 不是别名：拒绝面相同，只读面比 plan 窄', () => {
+  assert.equal(decidePermission('deny', 'write'), decidePermission('plan', 'write'))
+  assert.equal(isReadOnly('deny'), true)
+  assert.equal(isReadOnly('plan'), true)
 })

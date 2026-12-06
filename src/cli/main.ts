@@ -33,7 +33,7 @@ const HELP = `dsh-min — 零依赖终端 Agent（不装 DSH 也能跑）
   --context-window <tokens>     上下文设置上限（默认 1M，按模型上限收窄）
   --max-tokens <tokens>         单次输出上限（默认 256K）
   --reasoning off|high|max      推理档位（默认 max）
-  --permission ask|acceptEdits|plan|allow|deny   工具审批模式（默认 ask）
+  --permission ask|acceptEdits|plan|allow|deny   工具审批模式（默认 ask；deny 已弃用，改用 plan）
   --yolo                        等同 --permission allow（bypass）
   -s, --session <id>            继续已有会话（前缀可唯一匹配）
   --save                        保存本次会话

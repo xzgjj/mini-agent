@@ -362,3 +362,5 @@ node --test test/integration/
 | --- | --- | --- | --- |
 | 门闩释放 | `test/integration/rpc-chat.test.ts` | integration | 图片读取失败报 `CONFIG`、同进程下一条 prompt 不被 `BUSY` 拒绝、`shutdown` 不等 30 s 兜底（回归 2026-12-06 的永久 BUSY） |
 | 会话身份与行校验 | `test/unit/runtime-store.test.ts` | unit | 头 id 被改写仍以文件名为身份、`append` 拒绝非八位十六进制、坏 message 行/非对象行丢弃（回归 2026-12-06 的路径逃逸与脏行透传） |
+| 分层越界 | `test/unit/ci-import-boundaries.test.mjs` | unit | 逃出分层根（`src/`）的相对导入判违规、`src` 内未登记层仍按 root 判（回归 2026-12-06 的规则漏洞） |
+| 单一入口与 deny | `test/e2e/cli.test.ts`、`test/unit/permissions.test.ts` | e2e+unit | 只经 `bin/dsh-min.mjs` 一条路由、`deny` 仍只读且不给 `exit_plan_mode`、弃用提示只进 stderr、其余模式无提示 |

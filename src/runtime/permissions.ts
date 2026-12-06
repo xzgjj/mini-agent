@@ -7,8 +7,11 @@
  * - `plan`          Read-only: writes and commands are refused until approval.
  * - `allow`         bypassPermissions: nothing asks (containers only).
  *
- * `deny` is the legacy read-only alias. Keeping the policy here (instead of
- * inside `tools.ts`) makes the matrix unit-testable without a terminal.
+ * `deny` is a separate read-only mode, not an alias: it also withholds
+ * `exit_plan_mode`, so a plan turn can escalate and a deny turn cannot. It is
+ * deprecated in favour of `plan` and disappears in 0.6; see
+ * `permissionDeprecation`. Keeping the policy here (instead of inside
+ * `tools.ts`) makes the matrix unit-testable without a terminal.
  */
 import type { PermissionMode } from './types.ts'
 
@@ -92,4 +95,14 @@ export function aliasPermission(value: string): PermissionMode | null {
 /** Human list used in usage errors, so the message cannot drift from the aliases. */
 export function permissionHelp(): string {
   return 'ask(default/manual) | acceptEdits | plan | allow(bypassPermissions) | deny'
+}
+
+/**
+ * One-line hint for a mode that still works but is on its way out, or `null`.
+ *
+ * Pure on purpose: the CLI and the RPC server decide where the line goes
+ * (`stderr`), so the policy stays testable without capturing a stream.
+ */
+export function permissionDeprecation(mode: PermissionMode): string | null {
+  return mode === 'deny' ? 'deny 模式已弃用，将在 0.6 移除；请改用 plan（只读，且可申请退出只读）' : null
 }
