@@ -230,7 +230,9 @@ CLI 工具参数按 argv 传递、不经过 shell；未标记 `readOnly` 的 CLI
 
 ## 架构
 
-- 单向分层架构
+
+
+- **单向分层架构**
 
 | 层次       | 主要模块                                                     | 职责与实现                                                   |
 | ---------- | ------------------------------------------------------------ | ------------------------------------------------------------ |
@@ -241,15 +243,44 @@ CLI 工具参数按 argv 传递、不经过 shell；未标记 `readOnly` 的 CLI
 | 编排入口   | `cli/main.ts`、`cli/context.ts`、`cli/rpc.ts`、`desktop/main.mjs` | 解析启动模式、创建依赖、协调回合和进程生命周期。CLI 与桌面分别有组合根。 |
 | 交互界面   | `tui/`、`desktop/renderer/`、`desktop/preload.cjs`           | TUI 在终端显示和收集输入；桌面渲染进程通过 preload 暴露的有限接口调用主进程，不直接访问 Node 文件系统能力 |
 
+
+
 - **通过统一的回合内核连接模型、工具、会话存储和多种交互界面**。CLI 和桌面端各自负责装配与交互，核心 Agent 运行逻辑只放在 `runtime/`，界面的差异不会渗进内核。
 
 ![调用链：桌面端 / CLI → 组合根 → runTurn → runLoop → 模型与工具](assets/architecture.jpg)
 
 - 只有 `runtime/loop.ts` 一个循环：TUI、print/json、RPC、桌面端都是它的视图，没人实现第二套 Agent。
-- 回合的公共入口是 `runTurn`（`runtime/turn.ts`）：压缩、落盘、失败留痕、边界事件只写一遍，四个入口不再各抄一份。
-- 桥（`src/agent.ts`、`contract.ts`、`events.ts`…）独立于新运行时，`src/legacy.ts` 只做转发，不被改动。
+
+回合的公共入口是 `runTurn`（`runtime/turn.ts`）：压缩、落盘、失败留痕、边界事件只写一遍，四个入口不再各抄一份。
+
+桥（`src/agent.ts`、`contract.ts`、`events.ts`…）独立于新运行时，`src/legacy.ts` 只做转发，不被改动。
 
 
+
+### 前端架构
+
+桌面版的 Renderer 负责聊天界面、设置和运行过程展示；终端版则由 CLI 分发到 TUI、REPL、Print 或 RPC 模式。
+
+![前端架构：Renderer 与终端入口](assets/architecture-frontend.jpg)
+
+### 后端架构
+
+Electron 主进程负责 IPC 路由、窗口和工作区等桌面侧能力，并通过 `SessionPool` 管理 Agent 子进程。桌面会话请求进入 CLI RPC 子进程后，再进入共享运行时。终端路径则从 CLI/TUI 入口直接组装运行上下文，不经过桌面主进程。
+
+`createContext` 是运行时的组装入口，负责准备模型配置、工具运行时和会话存储等依赖。
+
+![后端架构：桌面主进程、RPC 与共享运行时](assets/architecture-backend.jpg)
+
+### 模型与运行 Loop 架构
+
+`runTurn` 和 `runLoop` 分工不同：
+
+- **`runTurn` 管一整轮**：准备历史消息、处理上下文压缩、加入用户输入、收集统计，并保存成功或失败的回合结果。
+- **`runLoop` 管一轮中的多次模型步骤**：把对话历史和可用工具交给模型；收到工具调用后执行工具、回填结果，再次请求模型，直到模型返回最终回答。
+
+模型适配器负责协议转换和流式通信：它将统一消息格式转换为对应厂商的 API 格式，再把流式响应交给运行时处理。工具调用由运行时执行。
+
+![模型与运行 Loop 架构：模型调用、工具执行与回合控制](assets/architecture-model-loop.jpg)
 
 ## 开发与 CI
 
