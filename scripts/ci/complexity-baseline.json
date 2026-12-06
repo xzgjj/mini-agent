@@ -31,7 +31,6 @@
     "src/runtime/permissions.ts#aliasPermission": 14,
     "src/runtime/provider.ts#OpenAIProvider.stream": 18,
     "src/runtime/sse.ts#applyChunk": 27,
-    "src/runtime/store.ts#SessionStore.list": 14,
     "src/runtime/transcript.ts#closeOpenToolCalls": 11,
     "src/runtime/transcript.ts#findTranscriptViolations": 12,
     "src/runtime/transcript.ts#repairTranscript": 11,

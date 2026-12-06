@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { RuntimeError } from './errors.ts'
 import type { CompactionCheckpoint, SessionMeta, SessionRecord, SessionRepository } from './repository.ts'
 import { sessionDirectory } from './spill-local.ts'
-import type { ChatMessage, TodoItem } from './types.ts'
+import type { ChatMessage, MessageContent, TodoItem } from './types.ts'
 import { textOf } from './types.ts'
 import { isTurnStats, type TurnStats } from './turn-stats.ts'
 
@@ -31,6 +31,9 @@ type StoredLine =
   | { type: 'todo'; items: TodoItem[]; at: string }
   | { type: 'turn-error'; turnId: string; code: string; message: string; at: string }
   | (TurnStats & { type: 'turn-stats' })
+
+/** Session ids are file names: eight lowercase hex characters, nothing else. */
+const SESSION_ID = /^[a-f0-9]{8}$/u
 
 /** Append-only JSONL implementation of `SessionRepository`. */
 export class SessionStore implements SessionRepository {
@@ -144,17 +147,17 @@ export class SessionStore implements SessionRepository {
     const lines = raw.split('\n').filter(line => line.trim() !== '')
     const state: LoadState = { header: null, messages: [], turnStats: [], title: '', checkpoint: null, todos: [] }
     for (const line of lines) {
-      let parsed: StoredLine
       try {
-        parsed = JSON.parse(line) as StoredLine
+        applyStoredLine(JSON.parse(line), state)
       } catch {
         continue // torn write: ignore the last partial line
       }
-      applyStoredLine(parsed, state)
     }
     if (state.header === null) throw new RuntimeError('CONFIG', `session ${id} has no header`)
     return {
-      meta: { ...state.header, title: state.title === '' ? deriveTitle(state.messages) : state.title },
+      // The file name is the identity. A header that disagrees (tampered or
+      // copied) must not become the id every later append builds a path from.
+      meta: { ...state.header, id: resolved, title: state.title === '' ? deriveTitle(state.messages) : state.title },
       messages: state.messages,
       checkpoint: state.checkpoint,
       todos: state.todos,
@@ -197,21 +200,16 @@ export class SessionStore implements SessionRepository {
       try {
         const raw = await readFile(join(this.root, name), 'utf8')
         const lines = raw.split('\n').filter(line => line.trim() !== '')
-        let header: HeaderLine | null = null
-        let title = ''
-        const firstMessages: ChatMessage[] = []
+        const state: ListState = { header: null, title: '', first: [] }
+        const fileId = name.slice(0, -'.jsonl'.length)
         for (const line of lines) {
-          let parsed: StoredLine
           try {
-            parsed = JSON.parse(line) as StoredLine
+            applyListRow(JSON.parse(line), fileId, state)
           } catch {
             continue // torn write: ignore the last partial line
           }
-          if (parsed.type === 'header') header = parsed
-          else if (parsed.type === 'title') title = parsed.title
-          else if (parsed.type === 'message' && parsed.message.role === 'user' && firstMessages.length === 0) firstMessages.push(parsed.message)
         }
-        if (header !== null) metas.push({ ...header, title: title === '' ? deriveTitle(firstMessages) : title })
+        if (state.header !== null) metas.push({ ...state.header, title: state.title === '' ? deriveTitle(state.first) : state.title })
       } catch {
         continue
       }
@@ -258,6 +256,9 @@ export class SessionStore implements SessionRepository {
   }
 
   private path(id: string): string {
+    // One choke point for every read and write: a prefix, a tampered header or a
+    // hand-edited log can never turn into a path outside the session directory.
+    if (!SESSION_ID.test(id)) throw new RuntimeError('CONFIG', `invalid session id: ${id}`)
     return join(this.root, `${id}.jsonl`)
   }
 }
@@ -293,14 +294,100 @@ interface LoadState {
   todos: TodoItem[]
 }
 
-/** Fold one valid (or torn) JSONL line into the in-memory session view. */
-function applyStoredLine(parsed: StoredLine, state: LoadState): void {
-  if (parsed.type === 'header') state.header = parsed
-  else if (parsed.type === 'message') state.messages.push(parsed.message)
-  else if (parsed.type === 'title') state.title = parsed.title
-  else if (parsed.type === 'todo' && isTodoList(parsed.items)) state.todos = parsed.items
-  else if (parsed.type === 'turn-stats' && isTurnStats(parsed)) state.turnStats.push({ ...parsed, final: true })
-  else if (parsed.type === 'compact' && isCheckpoint(parsed)) state.checkpoint = toCheckpoint(parsed)
+/** What `list` needs from one log: header, derived title and the first user line. */
+interface ListState {
+  header: HeaderLine | null
+  title: string
+  first: ChatMessage[]
+}
+
+/** Fold one raw line into the list view; the file name always wins over the header. */
+function applyListRow(value: unknown, fileId: string, state: ListState): void {
+  if (value === null || typeof value !== 'object') return
+  const row = value as Record<string, unknown>
+  switch (row['type']) {
+    case 'header':
+      if (isHeader(value)) state.header = { ...value, id: fileId }
+      return
+    case 'title':
+      if (typeof row['title'] === 'string') state.title = row['title']
+      return
+    case 'message':
+      rememberFirstUser(row['message'], state)
+      return
+    default:
+      return
+  }
+}
+
+/** `list` only needs the first user line; later ones are already represented by the title. */
+function rememberFirstUser(message: unknown, state: ListState): void {
+  if (isMessage(message) && message.role === 'user' && state.first.length === 0) state.first.push(message)
+}
+
+/** One handler per stored row type; each touches only the field it owns. */
+type RowHandler = (value: unknown, state: LoadState) => void
+
+const STORED_ROWS: Readonly<Record<string, RowHandler>> = {
+  header: (value, state) => {
+    if (isHeader(value)) state.header = value
+  },
+  message: (value, state) => {
+    const message = (value as { message?: unknown }).message
+    if (isMessage(message)) state.messages.push(message)
+  },
+  title: (value, state) => {
+    const title = (value as { title?: unknown }).title
+    if (typeof title === 'string') state.title = title
+  },
+  todo: (value, state) => {
+    const items = (value as { items?: unknown }).items
+    if (isTodoList(items)) state.todos = items
+  },
+  'turn-stats': (value, state) => {
+    if (isTurnStats(value)) state.turnStats.push({ ...value, final: true })
+  },
+  compact: (value, state) => {
+    if (isCheckpoint(value)) state.checkpoint = toCheckpoint(value)
+  },
+}
+
+/** Fold one valid JSONL line into the in-memory session view; anything else is torn. */
+function applyStoredLine(value: unknown, state: LoadState): void {
+  if (value === null || typeof value !== 'object') return
+  const handler = STORED_ROWS[String((value as { type?: unknown }).type)]
+  handler?.(value, state)
+}
+
+/** A header only needs its identity and timestamp; the rest is optional metadata. */
+function isHeader(value: unknown): value is HeaderLine {
+  if (value === null || typeof value !== 'object') return false
+  const row = value as Partial<HeaderLine>
+  return typeof row.id === 'string' && typeof row.createdAt === 'string'
+}
+
+/** Roles the provider accepts; a row outside this set would poison the next request. */
+const ROLES: readonly string[] = ['system', 'user', 'assistant', 'tool']
+
+/**
+ * Reject a malformed transcript row instead of forwarding it to the provider.
+ *
+ * Only the fields the request cares about are checked: role, the three legal
+ * content shapes (text, blocks, `null` for tool-call turns) and the presence
+ * shape of `toolCalls`/`toolCallId`.
+ */
+function isMessage(value: unknown): value is ChatMessage {
+  if (value === null || typeof value !== 'object') return false
+  const row = value as Partial<ChatMessage>
+  if (typeof row.role !== 'string' || !ROLES.includes(row.role)) return false
+  if (!isMessageContent(row.content)) return false
+  if (row.toolCalls !== undefined && !Array.isArray(row.toolCalls)) return false
+  return row.toolCallId === undefined || typeof row.toolCallId === 'string'
+}
+
+/** Legacy rows are strings; image turns are block arrays; tool-call turns are `null`. */
+function isMessageContent(value: unknown): value is MessageContent {
+  return value === null || typeof value === 'string' || Array.isArray(value)
 }
 
 function toCheckpoint(parsed: CompactionCheckpoint): CompactionCheckpoint {

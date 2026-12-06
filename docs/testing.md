@@ -361,3 +361,4 @@ node --test test/integration/
 | 能力 | 测试文件 | 层级 | 抓什么 |
 | --- | --- | --- | --- |
 | 门闩释放 | `test/integration/rpc-chat.test.ts` | integration | 图片读取失败报 `CONFIG`、同进程下一条 prompt 不被 `BUSY` 拒绝、`shutdown` 不等 30 s 兜底（回归 2026-12-06 的永久 BUSY） |
+| 会话身份与行校验 | `test/unit/runtime-store.test.ts` | unit | 头 id 被改写仍以文件名为身份、`append` 拒绝非八位十六进制、坏 message 行/非对象行丢弃（回归 2026-12-06 的路径逃逸与脏行透传） |

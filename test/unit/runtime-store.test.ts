@@ -157,3 +157,62 @@ test('remove 删除会话日志与会话 spill 目录', async () => {
   await assert.rejects(store.load(meta.id), (error: unknown) => error instanceof RuntimeError && error.code === 'CONFIG')
   await assert.rejects(readFile(join(spillDirectory, 'out.txt'), 'utf8'), /ENOENT/u)
 })
+
+test('头里的 id 被改写不会改变会话身份，写入仍落在原文件', async () => {
+  const store = new SessionStore(root)
+  const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
+  await store.append(meta.id, [{ role: 'user', content: '改写前' }])
+  const file = join(root, `${meta.id}.jsonl`)
+  const raw = await readFile(file, 'utf8')
+  await writeFile(file, raw.replace(`"id":"${meta.id}"`, '"id":"../../escape"'), 'utf8')
+
+  const session = await store.load(meta.id)
+  assert.equal(session.meta.id, meta.id)
+  await store.append(session.meta.id, [{ role: 'assistant', content: '改写后' }])
+
+  const rows = await readFile(file, 'utf8')
+  assert.match(rows, /改写后/u)
+  // 旧实现的 join(root, '../../escape.jsonl') 会在这里落地；现在必须两个候选位置都没有文件。
+  for (const candidate of ['escape.jsonl', join('..', '..', 'escape.jsonl')]) {
+    await assert.rejects(readFile(join(root, candidate), 'utf8'), /ENOENT/u)
+  }
+})
+
+test('append 只接受 8 位十六进制 id，别的直接 CONFIG', async () => {
+  const store = new SessionStore(root)
+  for (const id of ['../../etc/passwd', 'abcdef', `${'a'.repeat(9)}`, 'ZZZZZZZZ']) {
+    await assert.rejects(store.append(id, [{ role: 'user', content: 'x' }]), (error: unknown) => error instanceof RuntimeError && error.code === 'CONFIG')
+  }
+})
+
+test('list 的 id 取文件名，头里的 id 不参与', async () => {
+  const store = new SessionStore(root)
+  const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
+  const file = join(root, `${meta.id}.jsonl`)
+  const raw = await readFile(file, 'utf8')
+  await writeFile(file, raw.replace(`"id":"${meta.id}"`, '"id":"deadbeef"'), 'utf8')
+  const rows = await store.list()
+  assert.equal(rows.filter(row => row.id === meta.id).length, 1)
+  assert.equal(rows.some(row => row.id === 'deadbeef'), false)
+})
+
+test('坏 message 行被丢弃，好行照常加载，非法 JSON 与非对象不抛', async () => {
+  const store = new SessionStore(root)
+  const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
+  await store.append(meta.id, [{ role: 'user', content: '正常一行' }])
+  const file = join(root, `${meta.id}.jsonl`)
+  const broken = [
+    '{"type":"message","message":{"role":"wizard","content":"x"}}',
+    '{"type":"message","message":"not an object"}',
+    '{"type":"message","message":{"role":"assistant","content":{"nested":true}}}',
+    'null',
+    '{"type":"title","title":42}',
+    '{"type":"message","message":{"role":"tool","content":"ok","toolCallId":"c1"}}',
+  ].join('\n')
+  await writeFile(file, `${await readFile(file, 'utf8')}${broken}\n`, 'utf8')
+
+  const session = await store.load(meta.id)
+  assert.deepEqual(session.messages.map(message => message.role), ['user', 'tool'])
+  assert.equal(session.messages[1]?.toolCallId, 'c1')
+  assert.equal(session.meta.title, '正常一行')
+})
