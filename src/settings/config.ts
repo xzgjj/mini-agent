@@ -239,23 +239,23 @@ export async function loadConfig(overrides: {
 } = {}): Promise<ResolvedConfig> {
   const file = await readFileConfig()
   const providers = mergeProviders(file.providers)
-  const requested = overrides.provider ?? file.model?.provider ?? process.env['DSH_MIN_PROVIDER'] ?? PINNED_PROVIDER
+  const requested = pickDefined(overrides.provider, file.model?.provider, process.env['DSH_MIN_PROVIDER'], PINNED_PROVIDER) ?? PINNED_PROVIDER
   // 被移除的提供商会留在目录里（可再添加），但当前选择必须回落到置顶的默认厂商。
   const provider = providers[requested]?.disabled === true ? PINNED_PROVIDER : requested
   const preset = providers[provider]
-  const model = overrides.model ?? file.model?.model ?? process.env['DSH_MIN_MODEL'] ?? preset?.defaultModel
-  const baseUrl = overrides.baseUrl ?? file.model?.baseUrl ?? process.env['DSH_MIN_BASE_URL'] ?? preset?.baseURL
+  const model = pickDefined(overrides.model, file.model?.model, process.env['DSH_MIN_MODEL'], preset?.defaultModel)
+  const baseUrl = pickDefined(overrides.baseUrl, file.model?.baseUrl, process.env['DSH_MIN_BASE_URL'], preset?.baseURL)
   if (model === undefined) throw new RuntimeError('CONFIG', `unknown provider "${provider}": pass --model or set model in config`)
   if (baseUrl === undefined) throw new RuntimeError('CONFIG', `unknown provider "${provider}": pass --base-url`)
   const permission = normalizePermission(
-    overrides.permission ?? file.permission ?? process.env['DSH_MIN_PERMISSION'],
+    pickDefined(overrides.permission, file.permission, process.env['DSH_MIN_PERMISSION']),
   )
-  const contextRaw = overrides.contextWindow ?? numberFromEnv('DSH_MIN_CONTEXT_WINDOW') ?? file.contextWindow ?? DEFAULT_CONTEXT_WINDOW
+  const contextRaw = pickDefined(overrides.contextWindow, numberFromEnv('DSH_MIN_CONTEXT_WINDOW'), file.contextWindow, DEFAULT_CONTEXT_WINDOW)
   const contextWindowLimit = validPositive(contextRaw, DEFAULT_CONTEXT_WINDOW, 8_000)
-  const maxRaw = overrides.maxTokens ?? numberFromEnv('DSH_MIN_MAX_TOKENS') ?? file.maxTokens ?? DEFAULT_MAX_TOKENS
+  const maxRaw = pickDefined(overrides.maxTokens, numberFromEnv('DSH_MIN_MAX_TOKENS'), file.maxTokens, DEFAULT_MAX_TOKENS)
   const maxTokensLimit = validPositive(maxRaw, DEFAULT_MAX_TOKENS, 256)
   const reasoningEffort = normalizeReasoning(
-    overrides.reasoningEffort ?? file.reasoningEffort ?? process.env['DSH_MIN_REASONING'],
+    pickDefined(overrides.reasoningEffort, file.reasoningEffort, process.env['DSH_MIN_REASONING']),
     provider,
   )
   const declared = normalizeModalities(file.model?.inputModalities)
@@ -286,11 +286,27 @@ export async function loadConfig(overrides: {
   }
 }
 
-function numberFromEnv(name: string): number | null {
+/**
+ * First value that is actually defined, in precedence order.
+ *
+ * The settings chain (flag → config.json → environment → default) is a chain of
+ * `??`; spelling it once keeps `loadConfig` readable and its branch count low.
+ */
+function pickDefined<T>(...values: readonly [...(T | undefined)[], T]): T
+function pickDefined<T>(...values: readonly (T | undefined)[]): T | undefined
+function pickDefined<T>(...values: readonly (T | undefined)[]): T | undefined {
+  for (const value of values) {
+    if (value !== undefined) return value
+  }
+  return undefined
+}
+
+/** `DSH_MIN_*` numeric overrides; absent or unparsable both mean "not set". */
+function numberFromEnv(name: string): number | undefined {
   const raw = process.env[name]
-  if (raw === undefined || raw.trim() === '') return null
+  if (raw === undefined || raw.trim() === '') return undefined
   const value = Number(raw)
-  return Number.isFinite(value) ? value : null
+  return Number.isFinite(value) ? value : undefined
 }
 
 /** Guard config values once; invalid input falls back instead of shipping nonsense. */

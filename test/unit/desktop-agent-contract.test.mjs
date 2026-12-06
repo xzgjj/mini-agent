@@ -39,11 +39,13 @@ describe('Agent IPC 参数边界', () => {
     assert.throws(() => assertPermissionMode(undefined), /invalid permission/)
   })
 
-  it('prompt 非空且有上限', () => {
+  it('prompt 非空且有上限（1M 字符）', () => {
     assert.equal(assertPrompt('hi'), 'hi')
     assert.throws(() => assertPrompt('   '), /non-empty/)
     assert.throws(() => assertPrompt(42), /non-empty/)
-    assert.throws(() => assertPrompt('x'.repeat(20_001)), /too long/)
+    // 20 k 曾是错误上限，普通长提示词被拒；现在只拦真正超预算的输入。
+    assert.equal(assertPrompt('x'.repeat(20_001)).length, 20_001)
+    assert.throws(() => assertPrompt('x'.repeat(1_000_001)), /too long/)
   })
 
   it('模型必须是 provider/model', () => {

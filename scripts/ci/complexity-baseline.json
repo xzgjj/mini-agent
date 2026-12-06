@@ -38,7 +38,6 @@
     "src/session.ts#isMissingSession": 13,
     "src/settings/balance.ts#queryProviderBalance": 11,
     "src/settings/catalog.ts#customProvider": 12,
-    "src/settings/config.ts#loadConfig": 25,
     "src/tui/app.ts#TuiApp.apply": 34,
     "src/tui/app.ts#TuiApp.command": 16,
     "src/tui/keys.ts#decodeKeys": 32,
