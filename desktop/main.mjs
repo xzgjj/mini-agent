@@ -17,6 +17,7 @@ import { CHANNELS, SESSION_ID, assertApproval, assertAttachmentPath, assertAttac
 import { acceptFiles, readAttachmentText } from './lib/attachments.mjs'
 import { completeFiles } from './lib/file-complete.mjs'
 import { AgentClient } from './lib/agent-client.mjs'
+import { preflightRuntime } from './lib/agent-diagnostics.mjs'
 import { CliBridge } from './lib/cli-bridge.mjs'
 import { contextMenuTemplate } from './lib/context-menu.mjs'
 import { authorizeDirectory } from './lib/paths.mjs'
@@ -784,7 +785,15 @@ function handle(channel, fn) {
   })
 }
 
+/**
+ * Build one client, but only after proving the child can even be launched.
+ *
+ * A stripped install used to surface as "agent exited with code 1" on the first
+ * message; naming the missing file turns that into a two-second fix.
+ */
 function newAgentClient(cwd) {
+  const check = preflightRuntime({ nodePath: nodeBinary(), binPath: binPath(), exists: existsSync })
+  if (!check.ok) throw new Error(`运行时缺失：${check.missing.join('；')}。安装包可能不完整，请重新安装或改用便携版。`)
   const client = new AgentClient({
     nodePath: nodeBinary(),
     binPath: binPath(),

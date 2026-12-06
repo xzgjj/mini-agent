@@ -9,6 +9,8 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
+import { describeExit, tailAppend } from './agent-diagnostics.mjs'
+
 export class AgentClient {
   #child = null
   #reader = null
@@ -18,6 +20,7 @@ export class AgentClient {
   #nextId = 1
   #closed = false
   #spawn
+  #stderrTail = ''
 
   constructor({ nodePath, binPath, cwd, env, spawn: spawnImpl = spawn }) {
     this.nodePath = nodePath
@@ -29,6 +32,11 @@ export class AgentClient {
 
   get running() {
     return this.#child !== null && !this.#closed
+  }
+
+  /** Last stderr the child produced; empty until it says something. */
+  get stderrTail() {
+    return this.#stderrTail
   }
 
   onEvent(listener) {
@@ -45,6 +53,7 @@ export class AgentClient {
   async start({ session = null, permission = 'ask', newSession = false } = {}) {
     this.close()
     this.#closed = false
+    this.#stderrTail = ''
     const child = this.#spawn(this.nodePath, [this.binPath, '--mode', 'rpc', '--cwd', this.cwd], {
       cwd: this.cwd,
       env: this.env,
@@ -55,8 +64,11 @@ export class AgentClient {
     const reader = createInterface({ input: child.stdout, crlfDelay: Infinity })
     this.#reader = reader
     reader.on('line', line => this.#receive(line))
-    child.stderr.on('data', chunk => process.stderr.write(`[agent] ${String(chunk)}`))
-    child.on('exit', code => this.#handleExit(code, child))
+    child.stderr.on('data', chunk => {
+      this.#stderrTail = tailAppend(this.#stderrTail, chunk)
+      process.stderr.write(`[agent] ${String(chunk)}`)
+    })
+    child.on('exit', (code, signal) => this.#handleExit(code, signal, child))
     child.on('error', error => this.#failAll(error))
     return await this.request('initialize', {
       session,
@@ -130,14 +142,19 @@ export class AgentClient {
     else entry.resolve(frame.result)
   }
 
-  #handleExit(code, child) {
+  #handleExit(code, signal, child) {
     // A restarted client may already own a new child; late exits from the
     // replaced process must not tear down the new one or emit a stale event.
     if (this.#child !== child) return
     const intentional = this.#closed
     this.#closed = true
     this.#child = null
-    this.#failAll(new Error(`agent exited with code ${String(code)}`))
+    // The GUI has no stderr, so the failing line travels inside the error: a
+    // bare exit code sent users looking for the wrong cause.
+    const failure = new Error(describeExit({ code, signal, stderr: this.#stderrTail }))
+    failure.exitCode = code
+    failure.stderr = this.#stderrTail
+    this.#failAll(failure)
     if (intentional) return
     for (const listener of this.#exitListeners) {
       try { listener(code) } catch (error) { process.stderr.write(`[agent] exit listener failed: ${String(error)}\n`) }
