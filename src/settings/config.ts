@@ -250,9 +250,19 @@ export async function loadConfig(overrides: {
   const permission = normalizePermission(
     overrides.permission ?? file.permission ?? process.env['DSH_MIN_PERMISSION'],
   )
-  const contextRaw = overrides.contextWindow ?? numberFromEnv('DSH_MIN_CONTEXT_WINDOW') ?? file.contextWindow ?? DEFAULT_CONTEXT_WINDOW
+  const contextRaw = firstDefined(
+    DEFAULT_CONTEXT_WINDOW,
+    overrides.contextWindow,
+    numberFromEnv('DSH_MIN_CONTEXT_WINDOW'),
+    file.contextWindow,
+  )
   const contextWindowLimit = validPositive(contextRaw, DEFAULT_CONTEXT_WINDOW, 8_000)
-  const maxRaw = overrides.maxTokens ?? numberFromEnv('DSH_MIN_MAX_TOKENS') ?? file.maxTokens ?? DEFAULT_MAX_TOKENS
+  const maxRaw = firstDefined(
+    DEFAULT_MAX_TOKENS,
+    overrides.maxTokens,
+    numberFromEnv('DSH_MIN_MAX_TOKENS'),
+    file.maxTokens,
+  )
   const maxTokensLimit = validPositive(maxRaw, DEFAULT_MAX_TOKENS, 256)
   const reasoningEffort = normalizeReasoning(
     overrides.reasoningEffort ?? file.reasoningEffort ?? process.env['DSH_MIN_REASONING'],
@@ -284,6 +294,14 @@ export async function loadConfig(overrides: {
     mcpServers: parseMcpServers(file.mcpServers),
     cliTools: parseCliTools(file.cliTools),
   }
+}
+
+/** Source precedence helper: first present value wins, empty layers fall through. */
+function firstDefined<T>(fallback: T, ...candidates: Array<T | null | undefined>): T {
+  for (const value of candidates) {
+    if (value !== undefined && value !== null) return value
+  }
+  return fallback
 }
 
 function numberFromEnv(name: string): number | null {
