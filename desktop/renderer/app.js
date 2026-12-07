@@ -24,6 +24,8 @@ const AttachmentModel = window.AttachmentModel
 const AttachmentUI = window.AttachmentUI
 const StatsModel = window.StatsModel
 const StatsPillsUI = window.StatsPillsUI
+const TurnTail = window.TurnTail
+const TurnTailUI = window.TurnTailUI
 const TrajectoryModel = window.TrajectoryModel
 const TrajectoryUI = window.TrajectoryUI
 const $ = id => document.getElementById(id)
@@ -438,6 +440,11 @@ function resetChatUnits() {
   timelineCache.units = []
 }
 
+/** 统计是另一条事件流：消息引用没变时也要把已显示回合的尾部补全。 */
+function refreshTurnTails() {
+  for (const entry of chatUnits.values()) entry.refresh?.()
+}
+
 function emptyChat() {
   const empty = document.createElement('div')
   empty.className = 'chat-empty'
@@ -495,18 +502,30 @@ function answerUnit() {
   caret.className = 'caret'
   caret.textContent = '▍'
   const view = MiniMarkdown.create(text, { write: copyText })
-  node.append(text)
+  const tail = TurnTailUI.create({ write: copyText })
+  node.append(text, tail.element)
+  let current = null
   return {
     node,
     update(unit) {
+      current = unit
       const source = unit.message.text ?? ''
       // 复制要拿到原始 Markdown（含围栏与星号），渲染结果只给人看。
       text.mdSource = source
       view.update(source, { streaming: unit.message.streaming === true })
       if (unit.message.streaming === true) (text.lastElementChild ?? text).append(caret)
       else caret.remove()
+      tail.update(TurnTail.view(unit.message, state.turns, unit.turn, Date.now()))
     },
-    destroy: () => view.destroy()
+    /** 轨迹统计后到：消息没变，但步数/用量/时间可以补全。 */
+    refresh() {
+      if (current === null) return
+      tail.update(TurnTail.view(current.message, state.turns, current.turn, Date.now()))
+    },
+    destroy: () => {
+      view.destroy()
+      tail.destroy()
+    }
   }
 }
 
@@ -1177,6 +1196,7 @@ async function refreshTrace() {
     renderCheckpoint()
     renderTrajectory()
     renderStats()
+    refreshTurnTails()
   } catch (error) {
     table.textContent = `轨迹读取失败：${errorText(error)}`
   }
@@ -2080,7 +2100,7 @@ function updateTheme() {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  const missing = ['ChatState', 'WorkspaceState', 'TurnRail', 'TurnRailUI', 'ComposerModel', 'SettingsNav', 'BalanceModel']
+  const missing = ['ChatState', 'WorkspaceState', 'TurnRail', 'TurnRailUI', 'ComposerModel', 'SettingsNav', 'BalanceModel', 'TurnTail', 'TurnTailUI']
     .filter(name => window[name] === undefined)
   if (missing.length > 0) {
     toast(`renderer 模块缺失：${missing.join('、')}，无法启动`, true)

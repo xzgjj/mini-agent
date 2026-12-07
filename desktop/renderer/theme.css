@@ -552,6 +552,46 @@ button { cursor: pointer; }
 .caret { display: inline-block; width: 1px; color: var(--accent-ink); animation: caret 1s steps(2) infinite; }
 @keyframes caret { 50% { opacity: 0; } }
 
+/* 回合输出尾部（DSH TurnTail/MessageIconActions 的裁剪版）：
+   状态与读数弱化，复制是唯一动作；没有反馈/分支后端就不放死按钮。 */
+.turn-tail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  color: var(--muted-2);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.turn-tail[hidden] { display: none; }
+.turn-tail-state { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.turn-tail-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); flex: none; }
+.turn-tail[data-status="error"] .turn-tail-dot { background: var(--danger); }
+.turn-tail[data-status="canceled"] .turn-tail-dot { background: var(--muted-2); }
+.turn-tail-spacer { flex: 1; }
+.turn-tail-meta, .turn-tail-clock { font-variant-numeric: tabular-nums; }
+.turn-tail-meta[hidden], .turn-tail-clock[hidden] { display: none; }
+.turn-tail-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -3px -4px -3px 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted-2);
+}
+.turn-tail-copy[hidden] { display: none; }
+.turn-tail-copy:hover { background: var(--accent); color: var(--ink); }
+.turn-tail-copy.is-copied { color: var(--success); }
+.turn-tail-copy svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
 .system-row { align-self: center; color: var(--muted-2); font-size: 11px; text-align: center; padding: 2px 10px; }
 .system-row.is-danger { color: var(--danger); }
 

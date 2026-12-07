@@ -24,6 +24,8 @@
     "desktop/renderer/attachment-ui.cjs",
     "desktop/renderer/stats-model.cjs",
     "desktop/renderer/stats-pills-ui.cjs",
+    "desktop/renderer/turn-tail.cjs",
+    "desktop/renderer/turn-tail-ui.cjs",
     "desktop/renderer/trajectory-model.cjs",
     "desktop/renderer/trajectory-ui.cjs",
     "desktop/renderer/markdown.cjs",
