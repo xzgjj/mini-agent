@@ -108,6 +108,7 @@ describe('转写编排', () => {
     let seen = ''
     const transcriber = new VoiceTranscriber({
       tmpRoot: root,
+      platform: 'win32',
       execFile: (_file, _args, _options, callback) => {
         seen = _options.env.MINI_AGENT_ASR_WAV
         callback(null, '你好世界', '')
@@ -128,6 +129,7 @@ describe('转写编排', () => {
   it('识别进程失败仍会清理临时目录', async () => {
     const transcriber = new VoiceTranscriber({
       tmpRoot: root,
+      platform: 'win32',
       execFile: (_file, _args, _options, callback) => callback(new Error('boom'), '', 'boom')
     })
     await assert.rejects(transcriber.transcribe(wavBase64()), error => error.code === 'VOICE_FAILED')
