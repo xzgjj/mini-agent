@@ -425,6 +425,7 @@ node --test test/integration/
 | 更新状态机 | 同上 | unit | 新版本 available、同版本/404 current、6 小时缓存、force、并发单请求、失败 error 且不写缓存 |
 | 更新缓存清理 | 同上 | unit | 坏缓存丢弃并重写合法缓存、超过 1 小时的 `update-check*.tmp` 删除、新临时文件保留 |
 | 更新按钮视图 | 同上 | unit | 只有 available 且 https 才显示，其他状态全部隐藏 |
+| 通用页手动检查 | 同上、`test/e2e/desktop-smoke.test.mjs` | unit+e2e | 未检查/检查中/已最新/有更新/失败五种文案与动作；force 绕过缓存；按钮在 general 页真实存在 |
 | release 收尾 | `test/unit/desktop-clean-dist.test.mjs` | unit | `release/` 只留两个 exe，`latest.yml`、blockmap、解包目录一并清掉 |
 
 ## P32 点击式语音输入（2026-12，0.5.0 终端版本）
@@ -433,7 +434,8 @@ node --test test/integration/
 | --- | --- | --- | --- |
 | WAV 编码 | `test/unit/desktop-voice.test.mjs` | unit | 44 字节头、16k/单声道/PCM16、降采样保幅度、草稿拼接、`mm:ss` |
 | WAV 校验 | 同上 | unit | 拒绝空负载/非 RIFF/非 16k/立体声/超 8MB/超 31 秒；SAPI 在 `fmt` 后附 2 字节 `cbSize` 仍能定位 `data`（回归：真实 WAV 报「录音为空」） |
-| 错误码 | 同上 | unit | `VOICE_UNAVAILABLE/VOICE_EMPTY/VOICE_FAILED` 闭集，缺 PowerShell、退出码 3、空输出、进程失败各自命中 |
+| 错误码 | 同上 | unit | `VOICE_UNAVAILABLE/VOICE_EMPTY/VOICE_FAILED` 闭集，缺 PowerShell、退出码 3、空输出、进程失败各自命中；空结果文案必须是「没有识别到语音」 |
+| 静音 | `desktop/renderer/voice-input.cjs` | unit+e2e | 录音 RMS 低于 0.001 或不足 0.2 秒直接提示「没有识别到语音」，不调用识别 |
 | 临时文件 | 同上 | unit | 每次 `mkdtemp` 独立目录，成功/失败都删；非 Windows 直接拒绝 |
 | 点击录音 | `test/e2e/desktop-smoke.test.mjs` | e2e | 按钮在输入卡内、初始不录音、点击才开、停止后文字落进草稿（Chromium 假麦克风 + 16k TTS WAV + 真实 SAPI 听写） |
 | 打包版 | `test/e2e/desktop-packaged.test.mjs`、`release` 冒烟 | packaged e2e | 重编译 exe 内语音入口、输入区布局、更新按钮与首屏都可用 |

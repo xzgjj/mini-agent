@@ -307,6 +307,10 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.match(settings.current, /deepseek\//u)
       assert.match(settings.context, /\d+(\.\d)?M · 输出 \d+K/u)
       assert.equal(settings.webSearch, 'deepseek-official')
+      const update = result.ui.settingsUpdate
+      assert.ok(update.status.length > 0, '通用页应有更新状态')
+      assert.match(update.action, /^(check|open)$/u)
+      assert.ok(update.label.length > 0, '通用页应有更新按钮文案')
       assert.equal(settings.webFetch, 'http')
       assert.match(settings.webHint, /搜索/u)
       assert.equal(settings.dialog.visible, true)

@@ -139,6 +139,8 @@ describe('打包版复制入口', { skip: !READY && '需先打包并设置 DESKT
       assert.ok(result.ui.voice.text.trim() !== '', '识别文字应落进草稿')
       assert.ok(result.ui.composer.text >= 82 && result.ui.composer.text <= 84, JSON.stringify(result.ui.composer))
       assert.ok(result.ui.composer.bottom <= 44, JSON.stringify(result.ui.composer))
+      assert.ok(result.ui.settingsUpdate.status.length > 0, '通用页应显示更新状态')
+      assert.match(result.ui.settingsUpdate.action, /^(check|open)$/u)
       assert.equal(result.ui.error, '')
     } finally {
       server.close()

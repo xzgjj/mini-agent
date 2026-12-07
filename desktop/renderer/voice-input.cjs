@@ -13,8 +13,15 @@
 
   const FRAME = 4096
 
-  function messageOf(error) {
-    if (error === null || error === undefined) return '语音识别失败'
+  /** 静音检测：全零或只有底噪时不把音频送去识别，直接给可读反馈。 */
+  function rmsOf(samples) {
+    if (samples.length === 0) return 0
+    let sum = 0
+    for (let index = 0; index < samples.length; index += 1) sum += samples[index] * samples[index]
+    return Math.sqrt(sum / samples.length)
+  }
+
+  function messageOf(error) {    if (error === null || error === undefined) return '语音识别失败'
     if (typeof error === 'string') return error
     if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
       return '没有麦克风权限，请在系统设置里允许后重试'
@@ -141,8 +148,8 @@
       release()
       phase = 'transcribing'
       emit()
-      if (samples.length < rate * 0.2) {
-        fail('按住说话的时间太短，请再说一次', id)
+      if (samples.length < rate * 0.2 || rmsOf(samples) < 0.001) {
+        fail('没有识别到语音，请再说一次', id)
         return
       }
       try {
@@ -150,7 +157,7 @@
         const result = await transcribe(VoiceWav.base64(wav))
         if (id !== runId) return
         const text = String(result?.text ?? '').trim()
-        if (text === '') throw new Error('没有识别到语音，请靠近麦克风再说一次')
+        if (text === '') throw new Error('没有识别到语音，请再说一次')
         onTranscript(text)
         finish()
       } catch (error) {

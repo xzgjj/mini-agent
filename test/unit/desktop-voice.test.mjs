@@ -96,8 +96,8 @@ describe('主进程 WAV 校验', () => {
 
   it('退出码与缺 PowerShell 映射成闭集错误码', () => {
     assert.equal(parseRecognizerResult({ code: 0, stdout: ' 你好 ', stderr: '' }), '你好')
-    assert.throws(() => parseRecognizerResult({ code: 3, stdout: '', stderr: '' }), error => error.code === 'VOICE_EMPTY')
-    assert.throws(() => parseRecognizerResult({ code: 0, stdout: '', stderr: '' }), error => error.code === 'VOICE_EMPTY')
+    assert.throws(() => parseRecognizerResult({ code: 3, stdout: '', stderr: '' }), error => error.code === 'VOICE_EMPTY' && /没有识别到语音/u.test(error.message))
+    assert.throws(() => parseRecognizerResult({ code: 0, stdout: '', stderr: '' }), error => error.code === 'VOICE_EMPTY' && /没有识别到语音/u.test(error.message))
     assert.throws(() => parseRecognizerResult({ code: 1, stdout: '', stderr: 'no recognizer' }), error => error.code === 'VOICE_FAILED')
     assert.throws(() => parseRecognizerResult({ missing: true, code: 0, stdout: '', stderr: '' }), error => error.code === 'VOICE_UNAVAILABLE')
   })

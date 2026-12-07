@@ -24,7 +24,9 @@ $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine
 $engine.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
 $engine.SetInputToWaveFile($env:MINI_AGENT_ASR_WAV)
 $result = $engine.Recognize()
-if ($null -ne $result) { [Console]::Out.Write($result.Text) } else { exit 3 }
+if ($null -eq $result) { exit 3 }
+if ([string]::IsNullOrWhiteSpace($result.Text)) { exit 3 }
+[Console]::Out.Write($result.Text)
 $engine.Dispose()
 `
 const ENCODED = Buffer.from(SCRIPT, 'utf16le').toString('base64')
@@ -123,7 +125,7 @@ export function parseRecognizerResult(result) {
   }
   const text = normalizeTranscript(result.stdout)
   if (result.code === 3 || text === '') {
-    throw new VoiceError('VOICE_EMPTY', '没有识别到语音，请靠近麦克风再说一次')
+    throw new VoiceError('VOICE_EMPTY', '没有识别到语音，请再说一次')
   }
   return text
 }
