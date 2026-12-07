@@ -139,7 +139,7 @@ describe('打包版复制入口', { skip: !READY && '需先打包并设置 DESKT
       assert.equal(result.ui.speech.status, 'ready', JSON.stringify(result.ui.speech))
       assert.equal(result.ui.speech.enabled, true, JSON.stringify(result.ui.speech))
       assert.match(result.ui.speech.modelDir, /sensevoice/u)
-      assert.match(result.ui.voice.text, /检查今天/u, `SenseVoice 应识别出中文：${result.ui.voice.text}`)
+      assert.match(result.ui.voice.text, /日程安排/u, `SenseVoice 应识别出完整中文：${result.ui.voice.text}`)
       assert.ok(result.ui.composer.text >= 82 && result.ui.composer.text <= 84, JSON.stringify(result.ui.composer))
       assert.ok(result.ui.composer.bottom <= 44, JSON.stringify(result.ui.composer))
       assert.ok(result.ui.settingsUpdate.status.length > 0, '通用页应显示更新状态')

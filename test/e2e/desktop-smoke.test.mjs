@@ -427,7 +427,7 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.equal(result.ui.voice.stripHidden, true)
       assert.equal(result.ui.speech.status, 'ready', 'SenseVoice 插件应已就绪')
       assert.equal(result.ui.speech.enabled, true, '模型存在时默认启用')
-      assert.match(result.ui.voice.text, /检查今天/u, 'SenseVoice 应识别出中文内容')
+      assert.match(result.ui.voice.text, /日程安排/u, 'SenseVoice 应识别出完整中文内容')
     } finally {
       await rm(home, { recursive: true, force: true })
       await rm(wav, { force: true })

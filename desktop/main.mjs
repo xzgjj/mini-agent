@@ -285,7 +285,7 @@ async function smokeVoice() {
     await delay(100)
   }
   await win.webContents.executeJavaScript(`document.getElementById('voice-input').click()`)
-  await delay(2600)
+  await delay(4200)
   await win.webContents.executeJavaScript(`document.getElementById('voice-stop').click()`)
   let text = ''
   for (let index = 0; index < 80; index += 1) {
