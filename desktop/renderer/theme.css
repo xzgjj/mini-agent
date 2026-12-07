@@ -470,7 +470,9 @@ button { cursor: pointer; }
 .chat-pane {
   height: 100%;
   display: grid;
-  grid-template-rows: 38px minmax(0, 1fr) auto minmax(50px, auto);
+  /* 只有标题、对话区、输入卡三行；目标条/审批条出现时走隐式 auto 行。
+     旧版第四行 minmax(50px, auto) 在两者都隐藏时仍占 50px，把输入卡顶高。 */
+  grid-template-rows: 38px minmax(0, 1fr) auto;
   background: var(--terminal-bg);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -583,7 +585,8 @@ button { cursor: pointer; }
    and the action row lives inside the card, so Send/Stop never floats alone. */
 .composer {
   display: block;
-  padding: 10px 18px 14px;
+  /* 贴住底边：上方只留 6px，下方与状态行之间也只留 6px。 */
+  padding: 6px 18px 6px;
   border-top: 1px solid var(--line);
   background: var(--panel-solid);
 }
@@ -620,8 +623,9 @@ button { cursor: pointer; }
 
 .composer textarea {
   width: 100%;
-  min-height: 104px;
-  max-height: 260px;
+  /* 与 composer-model.cjs 的 MIN_HEIGHT / MAX_HEIGHT 同值：104/260 的 80%。 */
+  min-height: 83px;
+  max-height: 208px;
   resize: none;
   padding: 2px 4px;
   border: 0;
