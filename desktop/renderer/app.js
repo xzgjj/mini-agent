@@ -24,6 +24,7 @@ const AttachmentModel = window.AttachmentModel
 const AttachmentUI = window.AttachmentUI
 const StatsModel = window.StatsModel
 const StatsPillsUI = window.StatsPillsUI
+const UpdateModel = window.UpdateModel
 const TurnTail = window.TurnTail
 const TurnTailUI = window.TurnTailUI
 const TrajectoryModel = window.TrajectoryModel
@@ -122,6 +123,7 @@ function boot() {
   window.CopyUI.mount({ log: $('chat-log'), write: copyText })
   bindChrome()
   bindComposer()
+  bindUpdate()
   mountAttachments()
   bindSettings()
   api.agent.onEvent(onAgentEvent)
@@ -180,6 +182,7 @@ async function start() {
   await refreshWorkspaces()
   await Promise.all([refreshSessions(), refreshSettings()])
   await startAgent({ newSession: true })
+  void refreshUpdate()
 }
 
 async function startAgent({ session = null, newSession = false, restart = false } = {}) {
@@ -1756,6 +1759,43 @@ async function applyPermission(mode) {
   }
 }
 
+function bindUpdate() {
+  const button = $('rail-update')
+  if (button === null) return
+  button.addEventListener('click', () => { void openUpdatePage() })
+}
+
+/** 后台检查：失败/无 release 都保持隐藏，不打断当前对话。 */
+async function refreshUpdate() {
+  if (typeof api.app.update !== 'function') return
+  try {
+    renderUpdate(await api.app.update())
+  } catch {
+    renderUpdate(null)
+  }
+}
+
+function renderUpdate(state) {
+  const button = $('rail-update')
+  const label = $('rail-update-label')
+  if (button === null || label === null) return
+  const view = UpdateModel.view(state)
+  button.hidden = !view.visible
+  if (!view.visible) return
+  label.textContent = view.label
+  button.title = view.tooltip
+  button.setAttribute('aria-label', view.tooltip)
+}
+
+async function openUpdatePage() {
+  try {
+    const result = await api.app.openUpdate()
+    if (result?.ok !== true) toast('打开发布页失败，请稍后重试', true)
+  } catch (error) {
+    toast(`打开发布页失败：${errorText(error)}`, true)
+  }
+}
+
 function bindChrome() {
   // 记录用户的阅读位置：只有停在底部时才让新内容继续贴底。
   $('chat-log').addEventListener('scroll', () => {
@@ -2100,7 +2140,7 @@ function updateTheme() {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  const missing = ['ChatState', 'WorkspaceState', 'TurnRail', 'TurnRailUI', 'ComposerModel', 'SettingsNav', 'BalanceModel', 'TurnTail', 'TurnTailUI']
+  const missing = ['ChatState', 'WorkspaceState', 'TurnRail', 'TurnRailUI', 'ComposerModel', 'SettingsNav', 'BalanceModel', 'TurnTail', 'TurnTailUI', 'UpdateModel']
     .filter(name => window[name] === undefined)
   if (missing.length > 0) {
     toast(`renderer 模块缺失：${missing.join('、')}，无法启动`, true)

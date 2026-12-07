@@ -26,6 +26,7 @@
     "desktop/renderer/stats-pills-ui.cjs",
     "desktop/renderer/turn-tail.cjs",
     "desktop/renderer/turn-tail-ui.cjs",
+    "desktop/renderer/update-model.cjs",
     "desktop/renderer/trajectory-model.cjs",
     "desktop/renderer/trajectory-ui.cjs",
     "desktop/renderer/markdown.cjs",

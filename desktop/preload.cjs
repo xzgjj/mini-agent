@@ -52,6 +52,8 @@ const CHANNELS = Object.freeze({
   appTheme: 'desktop:app:theme',
   appTrace: 'desktop:app:trace',
   appQuit: 'desktop:app:quit',
+  appUpdate: 'desktop:app:update',
+  appUpdateOpen: 'desktop:app:update:open',
   windowMinimize: 'desktop:window:minimize',
   windowToggle: 'desktop:window:toggle',
   windowClose: 'desktop:window:close'
@@ -96,6 +98,9 @@ contextBridge.exposeInMainWorld('miniAgent', {
   },
   app: {
     state: () => ipcRenderer.invoke(CHANNELS.appState),
+    /** 更新检查只回展示状态；URL 由主进程持有，renderer 不能指定。 */
+    update: () => ipcRenderer.invoke(CHANNELS.appUpdate),
+    openUpdate: () => ipcRenderer.invoke(CHANNELS.appUpdateOpen),
     settings: () => ipcRenderer.invoke(CHANNELS.appSettings),
     setSettings: patch => ipcRenderer.invoke(CHANNELS.appSettingsSet, patch),
     sessions: () => ipcRenderer.invoke(CHANNELS.appSessions),

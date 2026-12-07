@@ -25,6 +25,7 @@ import { PtyManager } from './lib/pty-manager.mjs'
 import { SessionPool } from './lib/session-pool.mjs'
 import { normalizeDoctor, normalizeSessions } from './lib/sessions.mjs'
 import { readViewerText, resolveViewerFile, viewerMediaDataUrl } from './lib/viewer-io.mjs'
+import { UpdateChecker } from './lib/update.mjs'
 import { WorkspaceRegistry, samePath } from './lib/workspaces.mjs'
 import { closeAction, TRAY_MENU, trayAction } from './lib/window-lifecycle.mjs'
 import { probeCopy, readClipboard, smokeAnswerCopy, smokeSelectionCopy } from './lib/smoke-copy.mjs'
@@ -47,6 +48,8 @@ let runtimeRoot = ''
 let workspace = ''
 let allowedRoots = []
 let saveTimer = null
+/** 远端 release 检查：主进程拥有网络与缓存，renderer 只拿展示状态。 */
+let updateChecker = null
 
 app.setName('mini-agent')
 if (process.platform === 'win32') app.setAppUserModelId('com.miniagent.desktop')
@@ -674,6 +677,7 @@ async function captureSmoke() {
 }
 
 function registerIpc() {
+  updateChecker = createUpdateChecker()
   handle(CHANNELS.ptySpawn, async payload => {
     const cwd = await authorizeDirectory(payload?.cwd, allowedRoots)
     return await pty.spawn({
@@ -740,6 +744,8 @@ function registerIpc() {
   handle(CHANNELS.cliRun, async payload => await cli.run(payload?.command, payload?.args ?? []))
   handle(CHANNELS.cliLogin, async payload => await cli.login(String(payload?.provider ?? ''), String(payload?.key ?? '')))
   handle(CHANNELS.appState, async () => await appState())
+  handle(CHANNELS.appUpdate, async () => (updateChecker === null ? { phase: 'idle' } : await updateChecker.check()))
+  handle(CHANNELS.appUpdateOpen, async () => await openUpdatePage())
   handle(CHANNELS.appSettings, async () => await settingsState())
   handle(CHANNELS.appBalance, async () => await balanceState())
   handle(CHANNELS.appSessions, async () => await listSessions())
@@ -839,6 +845,46 @@ async function appState() {
     platform: process.platform,
     theme: themeState(),
     roots: allowedRoots
+  }
+}
+
+/** 默认检查 GitHub 最新 release；环境变量只用于线下验证，不写进用户配置。 */
+function updateApiUrl() {
+  return process.env.MINI_AGENT_UPDATE_API
+    ?? 'https://api.github.com/repos/xzgjj/mini-agent/releases/latest'
+}
+
+/** 404 = 还没有正式发布，按「无更新」处理，不当错误上报。 */
+async function fetchLatestRelease() {
+  const response = await fetch(updateApiUrl(), {
+    headers: {
+      accept: 'application/vnd.github+json',
+      'user-agent': `mini-agent/${app.getVersion()}`
+    },
+    signal: AbortSignal.timeout(8_000)
+  })
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error(`update check failed: HTTP ${String(response.status)}`)
+  return await response.json()
+}
+
+function createUpdateChecker() {
+  return new UpdateChecker({
+    currentVersion: app.getVersion(),
+    cacheFile: join(app.getPath('userData'), 'update-check.json'),
+    fetchLatest: fetchLatestRelease
+  })
+}
+
+/** renderer 不能传 URL；只打开 checker 当前候选的 https 发布页。 */
+async function openUpdatePage() {
+  const state = updateChecker?.snapshot()
+  if (state?.phase !== 'available' || typeof state.url !== 'string') return { ok: false, error: 'no-update' }
+  try {
+    await shell.openExternal(state.url)
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message.slice(0, 200) : 'open-failed' }
   }
 }
 

@@ -449,6 +449,27 @@ button { cursor: pointer; }
 .rail-foot-name { font-size: 12px; font-weight: 600; }
 .rail-foot-key { font-size: 10px; color: var(--muted-2); }
 
+/* 远端有新 release 时才出现；位置对齐 DSH 账号行右侧的状态药丸。 */
+.rail-update {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid rgba(47, 111, 237, 0.28);
+  border-radius: 999px;
+  background: rgba(47, 111, 237, 0.08);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.rail-update[hidden] { display: none; }
+.rail-update:hover { background: var(--accent); border-color: var(--accent-strong); }
+.rail-update:focus-visible { outline: 1.5px solid var(--accent-ink); outline-offset: 2px; }
+.rail-update svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
 .main {
   grid-area: main;
   min-width: 0;

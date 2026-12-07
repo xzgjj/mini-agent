@@ -39,6 +39,7 @@ async function seed(dir) {
   await writeFile(join(dir, 'win-unpacked', 'mini-agent.exe'), 'x')
   await writeFile(join(dir, 'win-unpacked', 'resources', 'app.asar'), 'x')
   await writeFile(join(dir, 'builder-debug.yml'), 'debug')
+  await writeFile(join(dir, 'latest.yml'), 'feed')
   await writeFile(join(dir, 'mini-agent-0.4.0-x64-setup.exe.blockmap'), 'old')
   await writeFile(join(dir, `mini-agent-${VERSION}-x64-setup.exe`), 'setup')
   await writeFile(join(dir, `mini-agent-${VERSION}-x64-setup.exe.blockmap`), 'blockmap')
@@ -54,7 +55,7 @@ test('只留两个交付件，中间产物全部清掉', async () => {
   const { code, out } = run(dir)
 
   assert.equal(code, 0)
-  assert.match(out, /清理 5 项/)
+  assert.match(out, /清理 6 项/)
   assert.match(out, /交付件 2 个/)
   const left = (await readdir(dir)).sort()
   assert.deepEqual(left, [
