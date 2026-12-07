@@ -54,6 +54,12 @@ const CHANNELS = Object.freeze({
   appQuit: 'desktop:app:quit',
   appUpdate: 'desktop:app:update',
   appUpdateOpen: 'desktop:app:update:open',
+  speechState: 'desktop:speech:state',
+  speechSetEnabled: 'desktop:speech:enabled',
+  speechDownload: 'desktop:speech:download',
+  speechReload: 'desktop:speech:reload',
+  speechChooseDir: 'desktop:speech:dir',
+  speechEvent: 'desktop:speech:event',
   voiceTranscribe: 'desktop:voice:transcribe',
   windowMinimize: 'desktop:window:minimize',
   windowToggle: 'desktop:window:toggle',
@@ -112,6 +118,15 @@ contextBridge.exposeInMainWorld('miniAgent', {
     /** 真正退出应用；窗口 × 只收起，跑的是 `window.close`。 */
     quit: () => ipcRenderer.invoke(CHANNELS.appQuit),
     onTheme: listener => on(CHANNELS.appTheme, listener)
+  },
+  speech: {
+    /** 插件状态只含模型目录/状态/进度；下载与加载都在主进程。 */
+    state: () => ipcRenderer.invoke(CHANNELS.speechState),
+    setEnabled: enabled => ipcRenderer.invoke(CHANNELS.speechSetEnabled, { enabled: enabled === true }),
+    download: () => ipcRenderer.invoke(CHANNELS.speechDownload),
+    reload: () => ipcRenderer.invoke(CHANNELS.speechReload),
+    chooseDir: () => ipcRenderer.invoke(CHANNELS.speechChooseDir),
+    onState: listener => on(CHANNELS.speechEvent, listener)
   },
   voice: {
     /** 只传 WAV base64；模型、临时文件与 PowerShell 都留在主进程。 */

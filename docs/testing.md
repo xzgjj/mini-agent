@@ -437,5 +437,18 @@ node --test test/integration/
 | 错误码 | 同上 | unit | `VOICE_UNAVAILABLE/VOICE_EMPTY/VOICE_FAILED` 闭集，缺 PowerShell、退出码 3、空输出、进程失败各自命中；空结果文案必须是「没有识别到语音」 |
 | 静音 | `desktop/renderer/voice-input.cjs` | unit+e2e | 录音 RMS 低于 0.001 或不足 0.2 秒直接提示「没有识别到语音」，不调用识别 |
 | 临时文件 | 同上 | unit | 每次 `mkdtemp` 独立目录，成功/失败都删；非 Windows 直接拒绝 |
-| 点击录音 | `test/e2e/desktop-smoke.test.mjs` | e2e | 按钮在输入卡内、初始不录音、点击才开、停止后文字落进草稿（Chromium 假麦克风 + 16k TTS WAV + 真实 SAPI 听写） |
+| 点击录音 | `test/e2e/desktop-smoke.test.mjs` | e2e | 按钮在输入卡内、初始不录音、点击才开、停止后文字落进草稿（Chromium 假麦克风 + 16k TTS WAV + SenseVoice） |
 | 打包版 | `test/e2e/desktop-packaged.test.mjs`、`release` 冒烟 | packaged e2e | 重编译 exe 内语音入口、输入区布局、更新按钮与首屏都可用 |
+
+## P33 SenseVoice 语音插件（2026-12，0.5.0 终端版本）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 模型检查 | `test/unit/desktop-speech-plugin.test.mjs` | unit | 三个文件按字节数齐全才算就绪、缺一个就列出该文件；空目录列出全部 |
+| 下载校验 | 同上 | unit | `.part` 落盘、进度回调、大小与 SHA-256 双重校验、成功后原子改名；大小错/SHA 错都不留目标文件 |
+| 下载回退 | 同上 | unit | 镜像 404/500 换下一个源；全部失败给出「下载 a.bin 失败」 |
+| 插件启停 | `test/unit/desktop-speech-plugin.test.mjs`、`test/e2e/desktop-smoke.test.mjs` | unit+e2e | 模型存在默认启用、关掉后 `disabled`、转写拒绝 `VOICE_UNAVAILABLE`；插件页真实点击「关→开」状态从 `disabled` 回到 `ready`；模型缺失时下载失败停在 `error` 不假装就绪 |
+| 目录约束 | 同上 | unit | 空值/NUL/超长路径拒绝 |
+| 设置插件页 | `test/e2e/desktop-smoke.test.mjs` | e2e | 插件页显示「已就绪」、模型目录、开关打开；按 `plugins` 停留时只显示插件页 |
+| SenseVoice 识别 | `test/e2e/desktop-smoke.test.mjs` | e2e | 假麦克风 + 16k TTS WAV 走完 `getUserMedia → IPC → SenseVoice + VAD → 草稿`，中文内容包含「检查今天」 |
+| 打包版 | `test/e2e/desktop-packaged.test.mjs`、`release` 冒烟 | packaged e2e | 重编译 exe 内 SenseVoice 插件、模型目录、语音入口与设置页都可用 |

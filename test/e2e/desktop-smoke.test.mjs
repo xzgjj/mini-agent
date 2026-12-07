@@ -317,13 +317,13 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.equal(settings.dialog.tab, 'catalog')
       assert.match(settings.dialog.title, /添加模型提供商/u)
 
-      // 设置是居中弹窗，不是侧边抽屉；一次只显示一页，导航六页固定。
+      // 设置是居中弹窗，不是侧边抽屉；一次只显示一页，导航顺序固定。
       assert.equal(settings.modal, true)
-      assert.deepEqual(settings.pages, ['general', 'models', 'balance', 'account', 'web', 'subagents', 'permission'])
+      assert.deepEqual(settings.pages, ['general', 'plugins', 'models', 'balance', 'account', 'web', 'subagents', 'permission'])
       assert.equal(settings.pagesAtOpen, 'general', '打开时落在通用页')
       assert.deepEqual(settings.visiblePages, ['general'])
       assert.equal(settings.activeSection, 'general')
-      assert.deepEqual(settings.navLabels, ['通用', '模型', '余额', '登录', '联网', '子 Agent', '权限'])
+      assert.deepEqual(settings.navLabels, ['通用', '插件', '模型', '余额', '登录', '联网', '子 Agent', '权限'])
       assert.equal(settings.navClick, 'models', '点到模型页时只显示模型页')
       assert.equal(settings.balance.page, true, '余额页在模型与登录之间')
       assert.equal(settings.balance.nav, '余额')
@@ -339,6 +339,47 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.deepEqual(settings.modelOptions, [])
       assert.equal(settings.deleteButtons.length, 1)
       assert.equal(settings.deleteButtons[0].disabled, true, '内置提供商不可删')
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('设置插件页显示 SenseVoice 就绪、模型目录和启停开关', async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-speech-'))
+    try {
+      const result = parse(await smoke({
+        DESKTOP_SMOKE_SETTINGS: '1',
+        DESKTOP_SMOKE_SETTINGS_PAGE: 'plugins',
+        DSH_MIN_HOME: home,
+        DSH_HOME: home,
+        DSH_MIN_API_KEY: 'sk-test'
+      }))
+      const speech = result.ui.speech
+      assert.equal(speech.status, 'ready')
+      assert.equal(speech.enabled, true)
+      assert.equal(speech.toggle, true)
+      assert.match(speech.modelDir, /sensevoice/u)
+      assert.equal(speech.pluginStatus, '已就绪')
+      assert.equal(result.ui.settings.stay, 'plugins', '停留在插件页时只显示插件页')
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('插件页能停用语音再启用，状态从 disabled 回到 ready', async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-speech-toggle-'))
+    try {
+      const result = parse(await smoke({
+        DESKTOP_SMOKE_SPEECH_TOGGLE: '1',
+        DSH_MIN_HOME: home,
+        DSH_HOME: home,
+        DSH_MIN_API_KEY: 'sk-test'
+      }))
+      assert.equal(result.ui.speech.toggleFlow, 'off:true;on:true', JSON.stringify(result.ui.speech))
+      assert.equal(result.ui.speech.status, 'ready')
+      assert.equal(result.ui.speech.enabled, true)
     } finally {
       await rm(home, { recursive: true, force: true })
     }
@@ -370,7 +411,7 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
     }
   })
 
-  it('语音输入在输入框内，点击才录音，停止后文字落进草稿', { skip: process.platform !== 'win32' && '只有 Windows 有离线听写' }, async () => {
+  it('语音输入在输入框内，点击才录音，SenseVoice 停止后文字落进草稿', { skip: process.platform !== 'win32' && '只有 Windows 有离线听写' }, async () => {
     if (!existsSync(ELECTRON)) return
     const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-voice-'))
     const wav = makeVoiceWav()
@@ -384,7 +425,9 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.equal(result.ui.voice.visible, true)
       assert.equal(result.ui.voice.inside, true)
       assert.equal(result.ui.voice.stripHidden, true)
-      assert.ok(result.ui.voice.text.trim() !== '', '识别文字应落进草稿')
+      assert.equal(result.ui.speech.status, 'ready', 'SenseVoice 插件应已就绪')
+      assert.equal(result.ui.speech.enabled, true, '模型存在时默认启用')
+      assert.match(result.ui.voice.text, /检查今天/u, 'SenseVoice 应识别出中文内容')
     } finally {
       await rm(home, { recursive: true, force: true })
       await rm(wav, { force: true })

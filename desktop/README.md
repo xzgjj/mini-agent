@@ -84,8 +84,10 @@ renderer/update-model.cjs  侧栏更新按钮视图：只有 available + https �
 lib/update.mjs             远端 release 检查：版本比较、6 小时缓存、原子写与临时文件清理
 renderer/voice-wav.cjs     语音 WAV 纯函数：降采样、PCM16 编码、草稿拼接、时长格式
 renderer/voice-input.cjs   语音录音编排：点击才开、电平、30 秒上限、runId 让迟到结果失效
-lib/voice-transcribe.mjs   语音转写：RIFF 块校验、临时文件、PowerShell 离线听写、错误码
-renderer/settings-nav.cjs   设置弹窗分页模型：五页顺序、未知页回退、键盘循环
+lib/voice-transcribe.mjs   语音 WAV 校验与 SAPI 旧实现（单测保留；桌面默认走 SenseVoice）
+lib/speech-plugin.mjs      语音插件：模型检查、下载/SHA 校验、启停、常驻 Worker、转写
+lib/sensevoice-worker.cjs  SenseVoiceSmall + Silero VAD 独立识别进程（CJS，内置 node.exe 运行）
+renderer/settings-nav.cjs   设置弹窗分页模型：分页顺序、未知页回退、键盘循环
 renderer/markdown.css      Markdown 排版：标题/列表/表格/代码卡数值
 ```
 
@@ -98,10 +100,12 @@ renderer/markdown.css      Markdown 排版：标题/列表/表格/代码卡数�
 ## 语音输入
 
 - 麦克风在输入卡工具栏内（模型 chip 与发送按钮之间），**点击才开**，不常开、不唤醒、不做流式字幕；再点停止后转写文字追加到草稿。
-- 采集为 16kHz 单声道 PCM16 WAV，30 秒自动停；主进程用 Windows 自带 `System.Speech` 离线听写，不额外下载模型。录音只在内存与临时目录，识别完即删。
-- 没录到有效声音、识别结果为空时明确提示「没有识别到语音，请再说一次」，不会把空结果塞进草稿；识别质量受 Windows 听写引擎限制，弱于 DSH 的 SenseVoice。
-- 权限只放行主窗口的 `media` + `audio`；非 Windows / 无 PowerShell 返回 `VOICE_UNAVAILABLE`，识别为空返回 `VOICE_EMPTY`，其余失败为 `VOICE_FAILED`。
-- 冒烟用 Chromium 假麦克风喂 16k TTS WAV，真实走完 `getUserMedia → 编码 → IPC → SAPI → 草稿`。
+- 采集为 16kHz 单声道 PCM16 WAV，30 秒自动停；主进程把 WAV 交给常驻的 SenseVoiceSmall（含 Silero VAD）子进程，本地离线识别，音频不落远端。
+- 模型默认在 `D:\ai_model\models\sensevoice`：`model.int8.onnx`、`tokens.txt`、`silero_vad.onnx`。首次加载约 1.5 秒，之后单段识别约 0.15 秒；模型加载在独立进程，不阻塞窗口。
+- 设置「插件」页第一个插件是「语音识别」：可启用/停用、选择模型目录、重新加载；模型缺失时显示「下载模型（约 240MB）」，走 `hf-mirror.com`，`.part` 落盘、大小与 SHA-256 校验后原子改名。模型存在时默认启用；关闭后麦克风仍显示，但点击会提示去插件页开启。
+- 没录到有效声音、识别结果为空时明确提示「没有识别到语音，请再说一次」，不会把空结果塞进草稿。
+- 权限只放行主窗口的 `media` + `audio`；插件未启用/模型缺失/下载中/加载中返回 `VOICE_UNAVAILABLE`，识别为空返回 `VOICE_EMPTY`，其余失败为 `VOICE_FAILED`。
+- 冒烟用 Chromium 假麦克风喂 16k TTS WAV，真实走完 `getUserMedia → 编码 → IPC → SenseVoice → 草稿`；设置插件页另有独立冒烟，断言「已就绪」与模型目录。
 
 ## 回合尾部与更新
 

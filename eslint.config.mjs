@@ -66,6 +66,15 @@ export default [
     },
   },
   {
+    // 独立识别进程跑在内置 node.exe 上，不是浏览器脚本。
+    files: ["desktop/lib/**/*.cjs"],
+    languageOptions: {
+      ecmaVersion: 2024,
+      sourceType: "script",
+      globals: { ...globals.node },
+    },
+  },
+  {
     files: ["desktop/renderer/process-card*.cjs", "ui/process-card-demo.js"],
     rules: { complexity: ["error", 12] },
   },

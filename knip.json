@@ -10,6 +10,7 @@
     "src/legacy.ts",
     "desktop/main.mjs",
     "desktop/preload.cjs",
+    "desktop/lib/sensevoice-worker.cjs",
     "desktop/scripts/prepare-vendor.mjs",
     "desktop/scripts/prepare-native.mjs",
     "desktop/scripts/prepare-node.mjs",
@@ -39,7 +40,9 @@
   ],
   "ignoreDependencies": [
     "node-pty",
-    "electron"
+    "electron",
+    "sherpa-onnx-node",
+    "sherpa-onnx-win-x64"
   ],
   "ignoreExportsUsedInFile": true,
   "ignoreBinaries": ["pwsh"]

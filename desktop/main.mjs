@@ -27,7 +27,7 @@ import { normalizeDoctor, normalizeSessions } from './lib/sessions.mjs'
 import { readViewerText, resolveViewerFile, viewerMediaDataUrl } from './lib/viewer-io.mjs'
 import { UpdateChecker } from './lib/update.mjs'
 import { allowsMicrophone } from './lib/media-permission.mjs'
-import { VoiceTranscriber } from './lib/voice-transcribe.mjs'
+import { SpeechPlugin } from './lib/speech-plugin.mjs'
 import { WorkspaceRegistry, samePath } from './lib/workspaces.mjs'
 import { closeAction, TRAY_MENU, trayAction } from './lib/window-lifecycle.mjs'
 import { probeCopy, readClipboard, smokeAnswerCopy, smokeSelectionCopy } from './lib/smoke-copy.mjs'
@@ -52,8 +52,8 @@ let allowedRoots = []
 let saveTimer = null
 /** 远端 release 检查：主进程拥有网络与缓存，renderer 只拿展示状态。 */
 let updateChecker = null
-/** 语音转写：只有点击麦克风才走一次，临时 WAV 用完即删。 */
-let voiceTranscriber = null
+/** 语音识别插件：模型、下载与常驻 Worker 都由主进程持有。 */
+let speechPlugin = null
 
 app.setName('mini-agent')
 if (process.platform === 'win32') app.setAppUserModelId('com.miniagent.desktop')
@@ -237,6 +237,7 @@ async function runSmoke() {
   await smokeRailClick()
   await smokeCardExpand()
   await smokeSettings()
+  await smokeSpeechToggle()
   await smokeSwitchSessions()
   await smokeStopTurn()
   await smokeTrajectory()
@@ -278,6 +279,11 @@ async function waitForLive(timeoutMs = 20_000) {
 /** 语音冒烟：点击麦克风 → 假设备录音 → 停止 → 等离线听写落进草稿。 */
 async function smokeVoice() {
   if (smokeValue('DESKTOP_SMOKE_VOICE') !== '1' || win === null) return
+  for (let index = 0; index < 40; index += 1) {
+    const status = await win.webContents.executeJavaScript(`document.body.dataset.speechStatus ?? ''`)
+    if (status === 'ready') break
+    await delay(100)
+  }
   await win.webContents.executeJavaScript(`document.getElementById('voice-input').click()`)
   await delay(2600)
   await win.webContents.executeJavaScript(`document.getElementById('voice-stop').click()`)
@@ -412,6 +418,7 @@ async function smokeSettings() {
     document.body.dataset.smokeSettingsNav = pages.join(',')
     const stay = ${JSON.stringify(stay)}
     document.getElementById('settings-nav').querySelector('[data-section="' + (stay || 'general') + '"]').click()
+    document.body.dataset.smokeSettingsStay = [...document.querySelectorAll('.settings-page')].filter(node => !node.hidden).map(node => node.dataset.page).join(',')
   })()`)
   if (smokeValue('DESKTOP_SMOKE_ADD_PROVIDER') === '1') {
     await win.webContents.executeJavaScript(`document.getElementById('open-provider').click()`)
@@ -425,7 +432,30 @@ async function smokeSettings() {
   }
 }
 
-/** Fill the composer and submit one prompt through the real UI path. */
+/** 插件页真实点击：关掉语音 → 状态 disabled → 再打开 → 等模型重新就绪。 */
+async function smokeSpeechToggle() {
+  if (smokeValue('DESKTOP_SMOKE_SPEECH_TOGGLE') !== '1' || win === null) return
+  await win.webContents.executeJavaScript(`document.getElementById('open-settings').click()`)
+  await delay(300)
+  await win.webContents.executeJavaScript(`document.getElementById('settings-nav').querySelector('[data-section="plugins"]').click()`)
+  await delay(300)
+  const readStatus = () => win.webContents.executeJavaScript(`document.body.dataset.speechStatus ?? ''`)
+  const waitStatus = async (target, timeoutMs = 8000) => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (await readStatus() === target) return true
+      await delay(150)
+    }
+    return false
+  }
+  await win.webContents.executeJavaScript(`document.getElementById('speech-plugin-enabled').click()`)
+  const off = await waitStatus('disabled')
+  await win.webContents.executeJavaScript(`document.getElementById('speech-plugin-enabled').click()`)
+  const on = await waitStatus('ready', 12000)
+  await win.webContents.executeJavaScript(`document.body.dataset.smokeSpeechToggle = ${JSON.stringify(`off:${String(off)};on:${String(on)}`)}`)
+  await win.webContents.executeJavaScript(`document.getElementById('close-settings').click()`)
+  await delay(200)
+}
 async function typePrompt(text) {
   await win.webContents.executeJavaScript(`(() => {
     const input = document.getElementById('prompt')
@@ -636,6 +666,15 @@ async function probeUi() {
       stripHidden: document.getElementById('voice-strip')?.hidden ?? true,
       text: document.body.dataset.smokeVoiceText ?? ''
     },
+    speech: {
+      status: document.body.dataset.speechStatus ?? '',
+      enabled: document.body.dataset.speechEnabled === '1',
+      modelDir: document.body.dataset.speechModelDir ?? '',
+      pluginStatus: document.getElementById('speech-plugin-status')?.textContent ?? '',
+      toggle: document.getElementById('speech-plugin-enabled')?.checked ?? false,
+      toggleFlow: document.body.dataset.smokeSpeechToggle ?? '',
+      pages: [...document.querySelectorAll('.settings-page')].map(node => node.dataset.page)
+    },
     settingsUpdate: {
       status: document.getElementById('settings-update-state')?.textContent ?? '',
       hint: document.getElementById('settings-update-hint')?.textContent ?? '',
@@ -670,6 +709,7 @@ async function probeUi() {
       activeSection: document.querySelector('#settings-nav .is-active')?.dataset.section ?? '',
       navLabels: [...document.querySelectorAll('#settings-nav button')].map(node => node.textContent),
       navClick: document.body.dataset.smokeSettingsNav ?? '',
+      stay: document.body.dataset.smokeSettingsStay ?? '',
       pagesAtOpen: document.body.dataset.smokeSettingsPagesOpen ?? '',
       generalKeys: document.querySelectorAll('.settings-page[data-page="general"] kbd').length,
       credential: document.getElementById('general-credential')?.textContent ?? '',
@@ -748,9 +788,44 @@ async function captureSmoke() {
   await writeFile(target, image.toPNG())
 }
 
+function speechRuntimePaths() {
+  if (app.isPackaged) {
+    return {
+      workerPath: join(process.resourcesPath, 'runtime', 'sensevoice-worker.cjs'),
+      sherpaRoot: join(process.resourcesPath, 'app.asar.unpacked', 'node_modules')
+    }
+  }
+  return {
+    workerPath: join(DESKTOP_ROOT, 'lib', 'sensevoice-worker.cjs'),
+    sherpaRoot: join(DESKTOP_ROOT, 'node_modules')
+  }
+}
+
+function emptySpeechState(message = '') {
+  return {
+    enabled: false,
+    status: 'error',
+    modelDir: 'D:\\ai_model\\models\\sensevoice',
+    missing: [],
+    progress: null,
+    message,
+    loaded: false
+  }
+}
+
 function registerIpc() {
   updateChecker = createUpdateChecker()
-  voiceTranscriber = new VoiceTranscriber()
+  const paths = speechRuntimePaths()
+  speechPlugin = new SpeechPlugin({
+    configFile: join(app.getPath('userData'), 'speech-plugin.json'),
+    nodePath: nodeBinary(),
+    workerPath: paths.workerPath,
+    sherpaRoot: paths.sherpaRoot,
+    onState: state => send(CHANNELS.speechEvent, state)
+  })
+  void speechPlugin.init().catch(error => {
+    send(CHANNELS.speechEvent, emptySpeechState(error instanceof Error ? error.message : '语音插件初始化失败'))
+  })
   handle(CHANNELS.ptySpawn, async payload => {
     const cwd = await authorizeDirectory(payload?.cwd, allowedRoots)
     return await pty.spawn({
@@ -819,10 +894,21 @@ function registerIpc() {
   handle(CHANNELS.appState, async () => await appState())
   handle(CHANNELS.appUpdate, async payload => (updateChecker === null ? { phase: 'idle' } : await updateChecker.check({ force: payload?.force === true })))
   handle(CHANNELS.appUpdateOpen, async () => await openUpdatePage())
+  handle(CHANNELS.speechState, async () => (speechPlugin === null ? emptySpeechState('语音插件未初始化') : speechPlugin.state()))
+  handle(CHANNELS.speechSetEnabled, async payload => (speechPlugin === null ? emptySpeechState('语音插件未初始化') : await speechPlugin.setEnabled(payload?.enabled === true)))
+  handle(CHANNELS.speechDownload, async () => (speechPlugin === null ? emptySpeechState('语音插件未初始化') : await speechPlugin.download()))
+  handle(CHANNELS.speechReload, async () => (speechPlugin === null ? emptySpeechState('语音插件未初始化') : await speechPlugin.reload()))
+  handle(CHANNELS.speechChooseDir, async () => {
+    if (speechPlugin === null) return emptySpeechState('语音插件未初始化')
+    const options = { title: '选择 SenseVoice 模型目录', properties: ['openDirectory'] }
+    const picked = win === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(win, options)
+    if (picked.canceled || picked.filePaths.length === 0) return speechPlugin.state()
+    return await speechPlugin.setModelDir(picked.filePaths[0])
+  })
   handle(CHANNELS.voiceTranscribe, async payload => {
-    if (voiceTranscriber === null) return { ok: false, code: 'VOICE_UNAVAILABLE', message: '语音输入未就绪' }
+    if (speechPlugin === null) return { ok: false, code: 'VOICE_UNAVAILABLE', message: '语音输入未就绪' }
     try {
-      return { ok: true, text: await voiceTranscriber.transcribe(payload?.audio) }
+      return { ok: true, text: await speechPlugin.transcribe(payload?.audio) }
     } catch (error) {
       const code = error?.code === 'VOICE_UNAVAILABLE' || error?.code === 'VOICE_EMPTY' ? error.code : 'VOICE_FAILED'
       return {
@@ -1241,6 +1327,7 @@ app.on('before-quit', () => {
   tray = null
   pool?.closeAll()
   pty?.dispose()
+  speechPlugin?.dispose()
   if (saveTimer !== null) clearTimeout(saveTimer)
 })
 app.on('window-all-closed', () => app.quit())

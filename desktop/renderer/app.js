@@ -52,6 +52,8 @@ let railPending = false
 let statsPills = null
 let trajectory = null
 let voice = null
+/** 语音识别插件快照：主进程推状态，renderer 只渲染。 */
+let speechState = null
 /** Last `session.trace` payload; stats and the ledger both read from it. */
 let traceData = null
 let traceQuery = ''
@@ -130,6 +132,7 @@ function boot() {
   bindComposer()
   bindUpdate()
   mountVoice()
+  bindSpeechPlugin()
   mountAttachments()
   bindSettings()
   api.agent.onEvent(onAgentEvent)
@@ -1785,7 +1788,13 @@ function mountVoice() {
   })
   $('voice-input').addEventListener('click', () => {
     if (voice.phase === 'recording') void voice.stop()
-    else if (voice.phase === 'idle') void voice.start()
+    else if (voice.phase === 'idle') {
+      if (!voiceReady()) {
+        toast(speechBlockedMessage(), true)
+        return
+      }
+      void voice.start()
+    }
   })
   $('voice-stop').addEventListener('click', () => void voice.stop())
   $('voice-cancel').addEventListener('click', () => voice.cancel())
@@ -1822,6 +1831,175 @@ function renderVoiceState({ phase, elapsed, level }) {
   cancel.textContent = '取消'
   status.textContent = phase === 'start' ? '正在准备麦克风…' : `正在听… ${VoiceWav.formatElapsed(elapsed)}`
   meter.style.width = `${String(Math.round(Math.max(0, Math.min(1, level)) * 100))}%`
+}
+
+/** 只有插件启用且模型可用时才让麦克风真正开录；其余情况给明确原因。 */
+function voiceReady() {
+  return speechState !== null
+    && speechState.enabled === true
+    && (speechState.status === 'ready' || speechState.status === 'loading')
+}
+
+function speechBlockedMessage() {
+  if (speechState === null) return '语音识别插件正在读取状态，请稍后再试'
+  if (speechState.enabled !== true) return '语音识别插件未启用，请在 设置 > 插件 里开启'
+  if (speechState.status === 'missing' || (speechState.missing?.length ?? 0) > 0) return '语音模型未安装，请在 设置 > 插件 里下载'
+  if (speechState.status === 'downloading') return '语音模型正在下载，请稍后再试'
+  if (speechState.status === 'loading') return '语音模型正在加载，请稍后再试'
+  if (speechState.status === 'error') return speechState.message === '' ? '语音识别插件加载失败' : speechState.message
+  return '语音识别暂不可用，请稍后再试'
+}
+
+/** 插件页与麦克风共用同一份状态：主进程主动推，打开设置时再拉一次。 */
+function bindSpeechPlugin() {
+  const toggle = $('speech-plugin-enabled')
+  if (toggle === null) return
+  if (typeof api.speech?.onState === 'function') api.speech.onState(applySpeech)
+  toggle.addEventListener('change', async () => {
+    toggle.disabled = true
+    try {
+      applySpeech(await api.speech.setEnabled(toggle.checked))
+    } catch (error) {
+      toast(`语音插件设置失败：${errorText(error)}`, true)
+    } finally {
+      toggle.disabled = false
+      renderSpeech()
+    }
+  })
+  $('speech-plugin-download').addEventListener('click', async () => {
+    try {
+      applySpeech(await api.speech.download())
+    } catch (error) {
+      toast(`模型下载失败：${errorText(error)}`, true)
+    }
+  })
+  $('speech-plugin-reload').addEventListener('click', async () => {
+    try {
+      applySpeech(await api.speech.reload())
+    } catch (error) {
+      toast(`语音插件加载失败：${errorText(error)}`, true)
+    }
+  })
+  $('speech-plugin-choose').addEventListener('click', async () => {
+    try {
+      applySpeech(await api.speech.chooseDir())
+    } catch (error) {
+      toast(`选择模型目录失败：${errorText(error)}`, true)
+    }
+  })
+  void refreshSpeech()
+}
+
+async function refreshSpeech() {
+  if (typeof api.speech?.state !== 'function') return
+  try {
+    applySpeech(await api.speech.state())
+  } catch {
+    applySpeech(null)
+  }
+}
+
+function applySpeech(next) {
+  speechState = next !== null && typeof next === 'object' ? next : null
+  renderSpeech()
+}
+
+const SPEECH_LABELS = {
+  disabled: '未启用',
+  ready: '已就绪',
+  missing: '未安装',
+  downloading: '下载中',
+  loading: '加载中',
+  error: '加载失败'
+}
+
+function speechProgressRatio(state) {
+  return typeof state?.progress?.ratio === 'number' ? state.progress.ratio : 0
+}
+
+function renderSpeechStatus(state, kind) {
+  const status = $('speech-plugin-status')
+  const hint = $('speech-plugin-hint')
+  if (status !== null) {
+    status.textContent = SPEECH_LABELS[kind] ?? '未知'
+    status.classList.toggle('is-ready', kind === 'ready')
+    status.classList.toggle('is-warn', kind === 'missing' || kind === 'downloading' || kind === 'loading')
+    status.classList.toggle('is-error', kind === 'error')
+  }
+  if (hint === null) return
+  hint.textContent = state === null
+    ? '语音识别插件状态读取中…'
+    : '点击麦克风才录音，本地离线识别，不上传音频。'
+  hint.classList.toggle('danger', kind === 'error')
+  if (kind === 'error' && state.message !== '') hint.textContent = state.message
+}
+
+function renderSpeechPath(state) {
+  const dir = $('speech-plugin-dir')
+  if (dir !== null) dir.textContent = state?.modelDir ?? 'D:\\ai_model\\models\\sensevoice'
+}
+
+function renderSpeechToggle(state, kind) {
+  const toggle = $('speech-plugin-enabled')
+  const choose = $('speech-plugin-choose')
+  const busy = kind === 'downloading' || kind === 'loading' || state === null
+  if (toggle !== null) {
+    toggle.checked = state?.enabled === true
+    toggle.disabled = busy
+  }
+  if (choose !== null) choose.disabled = busy
+}
+
+function renderSpeechActions(state, kind) {
+  const download = $('speech-plugin-download')
+  const reload = $('speech-plugin-reload')
+  if (download !== null) {
+    const missing = kind === 'missing' || (kind === 'error' && (state.missing?.length ?? 0) > 0)
+    download.hidden = !(state?.enabled === true && missing)
+    download.textContent = kind === 'error' ? '重试下载模型（约 240MB）' : '下载模型（约 240MB）'
+  }
+  if (reload !== null) reload.hidden = state?.enabled !== true || kind === 'downloading'
+}
+
+function renderSpeechControls(state, kind) {
+  renderSpeechPath(state)
+  renderSpeechToggle(state, kind)
+  renderSpeechActions(state, kind)
+}
+
+function renderSpeechProgress(state) {
+  const progress = $('speech-plugin-progress')
+  const fill = $('speech-plugin-progress-fill')
+  const progressText = $('speech-plugin-progress-text')
+  const ratio = speechProgressRatio(state)
+  if (progress !== null) progress.hidden = state?.progress === null || state?.progress === undefined
+  if (fill !== null) fill.style.width = `${String(Math.round(Math.max(0, Math.min(1, ratio)) * 100))}%`
+  if (progressText !== null) {
+    progressText.textContent = state?.progress === undefined || state.progress === null
+      ? ''
+      : `${state.progress.file === '' ? '准备下载' : `下载 ${state.progress.file}`} · ${String(Math.round(ratio * 100))}%`
+  }
+}
+
+function renderSpeechMic() {
+  const mic = $('voice-input')
+  if (mic === null) return
+  const ready = voiceReady()
+  mic.classList.toggle('is-disabled', !ready)
+  mic.title = ready ? '点击开始语音输入' : speechBlockedMessage()
+  mic.setAttribute('aria-disabled', ready ? 'false' : 'true')
+}
+
+function renderSpeech() {
+  const state = speechState
+  const kind = state?.status ?? 'disabled'
+  renderSpeechStatus(state, kind)
+  renderSpeechControls(state, kind)
+  renderSpeechProgress(state)
+  renderSpeechMic()
+  document.body.dataset.speechStatus = kind
+  document.body.dataset.speechEnabled = state?.enabled === true ? '1' : '0'
+  document.body.dataset.speechModelDir = state?.modelDir ?? ''
 }
 
 /** 后台检查：失败/无 release 都保持隐藏，不打断当前对话。 */
