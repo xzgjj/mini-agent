@@ -90,7 +90,8 @@
       "artifactName": "mini-agent-${version}-${arch}-setup.${ext}"
     },
     "portable": {
-      "artifactName": "mini-agent-${version}-${arch}-portable.${ext}"
+      "artifactName": "mini-agent-${version}-${arch}-portable.${ext}",
+      "unpackDirName": true
     }
   }
 }

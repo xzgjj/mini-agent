@@ -1936,7 +1936,7 @@ function renderSpeechStatus(state, kind) {
 
 function renderSpeechPath(state) {
   const dir = $('speech-plugin-dir')
-  if (dir !== null) dir.textContent = state?.modelDir ?? 'D:\\ai_model\\models\\sensevoice'
+  if (dir !== null) dir.textContent = state?.modelDir ?? '模型目录未配置'
 }
 
 function renderSpeechToggle(state, kind) {

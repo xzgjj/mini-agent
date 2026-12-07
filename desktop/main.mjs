@@ -805,7 +805,7 @@ function emptySpeechState(message = '') {
   return {
     enabled: false,
     status: 'error',
-    modelDir: 'D:\\ai_model\\models\\sensevoice',
+    modelDir: '',
     missing: [],
     progress: null,
     message,

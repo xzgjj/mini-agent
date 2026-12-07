@@ -2,19 +2,24 @@
  * 语音识别插件（SenseVoiceSmall + Silero VAD）。
  *
  * 插件状态、模型目录和下载都在主进程：renderer 只拿状态与进度，不接触文件系统。
- * 模型默认放在 `D:\\ai_model\\models\\sensevoice`；已存在时插件默认启用，
- * 不存在时保持关闭，由用户在 设置 > 插件 里主动下载。
+ * 模型默认放在用户目录 `~/ai_model/models/sensevoice`；已存在时插件默认启用，
+ * 不存在时保持关闭，由用户在 设置 > 插件 里主动下载。真实目录可由本机配置覆盖。
  */
 import { fork } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { mkdtemp, rm as rmDir } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
 import { decodeWave, normalizeTranscript, VoiceError } from './voice-transcribe.mjs'
 
-export const DEFAULT_MODEL_DIR = process.env.MINI_AGENT_SENSE_MODEL_DIR ?? 'D:\\ai_model\\models\\sensevoice'
+/**
+ * 默认模型目录只放一个中性的用户目录；真实路径由本机
+ * `%APPDATA%/mini-agent/speech-plugin.json` 或 MINI_AGENT_SENSE_MODEL_DIR 指定。
+ * 不把某台机器的绝对路径写进仓库，避免随源码/远端泄漏本地配置。
+ */
+export const DEFAULT_MODEL_DIR = process.env.MINI_AGENT_SENSE_MODEL_DIR ?? join(homedir(), 'ai_model', 'models', 'sensevoice')
 export const MODEL_ORIGINS = Object.freeze(['https://hf-mirror.com', 'https://huggingface.co'])
 
 /** 与 DSH 同一模型源；大小和 SHA-256 用来拒绝半截文件与错版本。 */

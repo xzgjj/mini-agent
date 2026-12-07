@@ -101,7 +101,7 @@ renderer/markdown.css      Markdown 排版：标题/列表/表格/代码卡数�
 
 - 麦克风在输入卡工具栏内（模型 chip 与发送按钮之间），**点击才开**，不常开、不唤醒、不做流式字幕；再点停止后转写文字追加到草稿。
 - 采集为 16kHz 单声道 PCM16 WAV，30 秒自动停；主进程把 WAV 交给常驻的 SenseVoiceSmall（含 Silero VAD）子进程，本地离线识别，音频不落远端。
-- 模型默认在 `D:\ai_model\models\sensevoice`：`model.int8.onnx`、`tokens.txt`、`silero_vad.onnx`。首次加载约 1.5 秒，之后单段识别约 0.15 秒；模型加载在独立进程，不阻塞窗口。
+- 模型默认在用户目录 `~/ai_model/models/sensevoice`：`model.int8.onnx`、`tokens.txt`、`silero_vad.onnx`。首次加载约 1.5 秒，之后单段识别约 0.15 秒；模型加载在独立进程，不阻塞窗口。真实目录可用 `MINI_AGENT_SENSE_MODEL_DIR` 或设置页「选择目录」覆盖，不写入仓库。
 - 设置「插件」页第一个插件是「语音识别」：可启用/停用、选择模型目录、重新加载；模型缺失时显示「下载模型（约 240MB）」，走 `hf-mirror.com`，`.part` 落盘、大小与 SHA-256 校验后原子改名。模型存在时默认启用；关闭后麦克风仍显示，但点击会提示去插件页开启。
 - 没录到有效声音、识别结果为空时明确提示「没有识别到语音，请再说一次」，不会把空结果塞进草稿。
 - 权限只放行主窗口的 `media` + `audio`；插件未启用/模型缺失/下载中/加载中返回 `VOICE_UNAVAILABLE`，识别为空返回 `VOICE_EMPTY`，其余失败为 `VOICE_FAILED`。
