@@ -38,10 +38,10 @@
     return list.find(turn => turn !== null && typeof turn === 'object' && number(turn.turnIndex) === index) ?? null
   }
 
-  /** 消息自带的起止优先；历史恢复只有持久化统计时才有时刻。 */
+  /** 持久化统计的起止优先（回合级）；没有就退回消息自己的流式起止。 */
   function durationOf(message, turn) {
-    const startedAt = number(message.startedAt) || number(turn?.startedAt)
-    const endedAt = number(message.endedAt) || number(turn?.endedAt)
+    const startedAt = number(turn?.startedAt) || number(message.startedAt)
+    const endedAt = number(turn?.endedAt) || number(message.endedAt)
     if (startedAt <= 0 || endedAt < startedAt) return null
     return endedAt - startedAt
   }
@@ -117,7 +117,7 @@
     const statusText = duration === null
       ? STATUS_LABEL[status]
       : `${STATUS_LABEL[status]}，用时 ${formatDuration(duration)}`
-    const endedAt = number(message.endedAt) || number(turn?.endedAt)
+    const endedAt = number(turn?.endedAt) || number(message.endedAt)
     const copyText = String(message.text ?? '')
     return {
       visible: true,
