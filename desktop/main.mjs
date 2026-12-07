@@ -636,6 +636,13 @@ async function probeUi() {
       stripHidden: document.getElementById('voice-strip')?.hidden ?? true,
       text: document.body.dataset.smokeVoiceText ?? ''
     },
+    settingsUpdate: {
+      status: document.getElementById('settings-update-state')?.textContent ?? '',
+      hint: document.getElementById('settings-update-hint')?.textContent ?? '',
+      action: document.getElementById('settings-update-action')?.dataset.action ?? '',
+      label: document.getElementById('settings-update-action')?.textContent ?? '',
+      disabled: document.getElementById('settings-update-action')?.disabled ?? true
+    },
     drop: {
       enter: document.body.dataset.smokeDropEnter ?? '',
       leave: document.body.dataset.smokeDropLeave ?? '',
@@ -810,7 +817,7 @@ function registerIpc() {
   handle(CHANNELS.cliRun, async payload => await cli.run(payload?.command, payload?.args ?? []))
   handle(CHANNELS.cliLogin, async payload => await cli.login(String(payload?.provider ?? ''), String(payload?.key ?? '')))
   handle(CHANNELS.appState, async () => await appState())
-  handle(CHANNELS.appUpdate, async () => (updateChecker === null ? { phase: 'idle' } : await updateChecker.check()))
+  handle(CHANNELS.appUpdate, async payload => (updateChecker === null ? { phase: 'idle' } : await updateChecker.check({ force: payload?.force === true })))
   handle(CHANNELS.appUpdateOpen, async () => await openUpdatePage())
   handle(CHANNELS.voiceTranscribe, async payload => {
     if (voiceTranscriber === null) return { ok: false, code: 'VOICE_UNAVAILABLE', message: '语音输入未就绪' }

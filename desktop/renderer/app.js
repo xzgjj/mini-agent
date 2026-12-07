@@ -55,6 +55,8 @@ let voice = null
 /** Last `session.trace` payload; stats and the ledger both read from it. */
 let traceData = null
 let traceQuery = ''
+/** Build version from the doctor payload; used by the General update row. */
+let appVersion = ''
 let trajFolded = false
 let traceTimer = null
 /** Lazily mounted resource view (P24-1); the registry lives in lib/viewer-*.mjs. */
@@ -1349,6 +1351,7 @@ function applyDoctorView(doctor, account) {
   $('rail-key').textContent = signedIn ? `账号 · ${account.source || 'file'}` : '账号 · 未登录'
   $('model-current').textContent = `${doctor.provider || '—'}/${doctor.model || '—'}`
   $('drawer-version').textContent = `mini-agent ${doctor.version || ''}`.trim()
+  appVersion = String(doctor.version || '')
   $('settings-foot-note').textContent = `desktop · ${doctor.version || 'unknown'}`
 }
 
@@ -1827,20 +1830,59 @@ async function refreshUpdate() {
   try {
     renderUpdate(await api.app.update())
   } catch {
-    renderUpdate(null)
+    renderUpdate({ phase: 'error' })
   }
 }
 
 function renderUpdate(state) {
   const button = $('rail-update')
   const label = $('rail-update-label')
-  if (button === null || label === null) return
-  const view = UpdateModel.view(state)
-  button.hidden = !view.visible
-  if (!view.visible) return
-  label.textContent = view.label
-  button.title = view.tooltip
-  button.setAttribute('aria-label', view.tooltip)
+  if (button !== null && label !== null) {
+    const view = UpdateModel.view(state)
+    button.hidden = !view.visible
+    if (view.visible) {
+      label.textContent = view.label
+      button.title = view.tooltip
+      button.setAttribute('aria-label', view.tooltip)
+    }
+  }
+  renderSettingsUpdate(state)
+}
+
+/** 「通用」里的更新行：手动检查、明确结论、可用时打开发布页。 */
+function renderSettingsUpdate(state) {
+  const status = $('settings-update-state')
+  const hint = $('settings-update-hint')
+  const action = $('settings-update-action')
+  if (status === null || hint === null || action === null) return
+  const view = UpdateModel.settingsView(state, appVersion)
+  status.textContent = view.status
+  hint.textContent = view.hint
+  action.textContent = view.actionLabel
+  action.dataset.action = view.action
+  action.disabled = view.disabled
+}
+
+async function runSettingsUpdateAction() {
+  const action = $('settings-update-action')
+  if (action?.dataset.action === 'open') {
+    await openUpdatePage()
+    return
+  }
+  if (typeof api.app.update !== 'function') {
+    toast('当前版本不支持检查更新', true)
+    return
+  }
+  renderSettingsUpdate({ phase: 'checking' })
+  try {
+    const next = await api.app.update(true)
+    renderUpdate(next)
+    if (next?.phase === 'available') toast(`发现新版本 ${next.version}`)
+    else if (next?.phase === 'current') toast('已是最新版本')
+  } catch (error) {
+    renderSettingsUpdate({ phase: 'error' })
+    toast(`检查更新失败：${errorText(error)}`, true)
+  }
 }
 
 async function openUpdatePage() {
@@ -2085,6 +2127,7 @@ function bindSettings() {
       density: $('ui-density').value
     }
   }))
+  $('settings-update-action').addEventListener('click', () => void runSettingsUpdateAction())
   $('save-subagent').addEventListener('click', () => void savePreferences({
     subagent: {
       enabled: $('subagent-enabled').checked,

@@ -187,6 +187,13 @@
           <section class="settings-page" data-page="general" hidden>
             <h3>通用</h3>
             <div class="kv"><span>版本</span><strong id="drawer-version">mini-agent</strong></div>
+            <div class="settings-update" id="settings-update">
+              <div class="settings-update-main">
+                <strong id="settings-update-state">尚未检查</strong>
+                <span class="hint" id="settings-update-hint">启动时会自动检查一次；也可以现在手动检查。</span>
+              </div>
+              <button class="secondary-btn" id="settings-update-action" type="button">检查更新</button>
+            </div>
             <div class="credential-block">
               <span class="credential-label">凭据</span>
               <p class="hint" id="general-credential">与 CLI / TUI 共用：环境变量 → <code>$DSH_HOME/.credentials.yaml</code>（默认 <code>~/.dsh</code>）→ 项目 <code>.env</code></p>

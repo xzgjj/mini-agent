@@ -182,3 +182,38 @@ describe('侧栏更新按钮视图', () => {
     assert.equal(UpdateModel.view(null).visible, false)
   })
 })
+
+describe('设置「通用」更新行', () => {
+  it('未检查/检查中/已最新/失败都给明确状态与动作', () => {
+    assert.deepEqual(UpdateModel.settingsView(null, '0.5.0'), {
+      status: '尚未检查',
+      hint: '启动时会自动检查一次；也可以现在手动检查。',
+      action: 'check',
+      actionLabel: '检查更新',
+      disabled: false
+    })
+    const checking = UpdateModel.settingsView({ phase: 'checking' }, '0.5.0')
+    assert.equal(checking.status, '正在检查更新…')
+    assert.equal(checking.disabled, true)
+    const current = UpdateModel.settingsView({ phase: 'current', checkedAt: DAY }, '0.5.0')
+    assert.equal(current.status, '已是最新版本（当前 0.5.0）')
+    assert.equal(current.actionLabel, '重新检查')
+    assert.match(current.hint, /上次检查/)
+    const failed = UpdateModel.settingsView({ phase: 'error' }, '0.5.0')
+    assert.equal(failed.actionLabel, '重试')
+    assert.equal(failed.status, '检查更新失败')
+  })
+
+  it('有可用版本时动作变成打开发布页', () => {
+    const view = UpdateModel.settingsView({
+      phase: 'available',
+      version: '0.5.1',
+      url: 'https://github.com/xzgjj/mini-agent/releases/tag/v0.5.1',
+      checkedAt: DAY
+    }, '0.5.0')
+    assert.equal(view.status, '发现新版本 0.5.1')
+    assert.equal(view.action, 'open')
+    assert.equal(view.actionLabel, '打开发布页')
+    assert.equal(view.disabled, false)
+  })
+})

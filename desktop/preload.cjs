@@ -100,7 +100,7 @@ contextBridge.exposeInMainWorld('miniAgent', {
   app: {
     state: () => ipcRenderer.invoke(CHANNELS.appState),
     /** 更新检查只回展示状态；URL 由主进程持有，renderer 不能指定。 */
-    update: () => ipcRenderer.invoke(CHANNELS.appUpdate),
+    update: force => ipcRenderer.invoke(CHANNELS.appUpdate, { force: force === true }),
     openUpdate: () => ipcRenderer.invoke(CHANNELS.appUpdateOpen),
     settings: () => ipcRenderer.invoke(CHANNELS.appSettings),
     setSettings: patch => ipcRenderer.invoke(CHANNELS.appSettingsSet, patch),
