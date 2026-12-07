@@ -736,6 +736,55 @@ button { cursor: pointer; }
 .composer-primary[hidden] { display: none; }
 .composer-primary:disabled { opacity: 0.5; cursor: default; }
 .composer-primary.is-stop { background: transparent; color: var(--danger); border-color: var(--danger); }
+
+/* 语音输入：麦克风在模型与发送之间；只有点击才采集，录音条只在卡片内部出现。 */
+.composer-mic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+}
+.composer-mic:hover { background: var(--accent); color: var(--ink); }
+.composer-mic:focus-visible { outline: 1.5px solid var(--accent-ink); outline-offset: 2px; }
+.composer-mic.is-recording { background: var(--danger); color: #fff; animation: voice-pulse 1.2s ease-in-out infinite; }
+.composer-mic svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+@keyframes voice-pulse { 50% { opacity: 0.72; } }
+@media (prefers-reduced-motion: reduce) { .composer-mic.is-recording { animation: none; } }
+
+.voice-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 5px 8px;
+  border: 1px solid rgba(214, 69, 69, 0.26);
+  border-radius: 10px;
+  background: rgba(214, 69, 69, 0.06);
+  font-size: 11px;
+  color: var(--muted);
+}
+.voice-strip[hidden] { display: none; }
+.voice-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); flex: none; animation: voice-pulse 1.2s ease-in-out infinite; }
+.voice-status { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.voice-meter { flex: 1; height: 4px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.voice-meter i { display: block; height: 100%; width: 0%; border-radius: inherit; background: var(--danger); transition: width 120ms linear; }
+.voice-action {
+  padding: 3px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+}
+.voice-action:hover { color: var(--ink); border-color: var(--accent-ink); }
+.voice-action.is-primary { border-color: var(--danger); color: var(--danger); }
+@media (prefers-reduced-motion: reduce) { .voice-dot { animation: none; } }
 .composer-menu {
   max-height: 210px;
   overflow: auto;

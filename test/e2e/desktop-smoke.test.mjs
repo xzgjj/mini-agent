@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -92,6 +92,21 @@ async function cardServer() {
   const address = server.address()
   if (address === null || typeof address === 'string') throw new Error('no port')
   return { server, baseUrl: `http://127.0.0.1:${String(address.port)}` }
+}
+
+/** 用系统 TTS 生成 16k 单声道 WAV，喂给 Chromium 假麦克风。 */
+function makeVoiceWav() {
+  const file = join(tmpdir(), `mini-agent-voice-${String(process.pid)}.wav`)
+  const script = [
+    "Add-Type -AssemblyName System.Speech",
+    "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer",
+    "$fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)",
+    `$s.SetOutputToWaveFile('${file.replace(/'/g, "''")}', $fmt)`,
+    "$s.Speak('请帮我检查今天的日程安排')",
+    "$s.Dispose()"
+  ].join('; ')
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true })
+  return file
 }
 
 describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设置 DESKTOP_E2E=1 才启动 GUI' }, () => {
@@ -332,7 +347,9 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       const result = parse(await smoke({ DSH_MIN_HOME: home, DSH_HOME: home }))
       const composer = result.ui.composer
       assert.ok(composer.card >= 140, `卡片要占住底部留白：${composer.card}`)
-      assert.ok(composer.text >= 96, `输入区至少三行高：${composer.text}`)
+      // 空输入是旧 104px 的 80%（83px），不再是「至少三行」。
+      assert.ok(composer.text >= 82 && composer.text <= 84, `输入区应为旧高度的 80%：${composer.text}`)
+      assert.ok(composer.bottom <= 44, `输入卡应贴底，只留状态栏：${composer.bottom}`)
       assert.ok(composer.toolbar >= 28, `工具行要在卡片内部：${composer.toolbar}`)
       assert.equal(composer.stopInside, true)
       assert.equal(composer.sendInside, true)
@@ -346,6 +363,27 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.equal(result.ui.stopVisible, false)
     } finally {
       await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('语音输入在输入框内，点击才录音，停止后文字落进草稿', { skip: process.platform !== 'win32' && '只有 Windows 有离线听写' }, async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-voice-'))
+    const wav = makeVoiceWav()
+    try {
+      const result = parse(await smoke({
+        DSH_MIN_HOME: home,
+        DSH_HOME: home,
+        DESKTOP_SMOKE_VOICE: '1',
+        DESKTOP_SMOKE_AUDIO: wav
+      }))
+      assert.equal(result.ui.voice.visible, true)
+      assert.equal(result.ui.voice.inside, true)
+      assert.equal(result.ui.voice.stripHidden, true)
+      assert.ok(result.ui.voice.text.trim() !== '', '识别文字应落进草稿')
+    } finally {
+      await rm(home, { recursive: true, force: true })
+      await rm(wav, { force: true })
     }
   })
 

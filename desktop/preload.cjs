@@ -54,6 +54,7 @@ const CHANNELS = Object.freeze({
   appQuit: 'desktop:app:quit',
   appUpdate: 'desktop:app:update',
   appUpdateOpen: 'desktop:app:update:open',
+  voiceTranscribe: 'desktop:voice:transcribe',
   windowMinimize: 'desktop:window:minimize',
   windowToggle: 'desktop:window:toggle',
   windowClose: 'desktop:window:close'
@@ -111,6 +112,10 @@ contextBridge.exposeInMainWorld('miniAgent', {
     /** 真正退出应用；窗口 × 只收起，跑的是 `window.close`。 */
     quit: () => ipcRenderer.invoke(CHANNELS.appQuit),
     onTheme: listener => on(CHANNELS.appTheme, listener)
+  },
+  voice: {
+    /** 只传 WAV base64；模型、临时文件与 PowerShell 都留在主进程。 */
+    transcribe: audio => ipcRenderer.invoke(CHANNELS.voiceTranscribe, { audio })
   },
   workspace: {
     list: () => ipcRenderer.invoke(CHANNELS.appWorkspaceList),

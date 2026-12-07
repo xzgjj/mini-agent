@@ -56,6 +56,7 @@ export const CHANNELS = Object.freeze({
   appQuit: 'desktop:app:quit',
   appUpdate: 'desktop:app:update',
   appUpdateOpen: 'desktop:app:update:open',
+  voiceTranscribe: 'desktop:voice:transcribe',
   windowMinimize: 'desktop:window:minimize',
   windowToggle: 'desktop:window:toggle',
   windowClose: 'desktop:window:close'

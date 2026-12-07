@@ -27,6 +27,8 @@ const StatsPillsUI = window.StatsPillsUI
 const UpdateModel = window.UpdateModel
 const TurnTail = window.TurnTail
 const TurnTailUI = window.TurnTailUI
+const VoiceWav = window.VoiceWav
+const VoiceInput = window.VoiceInput
 const TrajectoryModel = window.TrajectoryModel
 const TrajectoryUI = window.TrajectoryUI
 const $ = id => document.getElementById(id)
@@ -49,6 +51,7 @@ let rail = null
 let railPending = false
 let statsPills = null
 let trajectory = null
+let voice = null
 /** Last `session.trace` payload; stats and the ledger both read from it. */
 let traceData = null
 let traceQuery = ''
@@ -124,6 +127,7 @@ function boot() {
   bindChrome()
   bindComposer()
   bindUpdate()
+  mountVoice()
   mountAttachments()
   bindSettings()
   api.agent.onEvent(onAgentEvent)
@@ -1765,6 +1769,58 @@ function bindUpdate() {
   button.addEventListener('click', () => { void openUpdatePage() })
 }
 
+function mountVoice() {
+  voice = VoiceInput.create({
+    transcribe: async (audio) => {
+      const result = await api.voice.transcribe(audio)
+      if (result?.ok !== true) throw new Error(result?.message ?? '语音识别失败')
+      return result
+    },
+    onTranscript: insertTranscript,
+    onError: (message) => toast(message, true),
+    onState: renderVoiceState
+  })
+  $('voice-input').addEventListener('click', () => {
+    if (voice.phase === 'recording') void voice.stop()
+    else if (voice.phase === 'idle') void voice.start()
+  })
+  $('voice-stop').addEventListener('click', () => void voice.stop())
+  $('voice-cancel').addEventListener('click', () => voice.cancel())
+}
+
+function insertTranscript(text) {
+  const input = $('prompt')
+  input.value = VoiceWav.appendTranscript(input.value, text)
+  input.dispatchEvent(new Event('input'))
+  input.focus()
+  input.setSelectionRange(input.value.length, input.value.length)
+}
+
+/** 录音条只反映语音模块的状态；空闲时整条收起，麦克风回到普通色。 */
+function renderVoiceState({ phase, elapsed, level }) {
+  const strip = $('voice-strip')
+  const status = $('voice-status')
+  const stop = $('voice-stop')
+  const cancel = $('voice-cancel')
+  const meter = $('voice-level')
+  const mic = $('voice-input')
+  strip.hidden = phase === 'idle'
+  mic.classList.toggle('is-recording', phase === 'start' || phase === 'recording')
+  mic.setAttribute('aria-pressed', phase === 'start' || phase === 'recording' ? 'true' : 'false')
+  if (phase === 'idle') return
+  if (phase === 'transcribing') {
+    status.textContent = '正在转写…'
+    stop.hidden = true
+    cancel.textContent = '关闭'
+    meter.style.width = '0%'
+    return
+  }
+  stop.hidden = false
+  cancel.textContent = '取消'
+  status.textContent = phase === 'start' ? '正在准备麦克风…' : `正在听… ${VoiceWav.formatElapsed(elapsed)}`
+  meter.style.width = `${String(Math.round(Math.max(0, Math.min(1, level)) * 100))}%`
+}
+
 /** 后台检查：失败/无 release 都保持隐藏，不打断当前对话。 */
 async function refreshUpdate() {
   if (typeof api.app.update !== 'function') return
@@ -2140,7 +2196,7 @@ function updateTheme() {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  const missing = ['ChatState', 'WorkspaceState', 'TurnRail', 'TurnRailUI', 'ComposerModel', 'SettingsNav', 'BalanceModel', 'TurnTail', 'TurnTailUI', 'UpdateModel']
+  const missing = ['ChatState', 'WorkspaceState', 'TurnRail', 'TurnRailUI', 'ComposerModel', 'SettingsNav', 'BalanceModel', 'TurnTail', 'TurnTailUI', 'UpdateModel', 'VoiceWav', 'VoiceInput']
     .filter(name => window[name] === undefined)
   if (missing.length > 0) {
     toast(`renderer 模块缺失：${missing.join('、')}，无法启动`, true)

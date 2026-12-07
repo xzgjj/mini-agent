@@ -108,12 +108,22 @@
               <ul class="composer-menu-list" id="composer-menu-list"></ul>
             </div>
             <ul class="attachment-strip" id="attachment-strip" hidden></ul>
+            <div class="voice-strip" id="voice-strip" hidden>
+              <span class="voice-dot" aria-hidden="true"></span>
+              <span class="voice-status" id="voice-status">正在听…</span>
+              <span class="voice-meter" aria-hidden="true"><i id="voice-level"></i></span>
+              <button class="voice-action" id="voice-cancel" type="button">取消</button>
+              <button class="voice-action is-primary" id="voice-stop" type="button">停止</button>
+            </div>
             <textarea id="prompt" rows="3" placeholder="问 mini-agent，Enter 发送，Shift+Enter 换行；文件可直接拖进来"></textarea>
             <div class="composer-toolbar">
               <button class="composer-chip" id="composer-permission" type="button" title="权限模式（打开设置）">ask</button>
               <span class="composer-hint" id="composer-hint">Shift+Enter 换行 · Esc 停止</span>
               <span class="composer-spacer"></span>
               <button class="composer-chip" id="composer-model" type="button" title="模型（打开设置）">—</button>
+              <button class="composer-mic" id="voice-input" type="button" title="语音输入（点击开始）" aria-label="语音输入">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2.5" width="4" height="7" rx="2"></rect><path d="M4 7.5a4 4 0 0 0 8 0"></path><path d="M8 11.5V13"></path><path d="M6.2 13h3.6"></path></svg>
+              </button>
               <button class="composer-primary is-stop" id="stop" type="button" hidden>停止</button>
               <button class="composer-primary is-send" id="send" type="button">发送</button>
             </div>
@@ -413,6 +423,8 @@
   <script src="update-model.cjs"></script>
   <script src="turn-tail.cjs"></script>
   <script src="turn-tail-ui.cjs"></script>
+  <script src="voice-wav.cjs"></script>
+  <script src="voice-input.cjs"></script>
   <script src="trajectory-model.cjs"></script>
   <script src="trajectory-ui.cjs"></script>
   <script src="markdown.cjs"></script>

@@ -413,3 +413,27 @@ node --test test/integration/
 | 子进程失败诊断 | `test/unit/desktop-agent-diagnostics.test.mjs` | unit | stderr 只留尾部且不无限增长、退出信息带出错行、运行时缺失/配置损坏/密钥失效/路径消失各有可执行提示（回归：`agent exited with code 1` 无任何线索） |
 | 运行时前置检查 | `test/unit/desktop-agent-diagnostics.test.mjs` | unit | node 与入口脚本缺失各自单列，不再等到第一次发消息才报错 |
 | 配置一代备份 | `test/unit/config-backup.test.ts` | unit | 覆盖前留下 `config.json.bak`、内容未变不重写备份、备份路径固定（回归：更新后本地模型配置无可恢复副本） |
+
+## P31 输入区贴底、回合尾部与更新提示（2026-12，0.5.0 终端版本）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 输入区高度 | `test/unit/desktop-composer.test.mjs`、`test/unit/desktop-composer-layout.test.mjs` | unit | 83/208 是 104/260 的 80%、卡片上下 6px、聊天网格不再保留固定 50px 空行（回归：输入卡悬浮在半空） |
+| 回合尾部读数 | `test/unit/desktop-turn-tail.test.mjs` | unit | 状态/用时/步数/用量/时钟一次算齐、流式隐藏、失败/取消、turnId 优先于序号、缺统计时只报状态（回归：尾部编造「用时 0 秒」） |
+| 尾部格式 | 同上 | unit | 不足一秒按一秒、分钟/小时剩余、同日 HH:mm、跨日补日期、跨年补年份 |
+| 更新版本比较 | `test/unit/desktop-update.test.mjs` | unit | v 前缀/预发布、三段数字比较、非法版本返回 null |
+| 更新状态机 | 同上 | unit | 新版本 available、同版本/404 current、6 小时缓存、force、并发单请求、失败 error 且不写缓存 |
+| 更新缓存清理 | 同上 | unit | 坏缓存丢弃并重写合法缓存、超过 1 小时的 `update-check*.tmp` 删除、新临时文件保留 |
+| 更新按钮视图 | 同上 | unit | 只有 available 且 https 才显示，其他状态全部隐藏 |
+| release 收尾 | `test/unit/desktop-clean-dist.test.mjs` | unit | `release/` 只留两个 exe，`latest.yml`、blockmap、解包目录一并清掉 |
+
+## P32 点击式语音输入（2026-12，0.5.0 终端版本）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| WAV 编码 | `test/unit/desktop-voice.test.mjs` | unit | 44 字节头、16k/单声道/PCM16、降采样保幅度、草稿拼接、`mm:ss` |
+| WAV 校验 | 同上 | unit | 拒绝空负载/非 RIFF/非 16k/立体声/超 8MB/超 31 秒；SAPI 在 `fmt` 后附 2 字节 `cbSize` 仍能定位 `data`（回归：真实 WAV 报「录音为空」） |
+| 错误码 | 同上 | unit | `VOICE_UNAVAILABLE/VOICE_EMPTY/VOICE_FAILED` 闭集，缺 PowerShell、退出码 3、空输出、进程失败各自命中 |
+| 临时文件 | 同上 | unit | 每次 `mkdtemp` 独立目录，成功/失败都删；非 Windows 直接拒绝 |
+| 点击录音 | `test/e2e/desktop-smoke.test.mjs` | e2e | 按钮在输入卡内、初始不录音、点击才开、停止后文字落进草稿（Chromium 假麦克风 + 16k TTS WAV + 真实 SAPI 听写） |
+| 打包版 | `test/e2e/desktop-packaged.test.mjs`、`release` 冒烟 | packaged e2e | 重编译 exe 内语音入口、输入区布局、更新按钮与首屏都可用 |

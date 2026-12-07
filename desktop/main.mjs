@@ -26,6 +26,8 @@ import { SessionPool } from './lib/session-pool.mjs'
 import { normalizeDoctor, normalizeSessions } from './lib/sessions.mjs'
 import { readViewerText, resolveViewerFile, viewerMediaDataUrl } from './lib/viewer-io.mjs'
 import { UpdateChecker } from './lib/update.mjs'
+import { allowsMicrophone } from './lib/media-permission.mjs'
+import { VoiceTranscriber } from './lib/voice-transcribe.mjs'
 import { WorkspaceRegistry, samePath } from './lib/workspaces.mjs'
 import { closeAction, TRAY_MENU, trayAction } from './lib/window-lifecycle.mjs'
 import { probeCopy, readClipboard, smokeAnswerCopy, smokeSelectionCopy } from './lib/smoke-copy.mjs'
@@ -50,11 +52,21 @@ let allowedRoots = []
 let saveTimer = null
 /** 远端 release 检查：主进程拥有网络与缓存，renderer 只拿展示状态。 */
 let updateChecker = null
+/** 语音转写：只有点击麦克风才走一次，临时 WAV 用完即删。 */
+let voiceTranscriber = null
 
 app.setName('mini-agent')
 if (process.platform === 'win32') app.setAppUserModelId('com.miniagent.desktop')
 // Smoke owns a throwaway profile so it can run beside an open app (single-instance lock is per userData).
 if (SMOKE) app.setPath('userData', join(tmpdir(), `mini-agent-smoke-${String(process.pid)}`))
+// 语音冒烟用 Chromium 假麦克风喂一段 WAV；只有显式开关才替换设备。
+if (SMOKE && process.env.DESKTOP_SMOKE_VOICE === '1') {
+  app.commandLine.appendSwitch('use-fake-device-for-media-stream')
+  app.commandLine.appendSwitch('use-fake-ui-for-media-stream')
+  if (process.env.DESKTOP_SMOKE_AUDIO) {
+    app.commandLine.appendSwitch('use-file-for-fake-audio-capture', process.env.DESKTOP_SMOKE_AUDIO)
+  }
+}
 
 const locked = app.requestSingleInstanceLock()
 if (!locked) {
@@ -191,7 +203,13 @@ function showWindow() {
 function hardenWindow(target) {
   target.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   target.webContents.on('will-navigate', event => event.preventDefault())
-  target.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  // 只放行主窗口的麦克风（语音输入）；摄像头、通知、地理位置等继续拒绝。
+  target.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => {
+    callback(allowsMicrophone(contents, permission, details, target.webContents))
+  })
+  target.webContents.session.setPermissionCheckHandler((contents, permission, _origin, details) => {
+    return allowsMicrophone(contents, permission, details, target.webContents)
+  })
   // 右键菜单：输入框给撤销/剪切/复制/粘贴/全选，只读区域只给能作用于选区的项。
   // 角色由 Electron 执行，粘贴落在当前焦点控件，渲染层不接触剪贴板。
   target.webContents.on('context-menu', (_event, params) => {
@@ -209,7 +227,9 @@ function hardenWindow(target) {
 }
 
 async function runSmoke() {
-  await delay(1800)
+  await delay(600)
+  await waitForLive()
+  await smokeVoice()
   await smokeCompletion()
   await smokePrompt('DESKTOP_SMOKE_PROMPT')
   await smokePrompt('DESKTOP_SMOKE_PROMPT2')
@@ -233,6 +253,42 @@ async function runSmoke() {
 function smokeValue(name) {
   const value = process.env[name]
   return value === undefined || value === '' ? null : value
+}
+
+/**
+ * 等 renderer 完成 `agent.start` 再发 prompt。
+ * 固定 1.8s 在慢机器/多会话下会抢跑，prompt 打到空 session 上（session null is not open），
+ * 后续每一步都跟着失败；这里以 `#live-label` 为准，失败也立即给出可读原因。
+ */
+async function waitForLive(timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (win === null || win.isDestroyed()) throw new Error('smoke window closed before agent start')
+    const probe = await win.webContents.executeJavaScript(`(() => ({
+      live: document.getElementById('live-label')?.textContent ?? '',
+      toast: document.getElementById('toast')?.textContent ?? ''
+    }))()`)
+    if (probe.live === 'live') return
+    if (probe.live === 'error') throw new Error(`agent start failed: ${probe.toast}`)
+    await delay(100)
+  }
+  throw new Error(`agent start timed out after ${String(timeoutMs)}ms`)
+}
+
+/** 语音冒烟：点击麦克风 → 假设备录音 → 停止 → 等离线听写落进草稿。 */
+async function smokeVoice() {
+  if (smokeValue('DESKTOP_SMOKE_VOICE') !== '1' || win === null) return
+  await win.webContents.executeJavaScript(`document.getElementById('voice-input').click()`)
+  await delay(2600)
+  await win.webContents.executeJavaScript(`document.getElementById('voice-stop').click()`)
+  let text = ''
+  for (let index = 0; index < 80; index += 1) {
+    await delay(250)
+    text = await win.webContents.executeJavaScript(`document.getElementById('prompt').value`)
+    const strip = await win.webContents.executeJavaScript(`document.getElementById('voice-strip').hidden`)
+    if (strip === true && text.trim() !== '') break
+  }
+  await win.webContents.executeJavaScript(`document.body.dataset.smokeVoiceText = ${JSON.stringify(text)}`)
 }
 
 async function smokeCompletion() {
@@ -310,7 +366,7 @@ async function smokeSwitchSessions() {
   await typePrompt('快问')
   await delay(2600)
   await win.webContents.executeJavaScript(`(() => {
-    document.body.dataset.smokeBackgroundReply = document.querySelector('.bubble.assistant')?.textContent ?? ''
+    document.body.dataset.smokeBackgroundReply = document.querySelector('.bubble.assistant .bubble-text')?.textContent ?? ''
     document.body.dataset.smokeSwitchFound = String(Boolean([...document.querySelectorAll('.session-item')].find(node => node.textContent.includes('慢问'))))
     const slow = [...document.querySelectorAll('.session-item')].find(node => node.textContent.includes('慢问'))
     slow?.querySelector('.session-open')?.click()
@@ -561,6 +617,8 @@ async function probeUi() {
       card: Math.round(document.querySelector('.composer-card')?.getBoundingClientRect().height ?? 0),
       text: Math.round(document.getElementById('prompt').getBoundingClientRect().height ?? 0),
       toolbar: Math.round(document.querySelector('.composer-toolbar')?.getBoundingClientRect().height ?? 0),
+      // 卡片底边到窗口底边的留白：贴底验收用。
+      bottom: Math.round(window.innerHeight - (document.querySelector('.composer-card')?.getBoundingClientRect().bottom ?? 0)),
       stopInside: document.getElementById('stop').closest('.composer-card') !== null,
       sendInside: document.getElementById('send').closest('.composer-card') !== null,
       permission: document.getElementById('composer-permission').textContent,
@@ -570,6 +628,13 @@ async function probeUi() {
       background: getComputedStyle(document.querySelector('.composer-card')).backgroundColor,
       border: getComputedStyle(document.querySelector('.composer-card')).borderTopColor,
       borderWidth: getComputedStyle(document.querySelector('.composer-card')).borderTopWidth
+    },
+    voice: {
+      visible: document.getElementById('voice-input')?.hidden === false,
+      inside: document.getElementById('voice-input')?.closest('.composer-card') !== null,
+      recording: document.getElementById('voice-input')?.classList.contains('is-recording') ?? false,
+      stripHidden: document.getElementById('voice-strip')?.hidden ?? true,
+      text: document.body.dataset.smokeVoiceText ?? ''
     },
     drop: {
       enter: document.body.dataset.smokeDropEnter ?? '',
@@ -678,6 +743,7 @@ async function captureSmoke() {
 
 function registerIpc() {
   updateChecker = createUpdateChecker()
+  voiceTranscriber = new VoiceTranscriber()
   handle(CHANNELS.ptySpawn, async payload => {
     const cwd = await authorizeDirectory(payload?.cwd, allowedRoots)
     return await pty.spawn({
@@ -746,6 +812,19 @@ function registerIpc() {
   handle(CHANNELS.appState, async () => await appState())
   handle(CHANNELS.appUpdate, async () => (updateChecker === null ? { phase: 'idle' } : await updateChecker.check()))
   handle(CHANNELS.appUpdateOpen, async () => await openUpdatePage())
+  handle(CHANNELS.voiceTranscribe, async payload => {
+    if (voiceTranscriber === null) return { ok: false, code: 'VOICE_UNAVAILABLE', message: '语音输入未就绪' }
+    try {
+      return { ok: true, text: await voiceTranscriber.transcribe(payload?.audio) }
+    } catch (error) {
+      const code = error?.code === 'VOICE_UNAVAILABLE' || error?.code === 'VOICE_EMPTY' ? error.code : 'VOICE_FAILED'
+      return {
+        ok: false,
+        code,
+        message: error instanceof Error ? error.message : '语音识别失败'
+      }
+    }
+  })
   handle(CHANNELS.appSettings, async () => await settingsState())
   handle(CHANNELS.appBalance, async () => await balanceState())
   handle(CHANNELS.appSessions, async () => await listSessions())

@@ -78,9 +78,34 @@ renderer/copy-ui.cjs       复制 DOM：回答复制行、选区复制胶囊
 renderer/copy-actions.css  复制按钮与浮层样式
 renderer/markdown.cjs      回答渲染：块/行内解析、五类 token 着色、增量复用
 renderer/composer-model.cjs 输入区纯模型：高度夹取、发送↔停止主按钮、空草稿判定
+renderer/turn-tail.cjs     回合尾部纯模型：状态/用时/步数/用量/时钟/复制文本
+renderer/turn-tail-ui.cjs  回合尾部 DOM：状态点、读数、复制对勾
+renderer/update-model.cjs  侧栏更新按钮视图：只有 available + https 才显示
+lib/update.mjs             远端 release 检查：版本比较、6 小时缓存、原子写与临时文件清理
+renderer/voice-wav.cjs     语音 WAV 纯函数：降采样、PCM16 编码、草稿拼接、时长格式
+renderer/voice-input.cjs   语音录音编排：点击才开、电平、30 秒上限、runId 让迟到结果失效
+lib/voice-transcribe.mjs   语音转写：RIFF 块校验、临时文件、PowerShell 离线听写、错误码
 renderer/settings-nav.cjs   设置弹窗分页模型：五页顺序、未知页回退、键盘循环
 renderer/markdown.css      Markdown 排版：标题/列表/表格/代码卡数值
 ```
+
+## 输入区
+
+- 输入卡贴住窗口底边，上下各留 6px；聊天网格不再保留底部 50px 空行，空会话时对话区多出约 80px。
+- 空输入高度 83px、最大 208px，都是旧值 104/260 的 80%；宽度和发送按钮位置不变。
+- JS 夹取值在 `composer-model.cjs`，CSS 两处在 `theme.css`，`desktop-composer-layout.test.mjs` 断言两边同值。
+
+## 语音输入
+
+- 麦克风在输入卡工具栏内（模型 chip 与发送按钮之间），**点击才开**，不常开、不唤醒、不做流式字幕；再点停止后转写文字追加到草稿。
+- 采集为 16kHz 单声道 PCM16 WAV，30 秒自动停；主进程用 Windows 自带 `System.Speech` 离线听写，不额外下载模型。录音只在内存与临时目录，识别完即删。
+- 权限只放行主窗口的 `media` + `audio`；非 Windows / 无 PowerShell 返回 `VOICE_UNAVAILABLE`，识别为空返回 `VOICE_EMPTY`，其余失败为 `VOICE_FAILED`。
+- 冒烟用 Chromium 假麦克风喂 16k TTS WAV，真实走完 `getUserMedia → 编码 → IPC → SAPI → 草稿`。
+
+## 回合尾部与更新
+
+- 回答结束后，正文下方出现一行弱化尾部：状态 · 用时 · 步数 · 用量 · 本地时间，复制按钮在右侧；流式中不显示。数据来自 `turn-stats`，历史消息缺统计时只报状态与时间。
+- 远端 release 高于当前版本时，左侧账号行右侧出现「更新 x.y.z」；点击由主进程打开 https 发布页，不做下载/自替换。检查结果缓存 6 小时，404/断网静默隐藏；缓存为原子写，超过 1 小时的临时文件在下次检查时清掉。
 
 ## 回答渲染
 
