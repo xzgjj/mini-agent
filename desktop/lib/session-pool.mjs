@@ -18,18 +18,21 @@ export class SessionPool {
   #entries = new Map()
   #opening = new Map()
   #blank = null
+  #maxLive
 
   /**
    * @param {{
    *   createClient: (cwd: string) => import('./agent-client.mjs').AgentClient,
    *   onEvent: (sessionId: string | null, event: Record<string, unknown>) => void,
-   *   onStatus?: (sessionId: string, running: boolean) => void
+   *   onStatus?: (sessionId: string, running: boolean) => void,
+   *   maxLive?: number
    * }} options
    */
   constructor(options) {
     this.#createClient = options.createClient
     this.#onEvent = options.onEvent
     this.#onStatus = options.onStatus ?? (() => {})
+    this.#maxLive = Math.max(1, options.maxLive ?? 8)
   }
 
   /**
@@ -109,6 +112,20 @@ export class SessionPool {
 
   request(session, method, params = {}) {
     return this.require(session).client.request(method, params)
+  }
+
+  /**
+   * Route a call to the child that actually owns `session`.
+   *
+   * Session-scoped data (subagent list, trace) belongs to one runtime; asking an
+   * arbitrary live child answers for the wrong conversation. `null` means "no
+   * live child", which callers render as an empty result instead of an error.
+   */
+  requestOwned(session, method, params = {}) {
+    const entry = session === null ? this.#blank : this.#entries.get(session)
+    if (entry === undefined || entry.id !== session || !entry.client.running) return null
+    entry.lastUsed = Date.now()
+    return entry.client.request(method, params)
   }
 
   /** Route a store-level call (rename/delete/trace) through any live child. */
@@ -199,7 +216,26 @@ export class SessionPool {
       return
     }
     this.#entries.set(entry.id, entry)
+    this.#evict(entry.id)
     this.#flush(entry)
+  }
+
+  /**
+   * Keep the number of live children bounded.
+   *
+   * Every open conversation owns a process, so a long session list would
+   * otherwise hold dozens of runtimes. Idle children are closed oldest-first;
+   * a running turn is never evicted, and neither is the session just opened.
+   */
+  #evict(keep) {
+    if (this.#entries.size <= this.#maxLive) return
+    const idle = [...this.#entries.values()]
+      .filter(entry => entry.id !== keep && !entry.running && entry.client.running)
+      .sort((left, right) => left.lastUsed - right.lastUsed)
+    for (const entry of idle) {
+      if (this.#entries.size <= this.#maxLive) break
+      this.close(entry.id)
+    }
   }
 
   #event(entry, event) {

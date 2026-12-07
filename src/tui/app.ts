@@ -25,8 +25,11 @@ import type { ToolRuntime } from '../runtime/tool-runtime.ts'
 import { compactTranscript, createTurn, runTurn } from '../runtime/turn.ts'
 import { LiveTranscript } from '../runtime/live-transcript.ts'
 import { createTurnContext } from '../runtime/turn-context.ts'
-import type { ChatMessage, PermissionMode, PlanApproval, ToolContext } from '../runtime/types.ts'
+import type { ChatMessage, PermissionMode, PlanApproval, TodoItem, ToolContext } from '../runtime/types.ts'
 import { textOf } from '../runtime/types.ts'
+import { formatGoalStatus, parseGoalCommand } from '../runtime/goal-command.ts'
+import { GoalSession, type GoalSessionEvent } from '../runtime/goal-session.ts'
+import type { GoalRoundResult } from '../runtime/goal-runner.ts'
 import {
   apiKeyFor,
   clearContextWindow,
@@ -51,7 +54,7 @@ import { applyFileToken, applySlashToken, atToken, fileItems, slashItems, slashT
 import { clearSequence, frameText, formatEntry, layoutLive, type StatusView, type TuiEntry } from './render.ts'
 
 const HELP = [
-  '/model 切模型  /config 配置  /tools 工具源  /compact 压缩上下文  /context [set N|reset] 用量/窗口  /permission 权限  /new 新会话  /clear 清屏  /exit 退出',
+  '/model 切模型  /config 配置  /tools 工具源  /compact 压缩上下文  /context [set N|reset] 用量/窗口  /permission 权限  /goal 目标  /new 新会话  /clear 清屏  /exit 退出',
   'Shift+Tab 权限 · Esc 中断 · Ctrl+C 两次退出 · Ctrl+J 换行',
 ].join('\n')
 
@@ -90,6 +93,8 @@ class TuiApp {
   private model: ModelConfig
   private provider: ChatProvider
   private messages: ChatMessage[] = []
+  /** Task list mirrored from the session; handed to the next turn as-is. */
+  private todos: TodoItem[] = []
   private streaming = ''
   private text = ''
   private cursor = 0
@@ -116,6 +121,7 @@ class TuiApp {
   private ctrlCAt = 0
   private paintTimer: NodeJS.Timeout | null = null
   private abort: AbortController | null = null
+  private goalSession: GoalSession | null = null
   private closed = false
   private finish: (() => void) | null = null
 
@@ -148,7 +154,10 @@ class TuiApp {
       // Continue numbering after the persisted ledger; restarting at 1 would
       // collide with stored turn ids and pair stats with the wrong turn.
       this.turnIndex = stored.turnStats.reduce((max, turn) => Math.max(max, turn.turnIndex), 0)
+      this.todos = stored.todos
     }
+    this.goalSession = this.createGoalSession()
+    this.goalSession.load(stored?.goal ?? null)
     this.input.setRawMode(true)
     this.input.resume()
     this.input.setEncoding('utf8')
@@ -449,6 +458,8 @@ class TuiApp {
           loadTodos: async session => await this.context.store.loadTodos(session),
         },
         spill: this.context.spill,
+        // 任务单跟着回合走；不再每回合从会话文件重新加载一遍。
+        todos: this.todos,
         compaction: {
           contextWindow: this.contextWindow,
           persist: async (summary, focus, retained) => {
@@ -463,6 +474,8 @@ class TuiApp {
         },
       })
       this.turnIndex += 1
+      // 失败回合可能没建任务单（null），此时保留界面上的旧列表。
+      if (outcome.todos !== null) this.todos = [...outcome.todos]
       if (this.streaming !== '') this.commit({ role: 'assistant', text: this.streaming })
       this.streaming = ''
       if (outcome.ok) {
@@ -478,7 +491,143 @@ class TuiApp {
       this.busy = false
       this.abort = null
       this.paint()
+      // A human turn yields the single gate; an armed goal resumes from here.
+      this.goalSession?.kick()
     }
+  }
+
+  /** Bind the goal ledger to the TUI's single busy/abort slot. */
+  private createGoalSession(): GoalSession {
+    return new GoalSession({
+      config: this.context.config.goal,
+      hasSession: () => this.sessionId !== '',
+      persist: async goal => {
+        if (this.sessionId === '') throw new Error('goal requires a session')
+        await this.context.store.appendGoal(this.sessionId, goal)
+      },
+      emit: event => this.onGoalEvent(event),
+      todos: () => this.todos,
+      isBusy: () => this.busy,
+      tryEnter: () => {
+        if (this.busy) return null
+        this.busy = true
+        this.streaming = ''
+        this.abort = new AbortController()
+        this.paint()
+        return this.abort
+      },
+      leave: controller => {
+        if (this.abort !== controller) return
+        this.abort = null
+        this.busy = false
+        this.paint()
+      },
+      runRound: async (input, signal, onAdmit) => await this.runGoalRound(input, signal, onAdmit),
+    })
+  }
+
+  /** One auto-continued goal round; the driver already owns `busy` and `abort`. */
+  private async runGoalRound(
+    input: string,
+    signal: AbortSignal,
+    onAdmit: () => Promise<void>,
+  ): Promise<GoalRoundResult> {
+    const self = this
+    const turn = createTurn({ turnIndex: this.turnIndex + 1, message: input })
+    this.streaming = ''
+    this.paint()
+    let outcome: Awaited<ReturnType<typeof runTurn>>
+    try {
+      const toolContext: ToolContext = {
+        cwd: this.context.cwd,
+        get permission(): PermissionMode {
+          return self.permission
+        },
+        confirm: request => this.askPermission(`允许 ${request.tool} · ${request.summary}  [y/N]`),
+        approvePlan: plan => this.approvePlan(plan),
+      }
+      outcome = await runTurn({
+        context: createTurnContext({
+          turn,
+          session: this.sessionId,
+          cwd: this.context.cwd,
+          model: this.model.model,
+          permission: this.permission,
+        }),
+        input,
+        provider: this.provider,
+        messages: this.messages,
+        tools: () => this.context.toolRuntime.schemas(self.permission),
+        toolRuntime: this.context.toolRuntime,
+        toolContext,
+        signal,
+        session: {
+          id: this.sessionId,
+          append: async (session, slice) => { await this.context.store.append(session, slice) },
+          appendTurnStats: async (session, stats) => { await this.context.store.appendTurnStats(session, stats) },
+          appendError: async (session, input) => { await this.context.store.appendError(session, input) },
+          appendTodos: async (session, items) => { await this.context.store.appendTodos(session, items) },
+          loadTodos: async session => await this.context.store.loadTodos(session),
+        },
+        spill: this.context.spill,
+        todos: this.todos,
+        compaction: {
+          contextWindow: this.contextWindow,
+          persist: async (summary, focus, retained) => {
+            await this.context.store.appendCompaction(this.sessionId, { summary, focus, retained })
+          },
+        },
+        hooks: {
+          onEvent: event => this.onLoopEvent(event),
+          onFirstStep: onAdmit,
+          onStats: stats => { this.tokens = stats.usage.totalTokens },
+          onCompacting: reason => this.commit({ role: 'system', text: reason }),
+          onCompactionError: error => this.commit({ role: 'system', text: `压缩失败，已保留原历史：${describeError(error)}` }),
+        },
+      })
+    } catch (error) {
+      this.commit({ role: 'system', text: describeError(error) })
+      return {
+        ok: false,
+        code: isRuntimeError(error) ? error.code : 'INTERNAL',
+        message: describeError(error),
+        usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+        todos: null,
+        toolCalls: 0,
+        started: false,
+      }
+    } finally {
+      this.turnIndex += 1
+    }
+    if (outcome.todos !== null) this.todos = [...outcome.todos]
+    if (this.streaming !== '') this.commit({ role: 'assistant', text: this.streaming })
+    this.streaming = ''
+    this.paint()
+    if (outcome.ok) {
+      return {
+        ok: true,
+        usage: outcome.usage,
+        todos: outcome.todos,
+        toolCalls: outcome.toolCalls,
+        started: true,
+      }
+    }
+    this.commit({ role: 'system', text: describeError(outcome.error) })
+    return {
+      ok: false,
+      code: outcome.error.code,
+      message: describeError(outcome.error),
+      usage: outcome.stats.usage,
+      todos: outcome.todos,
+      toolCalls: outcome.stats.steps.reduce((total, step) => total + step.toolCalls.length, 0),
+      started: outcome.started,
+    }
+  }
+
+  private onGoalEvent(event: GoalSessionEvent): void {
+    if (event.type === 'goal-round') this.commit({ role: 'system', text: `目标第 ${String(event.round)} 轮` })
+    else if (event.type === 'goal-warning') this.commit({ role: 'system', text: event.message })
+    else if (event.type === 'goal-end') this.commit({ role: 'system', text: formatGoalStatus(event.goal) })
   }
 
   /** `!cmd`: run a shell line directly; output joins the transcript context. */
@@ -518,6 +667,8 @@ class TuiApp {
       this.commit({ role: 'system', text: event.content.slice(0, 300) })
     } else if (event.type === 'usage') {
       this.tokens = event.usage.totalTokens
+    } else if (event.type === 'stall-warning') {
+      this.commit({ role: 'system', text: event.message })
     }
   }
 
@@ -532,6 +683,9 @@ class TuiApp {
       case '/help':
         this.commit({ role: 'system', text: HELP })
         break
+      case '/goal':
+        void this.runGoalCommand(line.slice('/goal'.length).trim())
+        return
       case '/new':
         void this.newSession()
         return
@@ -549,16 +703,8 @@ class TuiApp {
         void this.compactRun('手动压缩', rest.join(' '))
         return
       case '/context':
-        if (rest[0] === 'set') {
-          void this.setContext(rest[1])
-          return
-        }
-        if (rest[0] === 'reset') {
-          void this.resetContext()
-          return
-        }
-        this.showContext()
-        break
+        this.contextCommand(rest)
+        return
       case '/session':
         this.commit({ role: 'system', text: `会话 ${this.sessionId} · ${String(this.messages.length)} 条消息` })
         break
@@ -576,6 +722,20 @@ class TuiApp {
       default:
         this.commit({ role: 'system', text: `未知命令 ${name}；/help 查看` })
     }
+    this.paint()
+  }
+
+  /** `/context [set N|reset]`; the switch delegates so it stays flat. */
+  private contextCommand(rest: readonly string[]): void {
+    if (rest[0] === 'set') {
+      void this.setContext(rest[1])
+      return
+    }
+    if (rest[0] === 'reset') {
+      void this.resetContext()
+      return
+    }
+    this.showContext()
     this.paint()
   }
 
@@ -892,11 +1052,25 @@ class TuiApp {
     })
   }
 
+  /** `/goal` shares the exact parser/status text with RPC and the line REPL. */
+  private async runGoalCommand(input: string): Promise<void> {
+    if (this.goalSession === null) this.goalSession = this.createGoalSession()
+    try {
+      const result = await this.goalSession.command(parseGoalCommand(input))
+      this.commit({ role: 'system', text: result.text })
+    } catch (error) {
+      this.commit({ role: 'system', text: describeError(error) })
+    }
+  }
+
   private async newSession(): Promise<void> {
     const meta = await this.context.store.create({ cwd: this.context.cwd, model: this.model.model })
     this.sessionId = meta.id
     this.messages = [await buildSystemPrompt(this.context.cwd, this.permission)]
     this.tokens = 0
+    this.todos = []
+    this.turnIndex = 0
+    this.goalSession?.reset()
     this.commit({ role: 'system', text: `新会话 ${meta.id}` })
   }
 

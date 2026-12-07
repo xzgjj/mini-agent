@@ -16,17 +16,22 @@ export const SUBAGENT_TOOL: ToolSchema = {
   type: 'function',
   function: {
     name: 'subagent',
-    description: 'Delegate one self-contained task to a fresh child agent. The child cannot talk to the user; return one final report. Use only when the task benefits from a separate context.',
+    description: 'Delegate one self-contained task to a fresh child agent and wait for its final report. The child cannot talk to the user, so ask the parent to relay findings. Use when a separate context pays off.',
     parameters: {
       type: 'object',
       properties: {
         label: { type: 'string', description: 'Short Chinese label shown in the parent list.' },
         prompt: { type: 'string', description: 'Complete, self-contained task with acceptance criteria.' },
-        run_in_background: { type: 'boolean', description: 'Mark a task that does not block the next step.' },
       },
       required: ['label', 'prompt'],
     },
   },
+}
+
+/** Stricter of two child permissions; a child may never outrank its parent. */
+export function stricterPermission(left: SubagentPermission, right: SubagentPermission): SubagentPermission {
+  const rank: Record<SubagentPermission, number> = { plan: 0, ask: 1, acceptEdits: 2 }
+  return rank[left] <= rank[right] ? left : right
 }
 
 /** Parent mode → child snapshot: read-only stays read-only; writes need approval. */
@@ -39,8 +44,9 @@ export function childPermission(parent: PermissionMode): SubagentPermission {
 export interface SubagentSourceOptions {
   manager: SubagentManager
   maxDepth: number
-  maxSteps: number
   maxTokens: number
+  /** Configured child permission; the effective one is the stricter of this and the parent snapshot. */
+  permission: SubagentPermission
   /** Default whitelist; `undefined` means every tool the parent has. */
   toolFilter?: readonly string[]
   /** Provider/transcript/runtime wiring owned by the composition root. */
@@ -82,13 +88,13 @@ export async function executeSubagent(
     label,
     prompt,
     parentDepth: control.depth,
-    maxSteps: options.maxSteps,
     maxTokens: options.maxTokens,
-    permission: control.permission,
+    permission: stricterPermission(control.permission, options.permission),
     ...(filter === undefined ? {} : { toolFilter: filter }),
-    runInBackground: args['run_in_background'] === true,
     cwd: context.cwd,
   }
+  // 一次性委派：父步骤停在这次工具调用上，等子会话结算后拿回一条报告。
+  // 没有后台句柄，所以不存在「父回合继续跑、结果稍后回来」的语义。
   const handle = options.manager.run(request, {
     ...options.buildDeps(context),
     parentContext: context,

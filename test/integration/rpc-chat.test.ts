@@ -290,7 +290,7 @@ test('审批卡片等待中 cancel：关闭卡片，下一 prompt 不被 BUSY �
   await client.request('shutdown')
 })
 
-test('plan 模式 → exit_plan_mode 审批 → 切到 acceptEdits 并继续', async () => {
+test('plan 模式 → exit_plan_mode 审批 → 同回合的写入真的落盘', async () => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-plan-'))
   const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-plan-cwd-'))
   dirs.push(home, workspace)
@@ -299,6 +299,13 @@ test('plan 模式 → exit_plan_mode 审批 → 切到 acceptEdits 并继续', a
     if (request === 1) {
       sse(res, [
         { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_plan', type: 'function', function: { name: 'exit_plan_mode', arguments: '{"plan":"1. 读代码\\n2. 改一处"}' } }] }, finish_reason: 'tool_calls' }] }
+      ])
+      return
+    }
+    if (request === 2) {
+      // 批准之后的同一下一步：写工具必须已经可用，且执行时读到 acceptEdits。
+      sse(res, [
+        { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_write', type: 'function', function: { name: 'write', arguments: '{"path":"plan.txt","content":"approved"}' } }] }, finish_reason: 'tool_calls' }] }
       ])
       return
     }
@@ -334,6 +341,9 @@ test('plan 模式 → exit_plan_mode 审批 → 切到 acceptEdits 并继续', a
   assert.equal(changed.permission, 'acceptEdits')
   const reply = await turn
   assert.equal(reply.text, '计划已批准')
+  assert.equal(reply.toolCalls, 2)
+  // P0 回归：权限上下文被冻结时，这一步会以 PERMISSION 失败、文件不存在。
+  assert.equal((await readFile(join(workspace, 'plan.txt'), 'utf8')).trim(), 'approved')
   await client.request('shutdown')
 })
 
@@ -903,5 +913,54 @@ test('能力未知的路由：先按支持图片发送，不静默降级', async
   await client.request('prompt', { message: '看图', images: [imagePath] })
   assert.match(body, /"image_url"/u, '未知能力按支持图片处理')
 
+  await client.request('shutdown')
+})
+
+test('goal：显式创建 → 三轮无进展 blocked(stalled) → clear 墓碑', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-goal-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-min-rpc-goal-cwd-'))
+  dirs.push(home, workspace)
+  let requests = 0
+  const baseUrl = await serve((_request, res) => {
+    requests += 1
+    sse(res, textTurn(`round ${String(requests)}`))
+  })
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'dsh-min.mjs'), '--mode', 'rpc', '--cwd', workspace], {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      DSH_MIN_HOME: home,
+      DSH_HOME: home,
+      USERPROFILE: home,
+      HOME: home,
+      DSH_MIN_API_KEY: 'test-key',
+      DSH_MIN_PROVIDER: 'deepseek',
+      DSH_MIN_MODEL: 'test-model',
+      DSH_MIN_BASE_URL: baseUrl,
+      DSH_MIN_PERMISSION: 'ask',
+      DSH_MIN_GOAL_STALLED_ROUNDS: '3',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  children.push(child)
+  const client = new Client(child)
+  const init = await client.request('initialize', { permission: 'ask', newSession: true })
+  assert.equal(init.goal, null)
+  await client.request('session.new')
+
+  const created = await client.request('goal', { command: '完成集成测试目标' })
+  assert.match(String(created.text), /active/u)
+  const start = await client.waitEvent(event => event.type === 'goal-start')
+  assert.equal((start.goal as Record<string, unknown>).maxRounds, 200)
+
+  const end = await client.waitEvent(event => event.type === 'goal-end')
+  assert.equal((end.goal as Record<string, unknown>).phase, 'blocked')
+  assert.equal(((end.goal as Record<string, unknown>).blocker as Record<string, unknown>).code, 'stalled')
+  assert.equal(requests, 3)
+
+  const cleared = await client.request('goal', { command: 'clear' })
+  assert.match(String(cleared.text), /没有目标/u)
+  const nullState = await client.waitEvent(event => event.type === 'goal-state' && event.goal === null)
+  assert.equal(nullState.goal, null)
   await client.request('shutdown')
 })

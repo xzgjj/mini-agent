@@ -19,6 +19,7 @@ import type { CustomProviderConfig, ModelPreset, ProviderApi, ProviderPreset } f
 import { resolveWebConfig } from './web.ts'
 import type { ResolvedWebConfig, WebFileConfig } from './web.ts'
 import { resolveSubagentSettings, type SubagentSettings } from './subagent.ts'
+import { resolveGoalConfig, type GoalConfig } from './goal.ts'
 import { resolveSubagentConfig, resolveUiSettings, type SubagentConfig, type UiSettings } from './ui.ts'
 
 export { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS }
@@ -67,6 +68,8 @@ interface FileConfig {
   ui?: Partial<UiSettings> & { subagent?: Partial<SubagentSettings> }
   /** Delegation switchboard (DSH `subagent.*`). */
   subagent?: Partial<SubagentConfig>
+  /** Goal budget: rounds are the outer limit, steps are unbounded (DSH `goal.*`). */
+  goal?: unknown
   /** Custom model providers, DSH's "自定义模型 API" equivalent. */
   providers?: Record<string, CustomProviderConfig>
   mcpServers?: Record<string, Partial<McpServerConfig>>
@@ -108,6 +111,8 @@ export interface ResolvedConfig {
   ui: UiSettings & { subagent: SubagentSettings }
   /** Resolved `subagent.*` switchboard. */
   subagent: SubagentConfig
+  /** Resolved `goal.*` budget; validated on load. */
+  goal: GoalConfig
   mcpServers: Readonly<Record<string, McpServerConfig>>
   cliTools: Readonly<Record<string, CliToolConfig>>
 }
@@ -212,6 +217,11 @@ export function configPath(home = homeDir()): string {
   return join(home, 'config.json')
 }
 
+/** Path of the one-generation backup kept beside the config. */
+export function configBackupPath(home = homeDir()): string {
+  return `${configPath(home)}.bak`
+}
+
 /** Read config.json; a missing file means "all defaults". */
 async function readFileConfig(home = homeDir()): Promise<FileConfig> {
   let raw: string
@@ -239,33 +249,23 @@ export async function loadConfig(overrides: {
 } = {}): Promise<ResolvedConfig> {
   const file = await readFileConfig()
   const providers = mergeProviders(file.providers)
-  const requested = overrides.provider ?? file.model?.provider ?? process.env['DSH_MIN_PROVIDER'] ?? PINNED_PROVIDER
+  const requested = pickDefined(overrides.provider, file.model?.provider, process.env['DSH_MIN_PROVIDER'], PINNED_PROVIDER) ?? PINNED_PROVIDER
   // 被移除的提供商会留在目录里（可再添加），但当前选择必须回落到置顶的默认厂商。
   const provider = providers[requested]?.disabled === true ? PINNED_PROVIDER : requested
   const preset = providers[provider]
-  const model = overrides.model ?? file.model?.model ?? process.env['DSH_MIN_MODEL'] ?? preset?.defaultModel
-  const baseUrl = overrides.baseUrl ?? file.model?.baseUrl ?? process.env['DSH_MIN_BASE_URL'] ?? preset?.baseURL
+  const model = pickDefined(overrides.model, file.model?.model, process.env['DSH_MIN_MODEL'], preset?.defaultModel)
+  const baseUrl = pickDefined(overrides.baseUrl, file.model?.baseUrl, process.env['DSH_MIN_BASE_URL'], preset?.baseURL)
   if (model === undefined) throw new RuntimeError('CONFIG', `unknown provider "${provider}": pass --model or set model in config`)
   if (baseUrl === undefined) throw new RuntimeError('CONFIG', `unknown provider "${provider}": pass --base-url`)
   const permission = normalizePermission(
-    overrides.permission ?? file.permission ?? process.env['DSH_MIN_PERMISSION'],
+    pickDefined(overrides.permission, file.permission, process.env['DSH_MIN_PERMISSION']),
   )
-  const contextRaw = firstDefined(
-    DEFAULT_CONTEXT_WINDOW,
-    overrides.contextWindow,
-    numberFromEnv('DSH_MIN_CONTEXT_WINDOW'),
-    file.contextWindow,
-  )
+  const contextRaw = pickDefined(overrides.contextWindow, numberFromEnv('DSH_MIN_CONTEXT_WINDOW'), file.contextWindow, DEFAULT_CONTEXT_WINDOW)
   const contextWindowLimit = validPositive(contextRaw, DEFAULT_CONTEXT_WINDOW, 8_000)
-  const maxRaw = firstDefined(
-    DEFAULT_MAX_TOKENS,
-    overrides.maxTokens,
-    numberFromEnv('DSH_MIN_MAX_TOKENS'),
-    file.maxTokens,
-  )
+  const maxRaw = pickDefined(overrides.maxTokens, numberFromEnv('DSH_MIN_MAX_TOKENS'), file.maxTokens, DEFAULT_MAX_TOKENS)
   const maxTokensLimit = validPositive(maxRaw, DEFAULT_MAX_TOKENS, 256)
   const reasoningEffort = normalizeReasoning(
-    overrides.reasoningEffort ?? file.reasoningEffort ?? process.env['DSH_MIN_REASONING'],
+    pickDefined(overrides.reasoningEffort, file.reasoningEffort, process.env['DSH_MIN_REASONING']),
     provider,
   )
   const declared = normalizeModalities(file.model?.inputModalities)
@@ -291,24 +291,33 @@ export async function loadConfig(overrides: {
     web: resolveWebConfig(file.web),
     ui: { ...resolveUiSettings(file.ui), subagent: resolveSubagentSettings(file.ui?.subagent) },
     subagent: resolveSubagentConfig(file.subagent),
+    goal: resolveGoalConfig(file.goal),
     mcpServers: parseMcpServers(file.mcpServers),
     cliTools: parseCliTools(file.cliTools),
   }
 }
 
-/** Source precedence helper: first present value wins, empty layers fall through. */
-function firstDefined<T>(fallback: T, ...candidates: Array<T | null | undefined>): T {
-  for (const value of candidates) {
-    if (value !== undefined && value !== null) return value
+/**
+ * First value that is actually defined, in precedence order.
+ *
+ * The settings chain (flag → config.json → environment → default) is a chain of
+ * `??`; spelling it once keeps `loadConfig` readable and its branch count low.
+ */
+function pickDefined<T>(...values: readonly [...(T | undefined)[], T]): T
+function pickDefined<T>(...values: readonly (T | undefined)[]): T | undefined
+function pickDefined<T>(...values: readonly (T | undefined)[]): T | undefined {
+  for (const value of values) {
+    if (value !== undefined) return value
   }
-  return fallback
+  return undefined
 }
 
-function numberFromEnv(name: string): number | null {
+/** `DSH_MIN_*` numeric overrides; absent or unparsable both mean "not set". */
+function numberFromEnv(name: string): number | undefined {
   const raw = process.env[name]
-  if (raw === undefined || raw.trim() === '') return null
+  if (raw === undefined || raw.trim() === '') return undefined
   const value = Number(raw)
-  return Number.isFinite(value) ? value : null
+  return Number.isFinite(value) ? value : undefined
 }
 
 /** Guard config values once; invalid input falls back instead of shipping nonsense. */
@@ -574,8 +583,20 @@ function optionalPositive(value: unknown, fallback: number, min: number, max: nu
   return value
 }
 
+/**
+ * Persist the resolved file, keeping the previous version beside it.
+ *
+ * The desktop and the CLI can both save settings, and a lost `providers` block
+ * is not something a user can retype from memory. One generation of backup
+ * (`config.json.bak`) makes a bad write recoverable without a version store;
+ * the copy is skipped when the content is unchanged so idle saves stay cheap.
+ */
 async function writeConfig(home: string, config: FileConfig): Promise<void> {
-  await writeAtomic(configPath(home), `${JSON.stringify(config, null, 2)}\n`)
+  const next = `${JSON.stringify(config, null, 2)}\n`
+  const path = configPath(home)
+  const previous = await readFile(path, 'utf8').catch(() => null)
+  if (previous !== null && previous !== next) await writeAtomic(configBackupPath(home), previous)
+  await writeAtomic(path, next)
 }
 
 /** Write via temp+rename so a crash cannot leave half a config. */

@@ -1,18 +1,19 @@
 /**
  * The agent loop: model step → tool calls → tool results → model step.
  *
- * One turn has a hard watchdog (DSH: 1_200_000 ms). Tool failures are fed back
- * to the model as tool results instead of killing the turn; transport/auth
- * failures abort the turn and surface through `RuntimeError`.
+ * One turn has a stall watchdog, not a total elapsed cap: every loop frame
+ * resets it, so a long but productive turn is never cut. A single point that
+ * stops moving warns at 60 minutes and aborts at 120 minutes.
  */
 import { COMPACT_RATIO, estimateMessagesTokens } from './compact.ts'
-import { TURN_TIMEOUT_MS } from './limits.ts'
+import { TURN_STALL_ABORT_MS, TURN_STALL_WARN_MS } from './limits.ts'
 import { RuntimeError, toRuntimeError } from './errors.ts'
 import { pruneToolResults } from './prune.ts'
 import { RepeatGuard, repeatReminderMessage, repeatStopMessage, type RepeatReminder } from './repeat-guard.ts'
 import { executeTool } from './tools.ts'
 import type { ToolRuntime } from './tool-runtime.ts'
-import type { ChatMessage, ContentBlock, ProviderResult, StreamEvent, ToolCall, ToolContext, ToolExecution, ToolSchema, TodoItem, Usage } from './types.ts'
+import type { ChatMessage, ContentBlock, ProviderResult, StreamEvent, ToolCall, ToolContext, ToolContextSource, ToolExecution, ToolSchema, TodoItem, Usage } from './types.ts'
+import { resolveToolContext } from './types.ts'
 import type { ChatProvider } from './factory.ts'
 import { closeOpenToolCalls } from './transcript.ts'
 import { addUsage } from './usage.ts'
@@ -34,6 +35,7 @@ export type LoopEvent =
   | { type: 'tool-end'; call: ToolCall; content: string; isError: boolean }
   | { type: 'todo-updated'; todos: readonly TodoItem[] }
   | { type: 'loop-reminder'; level: number; tool: string; count: number; text: string }
+  | { type: 'stall-warning'; idleMs: number; message: string }
   | { type: 'usage'; usage: Usage }
   | { type: 'done'; result: ProviderResult }
 
@@ -44,11 +46,27 @@ interface LoopOptions {
   tools?: readonly ToolSchema[] | (() => readonly ToolSchema[])
   /** Unified dispatch; absent keeps the legacy built-in switch for bridge callers. */
   toolRuntime?: ToolRuntime
-  toolContext: ToolContext
+  /** Re-read before every call, so a mid-turn permission switch takes effect. */
+  toolContext: ToolContextSource
   signal?: AbortSignal
-  timeoutMs?: number
-  /** Hard cap on model steps in one turn. */
-  maxSteps?: number
+  /** No-frame warning threshold; defaults to `TURN_STALL_WARN_MS`. */
+  stallWarnMs?: number
+  /** No-frame abort threshold; defaults to `TURN_STALL_ABORT_MS`. */
+  stallAbortMs?: number
+  /**
+   * Called once, just before the first model request of the turn is sent.
+   *
+   * Goal rounds use it as the admission ledger: a reserved round only counts
+   * once it actually enters a step, so a turn that fails during preparation
+   * never consumes the goal's round budget (same rule as DSH).
+   */
+  onFirstStep?: () => Promise<void> | void
+  /**
+   * Turn token budget, checked before each model request. One step may exceed
+   * it by its own usage — the cost of a request is only known after it returns;
+   * the next request is refused with `BUDGET`.
+   */
+  maxTokens?: number
   /** Identical-call count that stops a read-only poll or a mutating call. */
   repeatStop?: number
   /** Context ceiling used for pre-request tool-result pruning. */
@@ -71,7 +89,6 @@ interface LoopOptions {
   onEvent?: (event: LoopEvent) => void
 }
 
-const DEFAULT_MAX_STEPS = 64
 const DEFAULT_REPEAT_STOP = 8
 
 interface LoopResult {
@@ -85,28 +102,36 @@ interface LoopResult {
 /** Run one user turn to completion, mutating `messages` in place. */
 export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   const controller = new AbortController()
-  const timeoutMs = options.timeoutMs ?? TURN_TIMEOUT_MS
-  const timer = setTimeout(() => {
-    controller.abort(new RuntimeError('TIMEOUT', `turn exceeded ${String(timeoutMs)} ms`))
-  }, timeoutMs)
   const unlinkAbort = linkAbort(options.signal, controller)
+  const stallWarnMs = options.stallWarnMs ?? TURN_STALL_WARN_MS
+  const stallAbortMs = options.stallAbortMs ?? TURN_STALL_ABORT_MS
+  const stall = createStallWatchdog(stallWarnMs, stallAbortMs, controller, event => {
+    const next = options.intercept === undefined ? event : options.intercept(event)
+    if (next !== null) options.onEvent?.(next)
+  })
+
+  /** The one place a frame leaves the loop: intercept, then the consumer. */
+  const emit = (event: LoopEvent): void => {
+    stall.touch(event.type !== 'stall-warning')
+    const next = options.intercept === undefined ? event : options.intercept(event)
+    if (next !== null) options.onEvent?.(next)
+  }
+
+  // Scale the poll to the configured thresholds so a short test watchdog does
+  // not need a 30-second wait; production stays at the 30s cadence.
+  const checkEveryMs = Math.max(10, Math.min(30_000, Math.floor(Math.min(stallWarnMs, stallAbortMs) / 10)))
+  const timer = setInterval(stall.check, checkEveryMs)
 
   const usage: Usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 }
   let text = ''
   let steps = 0
   let toolCalls = 0
   let overflowTried = false
+  let admitted = false
   const repeat = new RepeatGuard()
   /** Calls dispatched to a tool, for the interrupted-outcome distinction. */
   const started = new Set<string>()
-  const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS
   const repeatStop = options.repeatStop ?? DEFAULT_REPEAT_STOP
-
-  /** The one place a frame leaves the loop: intercept, then the consumer. */
-  const emit = (event: LoopEvent): void => {
-    const next = options.intercept === undefined ? event : options.intercept(event)
-    if (next !== null) options.onEvent?.(next)
-  }
 
   /**
    * A copy with oversized tool bodies pruned. Only the request uses it; the
@@ -121,6 +146,10 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   }
 
   const streamStep = async (markFirstToken: () => void): Promise<ProviderResult> => {
+    if (!admitted) {
+      admitted = true
+      await options.onFirstStep?.()
+    }
     for (;;) {
       try {
         return await options.provider.stream(
@@ -147,7 +176,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
 
   try {
     for (;;) {
-      if (steps >= maxSteps) throw new RuntimeError('TOOL', `step limit ${String(maxSteps)} exceeded`)
+      assertBudget(usage, options.maxTokens)
       steps += 1
       const stepStartedAt = Date.now()
       let firstTokenAt: number | null = null
@@ -211,8 +240,15 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     closeOpenToolCalls(options.messages, runtimeError.code, runtimeError.message, started)
     throw runtimeError
   } finally {
-    clearTimeout(timer)
+    clearInterval(timer)
     unlinkAbort?.()
+  }
+}
+
+/** Refuse the next request once the turn has already spent its budget. */
+function assertBudget(usage: Usage, maxTokens: number | undefined): void {
+  if (maxTokens !== undefined && usage.totalTokens >= maxTokens) {
+    throw new RuntimeError('BUDGET', `token budget ${String(maxTokens)} exhausted after ${String(usage.totalTokens)} tokens`)
   }
 }
 
@@ -277,7 +313,7 @@ async function executeOneCall(
   // Always answer every tool_call: an orphaned call makes the next request a 400.
   options.messages.push({ role: 'tool', content: toolMessageContent(execution), toolCallId: call.id })
   emit({ type: 'tool-end', call, content: execution.content, isError: execution.isError })
-  emitTodoUpdate(call, execution, options.toolContext, emit)
+  emitTodoUpdate(call, execution, resolveToolContext(options.toolContext), emit)
   state.started.delete(call.id)
   return { observation, ...(broken === undefined ? {} : { broken }) }
 }
@@ -291,7 +327,8 @@ async function dispatchCall(
 ): Promise<{ execution: ToolExecution; broken?: RuntimeError }> {
   const { options, controller, repeat } = state
   state.started.add(call.id)
-  let execution = await runTool(call, { ...options.toolContext, signal: controller.signal }, options.toolRuntime)
+  const base = resolveToolContext(options.toolContext)
+  let execution = await runTool(call, { ...base, signal: controller.signal }, options.toolRuntime)
   if (options.spill !== undefined) execution = await options.spill(execution, call)
   if (readOnly && repeat.noteResult(execution.content) && observation.count >= state.repeatStop) {
     const content = repeatStopMessage(call.name, observation.count, 'same-result')
@@ -338,4 +375,40 @@ function accumulate(total: Usage, delta: Usage): void {
   // `addUsage` keeps optional cache/reasoning buckets absent until a provider
   // actually reports them, so a plain assignment here would drop them again.
   Object.assign(total, addUsage(total, delta))
+}
+
+/**
+ * Turn stall watchdog: any real frame refreshes the deadline; a warning frame
+ * does not. A timer checks the threshold and aborts the turn controller.
+ */
+function createStallWatchdog(
+  warnMs: number,
+  abortMs: number,
+  controller: AbortController,
+  emit: (event: LoopEvent) => void,
+): { touch(real: boolean): void; check(): void } {
+  let lastEventAt = Date.now()
+  let warned = false
+  return {
+    touch(real) {
+      if (!real) return
+      lastEventAt = Date.now()
+      warned = false
+    },
+    check() {
+      if (controller.signal.aborted) return
+      const idleMs = Date.now() - lastEventAt
+      if (idleMs >= abortMs) {
+        controller.abort(new RuntimeError('TIMEOUT', `turn made no progress for ${String(Math.round(idleMs / 60_000))} minutes`))
+        return
+      }
+      if (warned || idleMs < warnMs) return
+      warned = true
+      emit({
+        type: 'stall-warning',
+        idleMs,
+        message: `turn has made no progress for ${String(Math.round(idleMs / 60_000))} minutes; it will abort at ${String(Math.round(abortMs / 60_000))} minutes`,
+      })
+    },
+  }
 }

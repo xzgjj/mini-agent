@@ -14,6 +14,7 @@
  * - Ids are prefixes: a 4–32 hex prefix resolves to one session or throws.
  */
 import type { TurnStats } from './turn-stats.ts'
+import type { GoalState } from './goal.ts'
 import type { ChatMessage, TodoItem } from './types.ts'
 
 export interface SessionMeta {
@@ -43,6 +44,8 @@ export interface SessionRecord {
   checkpoint: CompactionCheckpoint | null
   /** Last committed task list; empty for a session that never used `todo_write`. */
   todos: TodoItem[]
+  /** Last committed goal snapshot, or null for a session without a goal. */
+  goal: GoalState | null
   /** Per-turn stats, oldest first. */
   turnStats: TurnStats[]
 }
@@ -65,6 +68,10 @@ export interface SessionRepository extends TurnPersistence {
   retitle(id: string, title: string): Promise<void>
   /** Current task list, or [] when the session never used `todo_write`. */
   loadTodos(id: string): Promise<TodoItem[]>
+  /** Persist a goal snapshot; `null` writes a tombstone for `/goal clear`. */
+  appendGoal(id: string, goal: GoalState | null): Promise<void>
+  /** Last valid goal row, or null for an old/never-goal/cleared session. */
+  loadGoal(id: string): Promise<GoalState | null>
   /** @throws {RuntimeError} `CONFIG` when the id is unknown, ambiguous or malformed. */
   load(id: string): Promise<SessionRecord>
   list(): Promise<SessionMeta[]>

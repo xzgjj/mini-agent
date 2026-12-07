@@ -23,8 +23,6 @@
 
   /** A live title must stay put for this long before it may change again. */
   const MIN_TITLE_MS = 150
-  /** Distance from the bottom that still counts as "following" the stream. */
-  const FOLLOW_THRESHOLD_PX = 24
   /** Reasoning collapses to one line; this is its character budget. */
   const REASONING_LIMIT = 120
   /** A tool row shows one target line; same budget as `summarizeArguments`. */
@@ -243,11 +241,6 @@
     return Math.max(0, Math.min(next, max))
   }
 
-  /** Only auto-scroll while the reader is already at the bottom. */
-  function shouldFollow(scrollHeight, scrollTop, clientHeight, threshold = FOLLOW_THRESHOLD_PX) {
-    return Number(scrollHeight) - Number(scrollTop) - Number(clientHeight) <= threshold
-  }
-
   function turnStatus(messages) {
     let status = null
     let streaming = false
@@ -412,39 +405,95 @@
    * the answer bubbles; tools and reasoning live inside the card; system rows
    * stay where they appeared. Keys are stable for keyed DOM reuse.
    */
-  function buildTimeline(messages, meta) {
+  /**
+   * 消息 → 时间线单元。
+   *
+   * `cache`（可选）保存上一次的 `{ messages, units }`：消息是追加式的，前缀不变时
+   * 只重建最后一个回合，避免每帧对整段会话重算卡片与单元。
+   */
+  function buildTimeline(messages, meta, cache) {
     const list = Array.isArray(messages) ? messages : []
-    const cards = new Map(buildCards(list, meta).map(card => [card.id, card]))
-    const units = []
-    let turn = 0
-    let index = 0
+    const from = reuseStart(list, cache)
+    const units = from === 0 || cache === undefined
+      ? []
+      : cache.units.filter(unit => unit.at < from)
+    let turn = units.length === 0 ? 0 : units[units.length - 1].turn
+    const cards = new Map(buildCards(from === 0 ? list : list.slice(from), meta).map(card => [card.id, card]))
+    let index = from
     while (index < list.length) {
-      const message = list[index]
-      if (message === null || typeof message !== 'object') {
-        index += 1
-        continue
-      }
-      if (message.role !== 'user') {
-        const unit = innerUnit(message, turn)
-        if (unit !== null) units.push(unit)
-        index += 1
-        continue
-      }
-      turn += 1
-      units.push({ key: `user:${String(message.id)}`, kind: 'user', message, turn })
-      const stop = nextUserIndex(list, index + 1)
-      const slice = list.slice(index + 1, stop)
-      const card = cardFor(slice, cards)
-      // The timeline owns the turn number, so a turn without a card earlier in
-      // the session cannot shift the anchors the rail and the card both use.
-      if (card !== undefined) units.push({ key: `card:${card.id}`, kind: 'card', card: { ...card, turn } })
-      for (const inner of slice) {
-        const unit = innerUnit(inner, turn)
-        if (unit !== null) units.push(unit)
-      }
-      index = stop
+      const step = appendAt(list, index, turn, cards, units)
+      index = step.next
+      turn = step.turn
     }
+    if (cache !== undefined) {
+      cache.messages = list
+      cache.units = units
+    }
+    markLive(list, units)
     return units
+  }
+
+  /**
+   * 最后一个回合可能还在长（流式文本原地追加、工具结果陆续写入），所以它的单元
+   * 每次都给一个新的 stamp 对象，强制重绘；更早的回合只认消息引用，引用没变就不动。
+   * 用 `{}` 而不是计数器，是为了让增量结果与全量结果在结构上相等。
+   */
+  function markLive(list, units) {
+    const from = lastUserIndex(list)
+    for (const unit of units) {
+      if (unit.at >= from) unit.stamp = {}
+    }
+  }
+
+  function lastUserIndex(list) {
+    for (let index = list.length - 1; index >= 0; index -= 1) {
+      if (list[index]?.role === 'user') return index
+    }
+    return 0
+  }
+
+  /** 加一个消息位点；用户行同时开启回合、生成卡片并吞掉其后的回合内容。 */
+  function appendAt(list, index, turn, cards, units) {
+    const message = list[index]
+    if (message === null || typeof message !== 'object') return { next: index + 1, turn }
+    if (message.role !== 'user') {
+      const unit = innerUnit(message, turn, index)
+      if (unit !== null) units.push(unit)
+      return { next: index + 1, turn }
+    }
+    turn += 1
+    units.push({ key: `user:${String(message.id)}`, kind: 'user', message, turn, at: index, stamp: message })
+    const stop = nextUserIndex(list, index + 1)
+    const slice = list.slice(index + 1, stop)
+    const card = cardFor(slice, cards)
+    // The timeline owns the turn number, so a turn without a card earlier in
+    // the session cannot shift the anchors the rail and the card both use.
+    if (card !== undefined) {
+      units.push({ key: `card:${card.id}`, kind: 'card', card: { ...card, turn }, at: index, stamp: slice.at(-1) })
+    }
+    for (let inner = index + 1; inner < stop; inner += 1) {
+      const unit = innerUnit(list[inner], turn, inner)
+      if (unit !== null) units.push(unit)
+    }
+    return { next: stop, turn }
+  }
+
+  /**
+   * 可复用的前缀终点：最后一个 user 行。
+   *
+   * 一个回合（user 之后的 assistant/tool 行）在回合结束前都可能继续增长，所以
+   * 只有它之前的单元能原样复用；引用比较只花常数级时间，不重建卡片。
+   */
+  function reuseStart(list, cache) {
+    if (cache === undefined || cache.messages === null || cache.messages === undefined) return 0
+    const previous = cache.messages
+    const limit = Math.min(previous.length, list.length)
+    let common = 0
+    while (common < limit && previous[common] === list[common]) common += 1
+    for (let index = common - 1; index >= 0; index -= 1) {
+      if (list[index]?.role === 'user') return index
+    }
+    return 0
   }
 
   function nextUserIndex(messages, from) {
@@ -462,17 +511,16 @@
     return id === null ? undefined : cards.get(String(id))
   }
 
-  function innerUnit(message, turn) {
-    if (message.role === 'system') return { key: `system:${String(message.id)}`, kind: 'system', message }
+  function innerUnit(message, turn, at) {
+    if (message.role === 'system') return { key: `system:${String(message.id)}`, kind: 'system', message, at, stamp: message }
     if (message.role !== 'assistant') return null
     // Whitespace-only text is not an answer; a live caret still deserves a bubble.
     if (String(message.text ?? '').trim() === '' && message.streaming !== true) return null
-    return { key: `answer:${String(message.id)}`, kind: 'answer', message, turn }
+    return { key: `answer:${String(message.id)}`, kind: 'answer', message, turn, at, stamp: message }
   }
 
   return {
     MIN_TITLE_MS,
-    FOLLOW_THRESHOLD_PX,
     REASONING_LIMIT,
     REASONING_STEP,
     TARGET_LIMIT,
@@ -489,7 +537,6 @@
     statusTitle,
     stableTitle,
     anchorScroll,
-    shouldFollow,
     buildCard,
     buildCards,
     buildTimeline

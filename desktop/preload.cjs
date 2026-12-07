@@ -16,6 +16,7 @@ const CHANNELS = Object.freeze({
   agentCancel: 'desktop:agent:cancel',
   agentRespond: 'desktop:agent:respond',
   agentCompact: 'desktop:agent:compact',
+  agentGoal: 'desktop:agent:goal',
   agentPermissionSet: 'desktop:agent:permission',
   agentModelSet: 'desktop:agent:model',
   agentSessionNew: 'desktop:agent:session:new',
@@ -50,6 +51,16 @@ const CHANNELS = Object.freeze({
   appSetModel: 'desktop:app:model',
   appTheme: 'desktop:app:theme',
   appTrace: 'desktop:app:trace',
+  appQuit: 'desktop:app:quit',
+  appUpdate: 'desktop:app:update',
+  appUpdateOpen: 'desktop:app:update:open',
+  speechState: 'desktop:speech:state',
+  speechSetEnabled: 'desktop:speech:enabled',
+  speechDownload: 'desktop:speech:download',
+  speechReload: 'desktop:speech:reload',
+  speechChooseDir: 'desktop:speech:dir',
+  speechEvent: 'desktop:speech:event',
+  voiceTranscribe: 'desktop:voice:transcribe',
   windowMinimize: 'desktop:window:minimize',
   windowToggle: 'desktop:window:toggle',
   windowClose: 'desktop:window:close'
@@ -76,6 +87,7 @@ contextBridge.exposeInMainWorld('miniAgent', {
     cancel: session => ipcRenderer.invoke(CHANNELS.agentCancel, { session }),
     respond: (requestId, allow, feedback = '', session) => ipcRenderer.invoke(CHANNELS.agentRespond, { requestId, allow, feedback, session }),
     compact: (focus, session) => ipcRenderer.invoke(CHANNELS.agentCompact, { focus, session }),
+    goal: (command, session) => ipcRenderer.invoke(CHANNELS.agentGoal, { command, session }),
     setPermission: (mode, session) => ipcRenderer.invoke(CHANNELS.agentPermissionSet, { mode, session }),
     setModel: (value, session) => ipcRenderer.invoke(CHANNELS.agentModelSet, { value, session }),
     newSession: permission => ipcRenderer.invoke(CHANNELS.agentSessionNew, { permission }),
@@ -93,6 +105,9 @@ contextBridge.exposeInMainWorld('miniAgent', {
   },
   app: {
     state: () => ipcRenderer.invoke(CHANNELS.appState),
+    /** 更新检查只回展示状态；URL 由主进程持有，renderer 不能指定。 */
+    update: force => ipcRenderer.invoke(CHANNELS.appUpdate, { force: force === true }),
+    openUpdate: () => ipcRenderer.invoke(CHANNELS.appUpdateOpen),
     settings: () => ipcRenderer.invoke(CHANNELS.appSettings),
     setSettings: patch => ipcRenderer.invoke(CHANNELS.appSettingsSet, patch),
     sessions: () => ipcRenderer.invoke(CHANNELS.appSessions),
@@ -100,7 +115,22 @@ contextBridge.exposeInMainWorld('miniAgent', {
     workspace: () => ipcRenderer.invoke(CHANNELS.appWorkspace),
     setModel: value => ipcRenderer.invoke(CHANNELS.appSetModel, { value }),
     trace: session => ipcRenderer.invoke(CHANNELS.appTrace, { session }),
+    /** 真正退出应用；窗口 × 只收起，跑的是 `window.close`。 */
+    quit: () => ipcRenderer.invoke(CHANNELS.appQuit),
     onTheme: listener => on(CHANNELS.appTheme, listener)
+  },
+  speech: {
+    /** 插件状态只含模型目录/状态/进度；下载与加载都在主进程。 */
+    state: () => ipcRenderer.invoke(CHANNELS.speechState),
+    setEnabled: enabled => ipcRenderer.invoke(CHANNELS.speechSetEnabled, { enabled: enabled === true }),
+    download: () => ipcRenderer.invoke(CHANNELS.speechDownload),
+    reload: () => ipcRenderer.invoke(CHANNELS.speechReload),
+    chooseDir: () => ipcRenderer.invoke(CHANNELS.speechChooseDir),
+    onState: listener => on(CHANNELS.speechEvent, listener)
+  },
+  voice: {
+    /** 只传 WAV base64；模型、临时文件与 PowerShell 都留在主进程。 */
+    transcribe: audio => ipcRenderer.invoke(CHANNELS.voiceTranscribe, { audio })
   },
   workspace: {
     list: () => ipcRenderer.invoke(CHANNELS.appWorkspaceList),

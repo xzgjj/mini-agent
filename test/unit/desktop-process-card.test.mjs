@@ -4,6 +4,7 @@ import { describe, it } from 'node:test'
 
 const require = createRequire(import.meta.url)
 const ProcessCard = require('../../desktop/renderer/process-card.cjs')
+const ScrollPolicy = require('../../desktop/renderer/scroll-policy.cjs')
 
 /** Deep-freeze a fixture so any accidental mutation throws in strict mode. */
 function frozen(value) {
@@ -157,10 +158,10 @@ describe('process-card: 滚动', () => {
   })
 
   it('只有贴底 24px 内才跟随', () => {
-    assert.equal(ProcessCard.shouldFollow(1_000, 700, 300), true)
-    assert.equal(ProcessCard.shouldFollow(1_000, 676, 300), true)
-    assert.equal(ProcessCard.shouldFollow(1_000, 600, 300), false)
-    assert.equal(ProcessCard.shouldFollow(1_000, 700, 300, 0), true)
+    assert.equal(ScrollPolicy.stickAfterScroll({ scrollHeight: 1_000, scrollTop: 700, clientHeight: 300 }), true)
+    assert.equal(ScrollPolicy.stickAfterScroll({ scrollHeight: 1_000, scrollTop: 676, clientHeight: 300 }), true)
+    assert.equal(ScrollPolicy.stickAfterScroll({ scrollHeight: 1_000, scrollTop: 600, clientHeight: 300 }), false)
+    assert.equal(ScrollPolicy.stickAfterScroll({ scrollHeight: 1_000, scrollTop: 700, clientHeight: 300 }, 0), true)
   })
 })
 
@@ -271,4 +272,48 @@ describe('process-card: 回合重建', () => {
     assert.equal(units[2].card.id, 'a1')
     assert.equal(units[2].card.turn, 2)
   })
+})
+
+describe('时间线增量构建', () => {
+  const first = [
+    { id: 'u1', role: 'user', text: '第一问' },
+    { id: 'a1', role: 'assistant', text: '第一答', status: 'done', streaming: false, startedAt: 1, endedAt: 2 },
+    { id: 'u2', role: 'user', text: '第二问' },
+    { id: 'a2', role: 'assistant', text: '正在', status: 'running', streaming: true, startedAt: 3, endedAt: null }
+  ]
+
+  it('前缀不变时只重建最后一个回合，结果与全量构建一致', () => {
+    const cache = { messages: null, units: [] }
+    const before = ProcessCard.buildTimeline(first, undefined, cache)
+    const grown = [...first.slice(0, 3), { ...first[3], text: '正在写' }]
+    const incremental = ProcessCard.buildTimeline(grown, undefined, cache)
+    assert.deepEqual(incremental, ProcessCard.buildTimeline(grown))
+    // 已完成回合的单元对象被原样复用，不再重新算卡片。
+    assert.equal(incremental[0], before[0])
+    assert.equal(incremental[1], before[1])
+    assert.notEqual(incremental[3], before[3])
+  })
+
+  it('历史被改写（压缩/重载）时回退整段重建', () => {
+    const cache = { messages: null, units: [] }
+    ProcessCard.buildTimeline(first, undefined, cache)
+    const replaced = [{ id: 'u9', role: 'user', text: '压缩后的摘要' }, { id: 'a9', role: 'assistant', text: '继续', status: 'done', streaming: false }]
+    assert.deepEqual(ProcessCard.buildTimeline(replaced, undefined, cache), ProcessCard.buildTimeline(replaced))
+  })
+  it('流式文本原地追加时最后一个回合仍会重绘', () => {
+    const cache = { messages: null, units: [] }
+    const live = [
+      { id: 'u1', role: 'user', text: '第一问' },
+      { id: 'a1', role: 'assistant', text: '第一答', status: 'done', streaming: false, startedAt: 1, endedAt: 2 },
+      { id: 'u2', role: 'user', text: '第二问' },
+      { id: 'a2', role: 'assistant', text: '答', status: 'running', streaming: true, startedAt: 3, endedAt: null }
+    ]
+    const before = ProcessCard.buildTimeline(live, undefined, cache)
+    // 渲染层按事件原地追加 text，引用不变：只看引用会漏掉这一帧。
+    live[3].text = '答更多'
+    const after = ProcessCard.buildTimeline(live, undefined, cache)
+    assert.notEqual(after.at(-1).stamp, before.at(-1).stamp)
+    assert.equal(after[0], before[0])
+  })
+
 })

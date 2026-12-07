@@ -70,6 +70,14 @@ describe('桌面打包白名单', () => {
     assert.deepEqual(problems, [], problems.join('；'))
   })
 
+  it('便携版每次启动用独立临时目录，避免互删 runtime', async () => {
+    const manifest = JSON.parse(await readFile(join(DESKTOP, 'package.json'), 'utf8'))
+    // electron-builder 26 只有 unpackDirName=true 才不写死 UNPACK_DIR_NAME，
+    // 改用本次启动唯一的 $PLUGINSDIR；false/字符串都会落到固定 $TEMP 目录，
+    // 第二次启动会 RMDir 掉第一次的 resources/runtime，报 dsh-min.mjs 缺失。
+    assert.equal(manifest.build.portable.unpackDirName, true)
+  })
+
   it('渲染层脚本与样式都能被 renderer/** 覆盖，且都在 index.html 里登记', async () => {
     const manifest = JSON.parse(await readFile(join(DESKTOP, 'package.json'), 'utf8'))
     const covered = specifier => manifest.build.files.map(toRegExp).some(pattern => pattern.test(specifier))

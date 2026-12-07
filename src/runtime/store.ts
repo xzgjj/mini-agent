@@ -5,12 +5,14 @@
  * a linear scan, which keeps crash recovery trivial (a torn last line is ignored).
  */
 import { randomUUID } from 'node:crypto'
+import type { Stats } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { appendFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { RuntimeError } from './errors.ts'
+import { isGoalState, type GoalState } from './goal.ts'
 import type { CompactionCheckpoint, SessionMeta, SessionRecord, SessionRepository } from './repository.ts'
 import { sessionDirectory } from './spill-local.ts'
 import type { ChatMessage, MessageContent, TodoItem } from './types.ts'
@@ -29,6 +31,7 @@ type StoredLine =
   | { type: 'title'; title: string }
   | (CompactionCheckpoint & { type: 'compact' })
   | { type: 'todo'; items: TodoItem[]; at: string }
+  | { type: 'goal'; goal: GoalState | null; at: string }
   | { type: 'turn-error'; turnId: string; code: string; message: string; at: string }
   | (TurnStats & { type: 'turn-stats' })
 
@@ -39,6 +42,8 @@ const SESSION_ID = /^[a-f0-9]{8}$/u
 export class SessionStore implements SessionRepository {
   readonly root: string
   private readonly spillRoot: string
+  /** Header cache keyed by file name; invalidated by size+mtime. */
+  private readonly listCache = new Map<string, { mtimeMs: number; size: number; meta: SessionMeta | null }>()
 
   constructor(root = join(process.env['DSH_MIN_HOME'] ?? join(homedir(), '.dsh-min'), 'sessions')) {
     this.root = root
@@ -100,6 +105,16 @@ export class SessionStore implements SessionRepository {
     })
   }
 
+  /** Persist a full goal snapshot; `null` writes a clear tombstone. */
+  async appendGoal(id: string, goal: GoalState | null): Promise<void> {
+    if (goal !== null && !isGoalState(goal)) throw new RuntimeError('CONFIG', 'refusing to persist a malformed goal')
+    const resolved = await this.resolve(id)
+    const line = { type: 'goal', goal, at: new Date().toISOString() }
+    await appendFile(this.path(resolved), `${JSON.stringify(line)}\n`, 'utf8').catch(error => {
+      throw new RuntimeError('CONFIG', `cannot append session ${id}: ${errorMessage(error)}`)
+    })
+  }
+
   /** Persist a derived title (first user line). */
   async retitle(id: string, title: string): Promise<void> {
     const resolved = await this.resolve(id)
@@ -143,7 +158,7 @@ export class SessionStore implements SessionRepository {
     const resolved = await this.resolve(id)
     const raw = await readFile(this.path(resolved), 'utf8')
     const lines = raw.split('\n').filter(line => line.trim() !== '')
-    const state: LoadState = { header: null, messages: [], turnStats: [], title: '', checkpoint: null, todos: [] }
+    const state: LoadState = { header: null, messages: [], turnStats: [], title: '', checkpoint: null, todos: [], goal: null }
     for (const line of lines) {
       try {
         applyStoredLine(JSON.parse(line), state)
@@ -159,6 +174,7 @@ export class SessionStore implements SessionRepository {
       messages: state.messages,
       checkpoint: state.checkpoint,
       todos: state.todos,
+      goal: state.goal,
       // Keep every turn: the trajectory is a ledger of the whole session, and
       // the raw transcript is still stored even when a checkpoint summarizes it.
       turnStats: state.turnStats,
@@ -184,6 +200,28 @@ export class SessionStore implements SessionRepository {
     return items
   }
 
+  /** Scan the log for the last valid goal snapshot. */
+  async loadGoal(id: string): Promise<GoalState | null> {
+    const resolved = await this.resolve(id)
+    const raw = await readFile(this.path(resolved), 'utf8').catch(error => {
+      throw new RuntimeError('CONFIG', `cannot read session ${id}: ${errorMessage(error)}`)
+    })
+    let goal: GoalState | null = null
+    for (const line of raw.split('\n')) {
+      if (!line.includes('"type":"goal"')) continue
+      try {
+        const parsed = JSON.parse(line) as StoredLine
+        if (parsed.type === 'goal') {
+          if (parsed.goal === null) goal = null
+          else if (isGoalState(parsed.goal)) goal = parsed.goal
+        }
+      } catch {
+        // torn write: keep the previous snapshot
+      }
+    }
+    return goal
+  }
+
   /** Newest sessions first; unreadable files are skipped. */
   async list(): Promise<SessionMeta[]> {
     let names: string[]
@@ -192,37 +230,45 @@ export class SessionStore implements SessionRepository {
     } catch {
       return []
     }
-    const metas: SessionMeta[] = []
+    const metas: Array<{ meta: SessionMeta; at: number }> = []
     for (const name of names) {
       if (!name.endsWith('.jsonl')) continue
+      const file = join(this.root, name)
       try {
-        const raw = await readFile(join(this.root, name), 'utf8')
-        const lines = raw.split('\n').filter(line => line.trim() !== '')
-        const state: ListState = { header: null, title: '', first: [] }
-        const fileId = name.slice(0, -'.jsonl'.length)
-        for (const line of lines) {
-          try {
-            applyListRow(JSON.parse(line), fileId, state)
-          } catch {
-            continue // torn write: ignore the last partial line
-          }
-        }
-        if (state.header !== null) metas.push({ ...state.header, title: state.title === '' ? deriveTitle(state.first) : state.title })
+        const info = await stat(file)
+        const meta = await this.#metaOf(name, file, info)
+        if (meta !== null) metas.push({ meta, at: info.mtimeMs })
       } catch {
-        continue
+        this.listCache.delete(name)
       }
     }
-    const withTime = await Promise.all(
-      metas.map(async meta => {
-        try {
-          const info = await stat(join(this.root, `${meta.id}.jsonl`))
-          return { meta, at: info.mtimeMs }
-        } catch {
-          return { meta, at: 0 }
-        }
-      }),
-    )
-    return withTime.sort((a, b) => b.at - a.at).map(item => item.meta)
+    return metas.sort((a, b) => b.at - a.at).map(item => item.meta)
+  }
+
+  /**
+   * Parse a session header once per file version.
+   *
+   * `sessions list` used to read every session's bytes on every call; the panel
+   * refreshes after each turn, so the cost grew with the whole history. Size and
+   * mtime change on any append, which makes them a sufficient cache key.
+   */
+  async #metaOf(name: string, file: string, info: Stats): Promise<SessionMeta | null> {
+    const cached = this.listCache.get(name)
+    if (cached !== undefined && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.meta
+    const raw = await readFile(file, 'utf8')
+    const state: ListState = { header: null, title: '', first: [] }
+    const fileId = name.slice(0, -'.jsonl'.length)
+    for (const line of raw.split('\n')) {
+      if (line.trim() === '') continue
+      try {
+        applyListRow(JSON.parse(line), fileId, state)
+      } catch {
+        continue // torn write: ignore the last partial line
+      }
+    }
+    const meta = state.header === null ? null : { ...state.header, title: state.title === '' ? deriveTitle(state.first) : state.title }
+    this.listCache.set(name, { mtimeMs: info.mtimeMs, size: info.size, meta })
+    return meta
   }
 
   /** Delete one session and its spill directory. */
@@ -290,6 +336,7 @@ interface LoadState {
   title: string
   checkpoint: CompactionCheckpoint | null
   todos: TodoItem[]
+  goal: GoalState | null
 }
 
 /** What `list` needs from one log: header, derived title and the first user line. */
@@ -341,6 +388,11 @@ const STORED_ROWS: Readonly<Record<string, RowHandler>> = {
   todo: (value, state) => {
     const items = (value as { items?: unknown }).items
     if (isTodoList(items)) state.todos = items
+  },
+  goal: (value, state) => {
+    const goal = (value as { goal?: unknown }).goal
+    if (goal === null) state.goal = null
+    else if (isGoalState(goal)) state.goal = goal
   },
   'turn-stats': (value, state) => {
     if (isTurnStats(value)) state.turnStats.push({ ...value, final: true })
@@ -417,3 +469,5 @@ function countMessageLines(raw: string): number {
   }
   return count
 }
+
+

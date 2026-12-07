@@ -10,6 +10,7 @@
     "src/legacy.ts",
     "desktop/main.mjs",
     "desktop/preload.cjs",
+    "desktop/lib/sensevoice-worker.cjs",
     "desktop/scripts/prepare-vendor.mjs",
     "desktop/scripts/prepare-native.mjs",
     "desktop/scripts/prepare-node.mjs",
@@ -24,6 +25,11 @@
     "desktop/renderer/attachment-ui.cjs",
     "desktop/renderer/stats-model.cjs",
     "desktop/renderer/stats-pills-ui.cjs",
+    "desktop/renderer/turn-tail.cjs",
+    "desktop/renderer/turn-tail-ui.cjs",
+    "desktop/renderer/update-model.cjs",
+    "desktop/renderer/voice-wav.cjs",
+    "desktop/renderer/voice-input.cjs",
     "desktop/renderer/trajectory-model.cjs",
     "desktop/renderer/trajectory-ui.cjs",
     "desktop/renderer/markdown.cjs",
@@ -34,7 +40,9 @@
   ],
   "ignoreDependencies": [
     "node-pty",
-    "electron"
+    "electron",
+    "sherpa-onnx-node",
+    "sherpa-onnx-win-x64"
   ],
   "ignoreExportsUsedInFile": true,
   "ignoreBinaries": ["pwsh"]

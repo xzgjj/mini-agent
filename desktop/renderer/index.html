@@ -49,6 +49,10 @@
           <span class="rail-foot-name">mini-agent</span>
           <span class="rail-foot-key" id="rail-key">API key · 检查中</span>
         </div>
+        <button class="rail-update" id="rail-update" type="button" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v8"></path><path d="m4.8 8 3.2 3.2L11.2 8"></path><path d="M3.5 13h9"></path></svg>
+          <span id="rail-update-label">更新</span>
+        </button>
       </footer>
     </aside>
 
@@ -76,6 +80,15 @@
           </div>
         </div>
 
+        <div class="goal-strip" id="goal-strip" hidden>
+          <span class="goal-dot" id="goal-dot"></span>
+          <strong class="goal-phase" id="goal-phase">目标</strong>
+          <span class="goal-objective" id="goal-objective"></span>
+          <span class="goal-meta" id="goal-meta"></span>
+          <button class="goal-action" id="goal-toggle" type="button">暂停</button>
+          <button class="goal-action" id="goal-clear" type="button">清除</button>
+        </div>
+
         <div class="approval" id="approval" hidden>
           <div class="approval-head">
             <strong id="approval-title">等待审批</strong>
@@ -95,12 +108,22 @@
               <ul class="composer-menu-list" id="composer-menu-list"></ul>
             </div>
             <ul class="attachment-strip" id="attachment-strip" hidden></ul>
+            <div class="voice-strip" id="voice-strip" hidden>
+              <span class="voice-dot" aria-hidden="true"></span>
+              <span class="voice-status" id="voice-status">正在听…</span>
+              <span class="voice-meter" aria-hidden="true"><i id="voice-level"></i></span>
+              <button class="voice-action" id="voice-cancel" type="button">取消</button>
+              <button class="voice-action is-primary" id="voice-stop" type="button">停止</button>
+            </div>
             <textarea id="prompt" rows="3" placeholder="问 mini-agent，Enter 发送，Shift+Enter 换行；文件可直接拖进来"></textarea>
             <div class="composer-toolbar">
               <button class="composer-chip" id="composer-permission" type="button" title="权限模式（打开设置）">ask</button>
               <span class="composer-hint" id="composer-hint">Shift+Enter 换行 · Esc 停止</span>
               <span class="composer-spacer"></span>
               <button class="composer-chip" id="composer-model" type="button" title="模型（打开设置）">—</button>
+              <button class="composer-mic" id="voice-input" type="button" title="语音输入（点击开始）" aria-label="语音输入">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2.5" width="4" height="7" rx="2"></rect><path d="M4 7.5a4 4 0 0 0 8 0"></path><path d="M8 11.5V13"></path><path d="M6.2 13h3.6"></path></svg>
+              </button>
               <button class="composer-primary is-stop" id="stop" type="button" hidden>停止</button>
               <button class="composer-primary is-send" id="send" type="button">发送</button>
             </div>
@@ -164,6 +187,13 @@
           <section class="settings-page" data-page="general" hidden>
             <h3>通用</h3>
             <div class="kv"><span>版本</span><strong id="drawer-version">mini-agent</strong></div>
+            <div class="settings-update" id="settings-update">
+              <div class="settings-update-main">
+                <strong id="settings-update-state">尚未检查</strong>
+                <span class="hint" id="settings-update-hint">启动时会自动检查一次；也可以现在手动检查。</span>
+              </div>
+              <button class="secondary-btn" id="settings-update-action" type="button">检查更新</button>
+            </div>
             <div class="credential-block">
               <span class="credential-label">凭据</span>
               <p class="hint" id="general-credential">与 CLI / TUI 共用：环境变量 → <code>$DSH_HOME/.credentials.yaml</code>（默认 <code>~/.dsh</code>）→ 项目 <code>.env</code></p>
@@ -191,6 +221,37 @@
                   </select>
                 </label>
                 <button class="secondary-btn" id="save-ui" type="button">保存界面偏好</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-page" data-page="plugins" hidden>
+            <h3>插件</h3>
+            <p class="hint">插件按需加载，关闭后不占内存；模型只从本地目录读取，下载走镜像源。</p>
+            <div class="plugin-card" id="speech-plugin">
+              <div class="plugin-card-head">
+                <div>
+                  <strong>语音识别</strong>
+                  <span class="plugin-engine">SenseVoiceSmall + Silero VAD</span>
+                </div>
+                <span class="plugin-status" id="speech-plugin-status">读取中…</span>
+              </div>
+              <p class="hint" id="speech-plugin-hint">点击麦克风才录音，本地离线识别，不上传音频。</p>
+              <div class="plugin-path">
+                <code id="speech-plugin-dir">模型目录未配置</code>
+                <button class="secondary-btn" id="speech-plugin-choose" type="button">选择目录</button>
+              </div>
+              <label class="field checkbox-field">
+                <input id="speech-plugin-enabled" type="checkbox">
+                <span>启用语音识别</span>
+              </label>
+              <div class="plugin-actions">
+                <button class="primary-btn" id="speech-plugin-download" type="button" hidden>下载模型（约 240MB）</button>
+                <button class="secondary-btn" id="speech-plugin-reload" type="button">重新加载</button>
+              </div>
+              <div class="plugin-progress" id="speech-plugin-progress" hidden>
+                <div class="plugin-progress-bar"><span id="speech-plugin-progress-fill"></span></div>
+                <span class="hint" id="speech-plugin-progress-text">下载中…</span>
               </div>
             </div>
           </section>
@@ -385,6 +446,7 @@
   <script src="turn-rail.cjs"></script>
   <script src="turn-rail-ui.cjs"></script>
   <script src="process-card.cjs"></script>
+<script src="scroll-policy.cjs"></script>
   <script src="fold-common.cjs"></script>
   <script src="process-card-ui.cjs"></script>
   <script src="completion.cjs"></script>
@@ -396,6 +458,11 @@
   <script src="attachment-ui.cjs"></script>
   <script src="stats-model.cjs"></script>
   <script src="stats-pills-ui.cjs"></script>
+  <script src="update-model.cjs"></script>
+  <script src="turn-tail.cjs"></script>
+  <script src="turn-tail-ui.cjs"></script>
+  <script src="voice-wav.cjs"></script>
+  <script src="voice-input.cjs"></script>
   <script src="trajectory-model.cjs"></script>
   <script src="trajectory-ui.cjs"></script>
   <script src="markdown.cjs"></script>

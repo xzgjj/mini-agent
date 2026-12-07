@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -92,6 +92,21 @@ async function cardServer() {
   const address = server.address()
   if (address === null || typeof address === 'string') throw new Error('no port')
   return { server, baseUrl: `http://127.0.0.1:${String(address.port)}` }
+}
+
+/** 用系统 TTS 生成 16k 单声道 WAV，喂给 Chromium 假麦克风。 */
+function makeVoiceWav() {
+  const file = join(tmpdir(), `mini-agent-voice-${String(process.pid)}.wav`)
+  const script = [
+    "Add-Type -AssemblyName System.Speech",
+    "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer",
+    "$fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)",
+    `$s.SetOutputToWaveFile('${file.replace(/'/g, "''")}', $fmt)`,
+    "$s.Speak('请帮我检查今天的日程安排')",
+    "$s.Dispose()"
+  ].join('; ')
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true })
+  return file
 }
 
 describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设置 DESKTOP_E2E=1 才启动 GUI' }, () => {
@@ -292,19 +307,23 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.match(settings.current, /deepseek\//u)
       assert.match(settings.context, /\d+(\.\d)?M · 输出 \d+K/u)
       assert.equal(settings.webSearch, 'deepseek-official')
+      const update = result.ui.settingsUpdate
+      assert.ok(update.status.length > 0, '通用页应有更新状态')
+      assert.match(update.action, /^(check|open)$/u)
+      assert.ok(update.label.length > 0, '通用页应有更新按钮文案')
       assert.equal(settings.webFetch, 'http')
       assert.match(settings.webHint, /搜索/u)
       assert.equal(settings.dialog.visible, true)
       assert.equal(settings.dialog.tab, 'catalog')
       assert.match(settings.dialog.title, /添加模型提供商/u)
 
-      // 设置是居中弹窗，不是侧边抽屉；一次只显示一页，导航六页固定。
+      // 设置是居中弹窗，不是侧边抽屉；一次只显示一页，导航顺序固定。
       assert.equal(settings.modal, true)
-      assert.deepEqual(settings.pages, ['general', 'models', 'balance', 'account', 'web', 'subagents', 'permission'])
+      assert.deepEqual(settings.pages, ['general', 'plugins', 'models', 'balance', 'account', 'web', 'subagents', 'permission'])
       assert.equal(settings.pagesAtOpen, 'general', '打开时落在通用页')
       assert.deepEqual(settings.visiblePages, ['general'])
       assert.equal(settings.activeSection, 'general')
-      assert.deepEqual(settings.navLabels, ['通用', '模型', '余额', '登录', '联网', '子 Agent', '权限'])
+      assert.deepEqual(settings.navLabels, ['通用', '插件', '模型', '余额', '登录', '联网', '子 Agent', '权限'])
       assert.equal(settings.navClick, 'models', '点到模型页时只显示模型页')
       assert.equal(settings.balance.page, true, '余额页在模型与登录之间')
       assert.equal(settings.balance.nav, '余额')
@@ -325,6 +344,47 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
     }
   })
 
+  it('设置插件页显示 SenseVoice 就绪、模型目录和启停开关', async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-speech-'))
+    try {
+      const result = parse(await smoke({
+        DESKTOP_SMOKE_SETTINGS: '1',
+        DESKTOP_SMOKE_SETTINGS_PAGE: 'plugins',
+        DSH_MIN_HOME: home,
+        DSH_HOME: home,
+        DSH_MIN_API_KEY: 'sk-test'
+      }))
+      const speech = result.ui.speech
+      assert.equal(speech.status, 'ready')
+      assert.equal(speech.enabled, true)
+      assert.equal(speech.toggle, true)
+      assert.match(speech.modelDir, /sensevoice/u)
+      assert.equal(speech.pluginStatus, '已就绪')
+      assert.equal(result.ui.settings.stay, 'plugins', '停留在插件页时只显示插件页')
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('插件页能停用语音再启用，状态从 disabled 回到 ready', async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-speech-toggle-'))
+    try {
+      const result = parse(await smoke({
+        DESKTOP_SMOKE_SPEECH_TOGGLE: '1',
+        DSH_MIN_HOME: home,
+        DSH_HOME: home,
+        DSH_MIN_API_KEY: 'sk-test'
+      }))
+      assert.equal(result.ui.speech.toggleFlow, 'off:true;on:true', JSON.stringify(result.ui.speech))
+      assert.equal(result.ui.speech.status, 'ready')
+      assert.equal(result.ui.speech.enabled, true)
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it('输入区是一张大卡片，停止与发送占同一个主按钮位', async () => {
     if (!existsSync(ELECTRON)) return
     const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-composer-'))
@@ -332,7 +392,9 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       const result = parse(await smoke({ DSH_MIN_HOME: home, DSH_HOME: home }))
       const composer = result.ui.composer
       assert.ok(composer.card >= 140, `卡片要占住底部留白：${composer.card}`)
-      assert.ok(composer.text >= 96, `输入区至少三行高：${composer.text}`)
+      // 空输入是旧 104px 的 80%（83px），不再是「至少三行」。
+      assert.ok(composer.text >= 82 && composer.text <= 84, `输入区应为旧高度的 80%：${composer.text}`)
+      assert.ok(composer.bottom <= 44, `输入卡应贴底，只留状态栏：${composer.bottom}`)
       assert.ok(composer.toolbar >= 28, `工具行要在卡片内部：${composer.toolbar}`)
       assert.equal(composer.stopInside, true)
       assert.equal(composer.sendInside, true)
@@ -346,6 +408,29 @@ describe('Electron 壳冒烟', { skip: process.env.DESKTOP_E2E !== '1' && '设�
       assert.equal(result.ui.stopVisible, false)
     } finally {
       await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('语音输入在输入框内，点击才录音，SenseVoice 停止后文字落进草稿', { skip: process.platform !== 'win32' && '只有 Windows 有离线听写' }, async () => {
+    if (!existsSync(ELECTRON)) return
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-smoke-voice-'))
+    const wav = makeVoiceWav()
+    try {
+      const result = parse(await smoke({
+        DSH_MIN_HOME: home,
+        DSH_HOME: home,
+        DESKTOP_SMOKE_VOICE: '1',
+        DESKTOP_SMOKE_AUDIO: wav
+      }))
+      assert.equal(result.ui.voice.visible, true)
+      assert.equal(result.ui.voice.inside, true)
+      assert.equal(result.ui.voice.stripHidden, true)
+      assert.equal(result.ui.speech.status, 'ready', 'SenseVoice 插件应已就绪')
+      assert.equal(result.ui.speech.enabled, true, '模型存在时默认启用')
+      assert.match(result.ui.voice.text, /日程安排/u, 'SenseVoice 应识别出完整中文内容')
+    } finally {
+      await rm(home, { recursive: true, force: true })
+      await rm(wav, { force: true })
     }
   })
 

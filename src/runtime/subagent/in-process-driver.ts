@@ -9,8 +9,9 @@
 import { randomUUID } from 'node:crypto'
 
 import type { ChatProvider } from '../factory.ts'
+import type { SessionRepository } from '../repository.ts'
 import type { ToolRuntime } from '../tool-runtime.ts'
-import { runTurn } from '../turn.ts'
+import { runTurn, type TurnSession } from '../turn.ts'
 import { createTurnContext } from '../turn-context.ts'
 import type { ChatMessage, ToolCall, ToolContext, ToolSchema, Usage } from '../types.ts'
 import { emptyUsage } from '../usage.ts'
@@ -28,6 +29,8 @@ export interface SubagentDriverDeps {
   parentSignal?: AbortSignal
   /** Allocate a child session; absent keeps the child fully in memory. */
   createSession?: (title: string) => Promise<string | null>
+  /** Persist the child transcript under that session; absent keeps it in memory. */
+  persistence?: Pick<SessionRepository, 'append' | 'appendTurnStats' | 'appendError' | 'appendTodos' | 'loadTodos'>
   now?: () => number
   idFactory?: () => string
 }
@@ -65,6 +68,7 @@ export function startSubagent(request: SubagentRequest, deps: SubagentDriverDeps
   const result = (async (): Promise<SubagentResult> => {
     try {
       if (deps.createSession !== undefined) sessionId = await deps.createSession(request.label)
+      const session = sessionOf(sessionId, deps.persistence)
       const messages = forkBalancedPrefix(deps.messages)
       const toolContext = childContext(request, deps, controller.signal)
       const allowed = new Set(request.toolFilter ?? [])
@@ -85,10 +89,11 @@ export function startSubagent(request: SubagentRequest, deps: SubagentDriverDeps
         },
         toolRuntime: gatedRuntime(deps.toolRuntime, allowed),
         toolContext,
-        maxSteps: request.maxSteps,
+        maxTokens: request.maxTokens,
+        ...(session === null ? {} : { session }),
         signal: controller.signal,
       })
-      const summary = summarize(outcome, controller.signal.aborted, request.maxTokens)
+      const summary = summarize(outcome, controller.signal.aborted)
       usage = summary.usage
       steps = summary.steps
       return { ...summary, sessionId }
@@ -115,6 +120,27 @@ export function startSubagent(request: SubagentRequest, deps: SubagentDriverDeps
     async dispose() {
       controller.abort(new Error('subagent disposed'))
     }
+  }
+}
+
+/**
+ * Bind a repository to one child session.
+ *
+ * Repository methods use `this`, so they are wrapped rather than spread; a child
+ * without a session or a repo stays fully in memory (unit tests and `--print`).
+ */
+function sessionOf(
+  id: string | null,
+  persistence: SubagentDriverDeps['persistence'],
+): TurnSession | null {
+  if (id === null || persistence === undefined) return null
+  return {
+    id,
+    append: async (target, messages) => await persistence.append(target, messages),
+    appendTurnStats: async (target, stats) => await persistence.appendTurnStats(target, stats),
+    appendError: async (target, input) => await persistence.appendError(target, input),
+    appendTodos: async (target, items) => await persistence.appendTodos(target, items),
+    loadTodos: async target => await persistence.loadTodos(target),
   }
 }
 
@@ -157,28 +183,30 @@ function gatedRuntime(runtime: ToolRuntime, allowed: ReadonlySet<string>): ToolR
 function summarize(
   outcome: Awaited<ReturnType<typeof runTurn>>,
   aborted: boolean,
-  maxTokens: number,
 ): Omit<SubagentResult, 'sessionId'> {
   if (!outcome.ok) {
     return {
       output: '',
-      stopReason: stopReasonOf(false, aborted, outcome.error.code, false),
+      stopReason: stopReasonOf(false, aborted, outcome.error.code),
       usage: outcome.stats.usage,
-      steps: 0,
+      // The ledger already counted every step that started; reporting 0 hid
+      // where a failed child actually stopped.
+      steps: outcome.stats.steps.length,
     }
   }
   return {
     output: outcome.text,
-    stopReason: stopReasonOf(true, aborted, null, outcome.usage.totalTokens > maxTokens),
+    stopReason: stopReasonOf(true, aborted, null),
     usage: outcome.usage,
     steps: outcome.steps,
   }
 }
 
-/** Map outcome/abort/context facts onto the four public stop reasons. */
-function stopReasonOf(ok: boolean, aborted: boolean, code: string | null, overBudget: boolean): SubagentStopReason {
+/** Map outcome/abort/error facts onto the four public stop reasons. */
+function stopReasonOf(ok: boolean, aborted: boolean, code: string | null): SubagentStopReason {
   if (aborted) return 'aborted'
-  if (!ok) return code === 'EMPTY' ? 'refusal' : 'error'
-  if (overBudget) return 'max-tokens'
-  return 'completed'
+  if (ok) return 'completed'
+  if (code === 'EMPTY') return 'refusal'
+  if (code === 'BUDGET') return 'max-tokens'
+  return 'error'
 }

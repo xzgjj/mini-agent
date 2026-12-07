@@ -13,6 +13,7 @@
   /** 分页顺序就是导航顺序（通用在最前，权限在最后）。 */
   const SECTIONS = [
     { id: 'general', label: '通用' },
+    { id: 'plugins', label: '插件' },
     { id: 'models', label: '模型' },
     { id: 'balance', label: '余额' },
     { id: 'account', label: '登录' },

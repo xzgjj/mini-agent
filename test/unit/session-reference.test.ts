@@ -14,6 +14,7 @@ function record(messages: ChatMessage[], title = '旧会话'): SessionRecord {
     messages,
     checkpoint: null,
     todos: [],
+    goal: null,
     turnStats: [],
   }
 }

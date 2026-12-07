@@ -35,8 +35,8 @@ import type { SpillStore } from './spill.ts'
 import { applySpill } from './spill.ts'
 import { createTurnRecorder, type TurnRecorder, type TurnStats } from './turn-stats.ts'
 import type { ToolRuntime } from './tool-runtime.ts'
-import type { ChatMessage, MessageContent, TodoItem, TodoState, ToolContext, ToolSchema, Usage } from './types.ts'
-import { textOf } from './types.ts'
+import type { ChatMessage, MessageContent, TodoItem, TodoState, ToolContext, ToolContextSource, ToolSchema, Usage } from './types.ts'
+import { resolveToolContext, textOf } from './types.ts'
 
 /** Turn identity lives with the rest of the turn state; re-exported for callers. */
 export { createTurn } from './turn-context.ts'
@@ -66,6 +66,14 @@ interface TurnHooks {
   /** Fired after compaction, right before the user message enters the transcript. */
   onStart?(context: TurnContext): void
   /**
+   * Fired once, immediately before the first model request of the turn.
+   *
+   * Goal rounds reserve a slot before the turn starts but only consume it here:
+   * a turn that fails during preparation must not burn a round (DSH admits a
+   * round only when its goal message actually enters a step).
+   */
+  onFirstStep?(): Promise<void> | void
+  /**
    * Interception stages applied to every frame before `onEvent`, left to right
    * (masking, filtering). A stage returning `null` drops the frame.
    */
@@ -92,15 +100,20 @@ interface TurnOptions {
   toolRuntime: ToolRuntime
   /** Signal of the enclosing turn; the runner adds it to tool calls, not to itself. */
   signal?: AbortSignal
-  toolContext: ToolContext
+  /**
+   * Ambient tool facts. A factory (or an object with getters) is re-read before
+   * every tool call, which is what makes a mid-turn plan approval or permission
+   * downgrade reach the very next tool; a plain object is a frozen snapshot.
+   */
+  toolContext: ToolContextSource
   session?: TurnSession | null
   compaction?: TurnCompaction
   /** Local spill backend; absent keeps large tool results inline. */
   spill?: SpillStore
   /** Initial task list; when omitted it is loaded from the session. */
   todos?: readonly TodoItem[]
-  /** Per-turn step ceiling (child agents get a smaller budget than the parent). */
-  maxSteps?: number
+  /** Per-turn token budget, enforced before every request after the first. */
+  maxTokens?: number
   hooks?: TurnHooks
   now?: () => number
 }
@@ -117,6 +130,8 @@ interface TurnSuccess {
   persisted: boolean
   /** Open `tool_calls` the invariant pass had to answer (0 on a healthy turn). */
   repaired: number
+  /** Final task list, so callers never re-read the session to stay in sync. */
+  todos: readonly TodoItem[]
 }
 
 interface TurnFailure {
@@ -128,6 +143,8 @@ interface TurnFailure {
   started: boolean
   persisted: boolean
   repaired: number
+  /** Whatever the task list looked like when the turn stopped; `null` if it never got one. */
+  todos: readonly TodoItem[] | null
 }
 
 type TurnOutcome = TurnSuccess | TurnFailure
@@ -254,6 +271,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
   })
   let mark = transcript.mark()
   let started = false
+  let todoState: TodoState | null = null
   try {
     mark = await prepareTurn(options, transcript)
     started = true
@@ -261,6 +279,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     messages.push({ role: 'user', content: options.input })
 
     const todos = await createTodoState(options)
+    todoState = todos
     const toolContext = toolContextFor(options, todos)
 
     const result = await runLoop({
@@ -270,6 +289,8 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
       toolRuntime: options.toolRuntime,
       toolContext,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
+      onFirstStep: async () => { await options.hooks?.onFirstStep?.() },
       ...(options.compaction === undefined ? {} : { contextWindow: options.compaction.contextWindow }),
       onContextOverflow: async () => {
         const changed = await compactForOverflow(options, transcript)
@@ -291,7 +312,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     const stats = recorder.finish()
     options.hooks?.onStats?.(stats)
     const persisted = await persistSuccess(options.session, transcript.sliceSince(mark), stats)
-    return { ok: true, turn, text: result.text, steps: result.steps, toolCalls: result.toolCalls, usage: result.usage, stats, persisted, repaired }
+    return { ok: true, turn, text: result.text, steps: result.steps, toolCalls: result.toolCalls, usage: result.usage, stats, persisted, repaired, todos: todos.items }
   } catch (error) {
     const runtimeError = toRuntimeError(error)
     // Any abort between "assistant pushed" and "tool results pushed" leaves an
@@ -302,7 +323,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     const persisted = started
       ? await persistFailure(options.session, transcript.sliceSince(mark), stats, runtimeError)
       : false
-    return { ok: false, turn, error: runtimeError, stats, started, persisted, repaired }
+    return { ok: false, turn, error: runtimeError, stats, started, persisted, repaired, todos: todoSnapshot(todoState) }
   }
 }
 
@@ -325,14 +346,29 @@ async function prepareTurn(options: TurnOptions, transcript: LiveTranscript): Pr
   return transcript.mark()
 }
 
-/** Add the session task list and every spill root allowed for `read`. */
-function toolContextFor(options: TurnOptions, todos: TodoState): ToolContext {
-  const readRoots = [...(options.toolContext.readRoots ?? []), ...(options.spill?.readRoots ?? [])]
-  return {
-    ...options.toolContext,
-    todos,
-    ...(readRoots.length === 0 ? {} : { readRoots }),
+/**
+ * Compose the per-call tool context: the caller's ambient facts plus this
+ * turn's task list and every spill root allowed for `read`.
+ *
+ * The result is a factory, not an object: `base` may be a live view (the TUI
+ * reads permission through a getter), and spreading it once here would freeze
+ * the mode for the rest of the turn.
+ */
+function toolContextFor(options: TurnOptions, todos: TodoState): () => ToolContext {
+  return () => {
+    const base = resolveToolContext(options.toolContext)
+    const readRoots = [...(base.readRoots ?? []), ...(options.spill?.readRoots ?? [])]
+    return {
+      ...base,
+      todos,
+      ...(readRoots.length === 0 ? {} : { readRoots }),
+    }
   }
+}
+
+/** Task list as of a stopped turn; `null` means the turn failed before building one. */
+function todoSnapshot(state: TodoState | null): readonly TodoItem[] | null {
+  return state === null ? null : state.items
 }
 
 /** Compact once after a provider `CONTEXT`; failures are reported but not fatal. */

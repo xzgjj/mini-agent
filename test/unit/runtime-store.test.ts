@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { SessionStore, deriveTitle } from '../../src/runtime/store.ts'
+import { createGoal } from '../../src/runtime/goal.ts'
 import { sessionDirectory } from '../../src/runtime/spill-local.ts'
 import { RuntimeError } from '../../src/runtime/errors.ts'
 
@@ -137,8 +138,24 @@ test('todo 行：最后一张表覆盖旧表，load 与 loadTodos 一致', async
   assert.deepEqual((await store.load(meta.id.slice(0, 5))).todos, session.todos)
 })
 
-test('retained 尾部随 compact 行往返', async () => {
+test('goal 行：最后快照覆盖，clear 墓碑回到 null', async () => {
   const store = new SessionStore(root)
+  const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
+  const first = createGoal({ objective: 'S1', now: 1, id: 'goal-aaaaaaaa' })
+  await store.appendGoal(meta.id, first)
+  assert.equal((await store.load(meta.id)).goal?.objective, 'S1')
+  assert.equal((await store.loadGoal(meta.id))?.objective, 'S1')
+
+  const second = { ...first, objective: 'S2', revision: 2, updatedAt: 2 }
+  await store.appendGoal(meta.id, second)
+  assert.equal((await store.load(meta.id)).goal?.objective, 'S2')
+
+  await store.appendGoal(meta.id, null)
+  assert.equal((await store.load(meta.id)).goal, null)
+  assert.equal(await store.loadGoal(meta.id), null)
+})
+
+test('retained 尾部随 compact 行往返', async () => {  const store = new SessionStore(root)
   const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
   await store.append(meta.id, [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }])
   const retained = [{ role: 'assistant' as const, content: 'b' }]
@@ -183,6 +200,17 @@ test('append 只接受 8 位十六进制 id，别的直接 CONFIG', async () => 
   for (const id of ['../../etc/passwd', 'abcdef', `${'a'.repeat(9)}`, 'ZZZZZZZZ']) {
     await assert.rejects(store.append(id, [{ role: 'user', content: 'x' }]), (error: unknown) => error instanceof RuntimeError && error.code === 'CONFIG')
   }
+})
+
+test('list 的元数据缓存随追加与改名失效', async () => {
+  const store = new SessionStore(root)
+  const meta = await store.create({ cwd: root, model: 'deepseek-chat' })
+  await store.append(meta.id, [{ role: 'user', content: '旧标题' }])
+  assert.equal((await store.list()).find(row => row.id === meta.id)?.title, '旧标题')
+  await store.retitle(meta.id, '新标题')
+  assert.equal((await store.list()).find(row => row.id === meta.id)?.title, '新标题')
+  await store.append(meta.id, [{ role: 'assistant', content: '追加' }])
+  assert.equal((await store.list()).find(row => row.id === meta.id)?.title, '新标题')
 })
 
 test('list 的 id 取文件名，头里的 id 不参与', async () => {

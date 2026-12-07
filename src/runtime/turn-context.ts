@@ -52,6 +52,11 @@ export interface TurnContext {
   readonly session: string | null
   readonly cwd: string
   readonly model: string
+  /**
+   * Permission mode when the turn started — a ledger fact for attribution.
+   * Tool execution does not read it: the live mode comes from the tool-context
+   * source at each call, so an approval or downgrade mid-turn is honoured.
+   */
   readonly permission: PermissionMode
 }
 
@@ -84,7 +89,17 @@ export class TurnGate {
    * @throws {RuntimeError} `BUSY` when a turn is already running.
    */
   enter(): AbortController {
-    if (this.#active !== null) throw new RuntimeError('BUSY', 'a prompt is already running')
+    const controller = this.tryEnter()
+    if (controller === null) throw new RuntimeError('BUSY', 'a prompt is already running')
+    return controller
+  }
+
+  /**
+   * Non-throwing `enter` for a background driver: null means a human prompt
+   * already owns the gate, and the driver should try again after that turn.
+   */
+  tryEnter(): AbortController | null {
+    if (this.#active !== null) return null
     this.#active = new AbortController()
     return this.#active
   }

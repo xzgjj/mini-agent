@@ -19,7 +19,9 @@
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
-    "node-pty": "1.1.0"
+    "node-pty": "1.1.0",
+    "sherpa-onnx-node": "^1.13.8",
+    "sherpa-onnx-win-x64": "^1.13.8"
   },
   "devDependencies": {
     "electron": "45.6.0",
@@ -31,7 +33,11 @@
     "executableName": "mini-agent",
     "npmRebuild": false,
     "electronDist": "node_modules/electron/dist",
-    "asarUnpack": ["node_modules/node-pty/**"],
+    "asarUnpack": [
+      "node_modules/node-pty/**",
+      "node_modules/sherpa-onnx-node/**",
+      "node_modules/sherpa-onnx-win-x64/**"
+    ],
     "directories": {
       "output": "../release",
       "buildResources": "assets"
@@ -42,6 +48,7 @@
       "scripts/**/*.mjs",
       "lib/**/*.mjs",
       "renderer/**/*",
+      "assets/icon.png",
       "package.json"
     ],
     "extraResources": [
@@ -58,6 +65,10 @@
       {
         "from": "build/node.exe",
         "to": "runtime/node.exe"
+      },
+      {
+        "from": "lib/sensevoice-worker.cjs",
+        "to": "runtime/sensevoice-worker.cjs"
       },
       {
         "from": "assets/node-LICENSE.txt",
@@ -79,7 +90,8 @@
       "artifactName": "mini-agent-${version}-${arch}-setup.${ext}"
     },
     "portable": {
-      "artifactName": "mini-agent-${version}-${arch}-portable.${ext}"
+      "artifactName": "mini-agent-${version}-${arch}-portable.${ext}",
+      "unpackDirName": true
     }
   }
 }

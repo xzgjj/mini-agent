@@ -5,7 +5,7 @@
  * call the fixed IPC surface in `lib/contracts.mjs`. The Agent itself is the
  * existing `bin/dsh-min.mjs` process running under a PTY.
  */
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, Menu, Tray, clipboard, dialog, ipcMain, nativeImage, nativeTheme, shell } from 'electron'
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
@@ -17,13 +17,19 @@ import { CHANNELS, SESSION_ID, assertApproval, assertAttachmentPath, assertAttac
 import { acceptFiles, readAttachmentText } from './lib/attachments.mjs'
 import { completeFiles } from './lib/file-complete.mjs'
 import { AgentClient } from './lib/agent-client.mjs'
+import { preflightRuntime } from './lib/agent-diagnostics.mjs'
 import { CliBridge } from './lib/cli-bridge.mjs'
+import { contextMenuTemplate } from './lib/context-menu.mjs'
 import { authorizeDirectory } from './lib/paths.mjs'
 import { PtyManager } from './lib/pty-manager.mjs'
 import { SessionPool } from './lib/session-pool.mjs'
 import { normalizeDoctor, normalizeSessions } from './lib/sessions.mjs'
 import { readViewerText, resolveViewerFile, viewerMediaDataUrl } from './lib/viewer-io.mjs'
+import { UpdateChecker } from './lib/update.mjs'
+import { allowsMicrophone } from './lib/media-permission.mjs'
+import { SpeechPlugin } from './lib/speech-plugin.mjs'
 import { WorkspaceRegistry, samePath } from './lib/workspaces.mjs'
+import { closeAction, TRAY_MENU, trayAction } from './lib/window-lifecycle.mjs'
 import { probeCopy, readClipboard, smokeAnswerCopy, smokeSelectionCopy } from './lib/smoke-copy.mjs'
 import { probeMarkdown, smokeMarkdown } from './lib/smoke-markdown.mjs'
 
@@ -33,6 +39,9 @@ const DEFAULT_BOUNDS = { width: 1280, height: 820 }
 const MIN_BOUNDS = { width: 960, height: 600 }
 
 let win = null
+let tray = null
+/** 真正的退出意图：只有它为真时关窗才放行。 */
+let quitting = false
 let pty = null
 let cli = null
 let pool = null
@@ -41,11 +50,23 @@ let runtimeRoot = ''
 let workspace = ''
 let allowedRoots = []
 let saveTimer = null
+/** 远端 release 检查：主进程拥有网络与缓存，renderer 只拿展示状态。 */
+let updateChecker = null
+/** 语音识别插件：模型、下载与常驻 Worker 都由主进程持有。 */
+let speechPlugin = null
 
 app.setName('mini-agent')
 if (process.platform === 'win32') app.setAppUserModelId('com.miniagent.desktop')
 // Smoke owns a throwaway profile so it can run beside an open app (single-instance lock is per userData).
 if (SMOKE) app.setPath('userData', join(tmpdir(), `mini-agent-smoke-${String(process.pid)}`))
+// 语音冒烟用 Chromium 假麦克风喂一段 WAV；只有显式开关才替换设备。
+if (SMOKE && process.env.DESKTOP_SMOKE_VOICE === '1') {
+  app.commandLine.appendSwitch('use-fake-device-for-media-stream')
+  app.commandLine.appendSwitch('use-fake-ui-for-media-stream')
+  if (process.env.DESKTOP_SMOKE_AUDIO) {
+    app.commandLine.appendSwitch('use-file-for-fake-audio-capture', process.env.DESKTOP_SMOKE_AUDIO)
+  }
+}
 
 const locked = app.requestSingleInstanceLock()
 if (!locked) {
@@ -86,6 +107,7 @@ async function start() {
   })
   registerIpc()
   createWindow()
+  createTray()
   nativeTheme.on('updated', () => send(CHANNELS.appTheme, themeState()))
 }
 
@@ -127,14 +149,74 @@ function createWindow() {
   })
   win.on('resize', scheduleStateSave)
   win.on('move', scheduleStateSave)
+  win.on('close', event => {
+    // × 只是收进托盘；只有托盘「退出」（或 /exit）才真正关窗。没有托盘时不能藏，
+    // 否则窗口既不在任务栏也没有入口，用户只能去任务管理器结束进程。
+    if (closeAction({ quitting, trayReady: tray !== null }) === 'hide') {
+      event.preventDefault()
+      win?.hide()
+    }
+  })
   win.on('closed', () => { win = null })
   win.loadFile(join(DESKTOP_ROOT, 'renderer', 'index.html')).catch(failStartup)
+}
+
+/**
+ * 托盘图标：左键显示主窗口，右键菜单是唯一的退出入口。
+ *
+ * 冒烟运行不建托盘（`--smoke` 要在无人值守下自己退出）；图标缺失时返回 false，
+ * 关窗逻辑随之退化为直接退出。
+ */
+function createTray() {
+  if (SMOKE || tray !== null) return tray !== null
+  const icon = nativeImage.createFromPath(join(DESKTOP_ROOT, 'assets', 'icon.png'))
+  if (icon.isEmpty()) return false
+  tray = new Tray(icon.resize({ width: 16, height: 16 }))
+  tray.setToolTip('mini-agent')
+  tray.setContextMenu(Menu.buildFromTemplate(TRAY_MENU.map(entry => entry.type === 'separator'
+    ? { type: 'separator' }
+    : { id: entry.id, label: entry.label, click: () => runTrayAction(entry.id) })))
+  tray.on('click', () => showWindow())
+  return true
+}
+
+function runTrayAction(id) {
+  const action = trayAction(id)
+  if (action === 'show') showWindow()
+  if (action === 'quit') {
+    quitting = true
+    app.quit()
+  }
+}
+
+/** 从托盘/二次启动回到前台；窗口被销毁时重建一个。 */
+function showWindow() {
+  if (win === null || win.isDestroyed()) {
+    createWindow()
+    return
+  }
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
 }
 
 function hardenWindow(target) {
   target.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   target.webContents.on('will-navigate', event => event.preventDefault())
-  target.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  // 只放行主窗口的麦克风（语音输入）；摄像头、通知、地理位置等继续拒绝。
+  target.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => {
+    callback(allowsMicrophone(contents, permission, details, target.webContents))
+  })
+  target.webContents.session.setPermissionCheckHandler((contents, permission, _origin, details) => {
+    return allowsMicrophone(contents, permission, details, target.webContents)
+  })
+  // 右键菜单：输入框给撤销/剪切/复制/粘贴/全选，只读区域只给能作用于选区的项。
+  // 角色由 Electron 执行，粘贴落在当前焦点控件，渲染层不接触剪贴板。
+  target.webContents.on('context-menu', (_event, params) => {
+    const template = contextMenuTemplate(params)
+    if (template.length === 0) return
+    Menu.buildFromTemplate(template).popup({ window: target })
+  })
   target.webContents.on('console-message', (_event, ...args) => {
     if (!app.isPackaged) process.stderr.write(`[renderer] ${String(args[1] ?? args[0] ?? '')}\n`)
   })
@@ -145,7 +227,9 @@ function hardenWindow(target) {
 }
 
 async function runSmoke() {
-  await delay(1800)
+  await delay(600)
+  await waitForLive()
+  await smokeVoice()
   await smokeCompletion()
   await smokePrompt('DESKTOP_SMOKE_PROMPT')
   await smokePrompt('DESKTOP_SMOKE_PROMPT2')
@@ -153,6 +237,7 @@ async function runSmoke() {
   await smokeRailClick()
   await smokeCardExpand()
   await smokeSettings()
+  await smokeSpeechToggle()
   await smokeSwitchSessions()
   await smokeStopTurn()
   await smokeTrajectory()
@@ -169,6 +254,47 @@ async function runSmoke() {
 function smokeValue(name) {
   const value = process.env[name]
   return value === undefined || value === '' ? null : value
+}
+
+/**
+ * 等 renderer 完成 `agent.start` 再发 prompt。
+ * 固定 1.8s 在慢机器/多会话下会抢跑，prompt 打到空 session 上（session null is not open），
+ * 后续每一步都跟着失败；这里以 `#live-label` 为准，失败也立即给出可读原因。
+ */
+async function waitForLive(timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (win === null || win.isDestroyed()) throw new Error('smoke window closed before agent start')
+    const probe = await win.webContents.executeJavaScript(`(() => ({
+      live: document.getElementById('live-label')?.textContent ?? '',
+      toast: document.getElementById('toast')?.textContent ?? ''
+    }))()`)
+    if (probe.live === 'live') return
+    if (probe.live === 'error') throw new Error(`agent start failed: ${probe.toast}`)
+    await delay(100)
+  }
+  throw new Error(`agent start timed out after ${String(timeoutMs)}ms`)
+}
+
+/** 语音冒烟：点击麦克风 → 假设备录音 → 停止 → 等离线听写落进草稿。 */
+async function smokeVoice() {
+  if (smokeValue('DESKTOP_SMOKE_VOICE') !== '1' || win === null) return
+  for (let index = 0; index < 40; index += 1) {
+    const status = await win.webContents.executeJavaScript(`document.body.dataset.speechStatus ?? ''`)
+    if (status === 'ready') break
+    await delay(100)
+  }
+  await win.webContents.executeJavaScript(`document.getElementById('voice-input').click()`)
+  await delay(4200)
+  await win.webContents.executeJavaScript(`document.getElementById('voice-stop').click()`)
+  let text = ''
+  for (let index = 0; index < 80; index += 1) {
+    await delay(250)
+    text = await win.webContents.executeJavaScript(`document.getElementById('prompt').value`)
+    const strip = await win.webContents.executeJavaScript(`document.getElementById('voice-strip').hidden`)
+    if (strip === true && text.trim() !== '') break
+  }
+  await win.webContents.executeJavaScript(`document.body.dataset.smokeVoiceText = ${JSON.stringify(text)}`)
 }
 
 async function smokeCompletion() {
@@ -246,7 +372,7 @@ async function smokeSwitchSessions() {
   await typePrompt('快问')
   await delay(2600)
   await win.webContents.executeJavaScript(`(() => {
-    document.body.dataset.smokeBackgroundReply = document.querySelector('.bubble.assistant')?.textContent ?? ''
+    document.body.dataset.smokeBackgroundReply = document.querySelector('.bubble.assistant .bubble-text')?.textContent ?? ''
     document.body.dataset.smokeSwitchFound = String(Boolean([...document.querySelectorAll('.session-item')].find(node => node.textContent.includes('慢问'))))
     const slow = [...document.querySelectorAll('.session-item')].find(node => node.textContent.includes('慢问'))
     slow?.querySelector('.session-open')?.click()
@@ -292,6 +418,7 @@ async function smokeSettings() {
     document.body.dataset.smokeSettingsNav = pages.join(',')
     const stay = ${JSON.stringify(stay)}
     document.getElementById('settings-nav').querySelector('[data-section="' + (stay || 'general') + '"]').click()
+    document.body.dataset.smokeSettingsStay = [...document.querySelectorAll('.settings-page')].filter(node => !node.hidden).map(node => node.dataset.page).join(',')
   })()`)
   if (smokeValue('DESKTOP_SMOKE_ADD_PROVIDER') === '1') {
     await win.webContents.executeJavaScript(`document.getElementById('open-provider').click()`)
@@ -305,7 +432,30 @@ async function smokeSettings() {
   }
 }
 
-/** Fill the composer and submit one prompt through the real UI path. */
+/** 插件页真实点击：关掉语音 → 状态 disabled → 再打开 → 等模型重新就绪。 */
+async function smokeSpeechToggle() {
+  if (smokeValue('DESKTOP_SMOKE_SPEECH_TOGGLE') !== '1' || win === null) return
+  await win.webContents.executeJavaScript(`document.getElementById('open-settings').click()`)
+  await delay(300)
+  await win.webContents.executeJavaScript(`document.getElementById('settings-nav').querySelector('[data-section="plugins"]').click()`)
+  await delay(300)
+  const readStatus = () => win.webContents.executeJavaScript(`document.body.dataset.speechStatus ?? ''`)
+  const waitStatus = async (target, timeoutMs = 8000) => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (await readStatus() === target) return true
+      await delay(150)
+    }
+    return false
+  }
+  await win.webContents.executeJavaScript(`document.getElementById('speech-plugin-enabled').click()`)
+  const off = await waitStatus('disabled')
+  await win.webContents.executeJavaScript(`document.getElementById('speech-plugin-enabled').click()`)
+  const on = await waitStatus('ready', 12000)
+  await win.webContents.executeJavaScript(`document.body.dataset.smokeSpeechToggle = ${JSON.stringify(`off:${String(off)};on:${String(on)}`)}`)
+  await win.webContents.executeJavaScript(`document.getElementById('close-settings').click()`)
+  await delay(200)
+}
 async function typePrompt(text) {
   await win.webContents.executeJavaScript(`(() => {
     const input = document.getElementById('prompt')
@@ -497,6 +647,8 @@ async function probeUi() {
       card: Math.round(document.querySelector('.composer-card')?.getBoundingClientRect().height ?? 0),
       text: Math.round(document.getElementById('prompt').getBoundingClientRect().height ?? 0),
       toolbar: Math.round(document.querySelector('.composer-toolbar')?.getBoundingClientRect().height ?? 0),
+      // 卡片底边到窗口底边的留白：贴底验收用。
+      bottom: Math.round(window.innerHeight - (document.querySelector('.composer-card')?.getBoundingClientRect().bottom ?? 0)),
       stopInside: document.getElementById('stop').closest('.composer-card') !== null,
       sendInside: document.getElementById('send').closest('.composer-card') !== null,
       permission: document.getElementById('composer-permission').textContent,
@@ -506,6 +658,29 @@ async function probeUi() {
       background: getComputedStyle(document.querySelector('.composer-card')).backgroundColor,
       border: getComputedStyle(document.querySelector('.composer-card')).borderTopColor,
       borderWidth: getComputedStyle(document.querySelector('.composer-card')).borderTopWidth
+    },
+    voice: {
+      visible: document.getElementById('voice-input')?.hidden === false,
+      inside: document.getElementById('voice-input')?.closest('.composer-card') !== null,
+      recording: document.getElementById('voice-input')?.classList.contains('is-recording') ?? false,
+      stripHidden: document.getElementById('voice-strip')?.hidden ?? true,
+      text: document.body.dataset.smokeVoiceText ?? ''
+    },
+    speech: {
+      status: document.body.dataset.speechStatus ?? '',
+      enabled: document.body.dataset.speechEnabled === '1',
+      modelDir: document.body.dataset.speechModelDir ?? '',
+      pluginStatus: document.getElementById('speech-plugin-status')?.textContent ?? '',
+      toggle: document.getElementById('speech-plugin-enabled')?.checked ?? false,
+      toggleFlow: document.body.dataset.smokeSpeechToggle ?? '',
+      pages: [...document.querySelectorAll('.settings-page')].map(node => node.dataset.page)
+    },
+    settingsUpdate: {
+      status: document.getElementById('settings-update-state')?.textContent ?? '',
+      hint: document.getElementById('settings-update-hint')?.textContent ?? '',
+      action: document.getElementById('settings-update-action')?.dataset.action ?? '',
+      label: document.getElementById('settings-update-action')?.textContent ?? '',
+      disabled: document.getElementById('settings-update-action')?.disabled ?? true
     },
     drop: {
       enter: document.body.dataset.smokeDropEnter ?? '',
@@ -534,6 +709,7 @@ async function probeUi() {
       activeSection: document.querySelector('#settings-nav .is-active')?.dataset.section ?? '',
       navLabels: [...document.querySelectorAll('#settings-nav button')].map(node => node.textContent),
       navClick: document.body.dataset.smokeSettingsNav ?? '',
+      stay: document.body.dataset.smokeSettingsStay ?? '',
       pagesAtOpen: document.body.dataset.smokeSettingsPagesOpen ?? '',
       generalKeys: document.querySelectorAll('.settings-page[data-page="general"] kbd').length,
       credential: document.getElementById('general-credential')?.textContent ?? '',
@@ -612,7 +788,44 @@ async function captureSmoke() {
   await writeFile(target, image.toPNG())
 }
 
+function speechRuntimePaths() {
+  if (app.isPackaged) {
+    return {
+      workerPath: join(process.resourcesPath, 'runtime', 'sensevoice-worker.cjs'),
+      sherpaRoot: join(process.resourcesPath, 'app.asar.unpacked', 'node_modules')
+    }
+  }
+  return {
+    workerPath: join(DESKTOP_ROOT, 'lib', 'sensevoice-worker.cjs'),
+    sherpaRoot: join(DESKTOP_ROOT, 'node_modules')
+  }
+}
+
+function emptySpeechState(message = '') {
+  return {
+    enabled: false,
+    status: 'error',
+    modelDir: '',
+    missing: [],
+    progress: null,
+    message,
+    loaded: false
+  }
+}
+
 function registerIpc() {
+  updateChecker = createUpdateChecker()
+  const paths = speechRuntimePaths()
+  speechPlugin = new SpeechPlugin({
+    configFile: join(app.getPath('userData'), 'speech-plugin.json'),
+    nodePath: nodeBinary(),
+    workerPath: paths.workerPath,
+    sherpaRoot: paths.sherpaRoot,
+    onState: state => send(CHANNELS.speechEvent, state)
+  })
+  void speechPlugin.init().catch(error => {
+    send(CHANNELS.speechEvent, emptySpeechState(error instanceof Error ? error.message : '语音插件初始化失败'))
+  })
   handle(CHANNELS.ptySpawn, async payload => {
     const cwd = await authorizeDirectory(payload?.cwd, allowedRoots)
     return await pty.spawn({
@@ -638,6 +851,7 @@ function registerIpc() {
     return await client.respond(approval.requestId, approval.allow, approval.feedback)
   })
   handle(CHANNELS.agentCompact, async payload => await pool.request(requireSession(payload), 'compact', { focus: String(payload?.focus ?? '').slice(0, 2000) }))
+  handle(CHANNELS.agentGoal, async payload => await pool.request(requireSession(payload), 'goal', { command: String(payload?.command ?? '').slice(0, 4000) }))
   handle(CHANNELS.agentPermissionSet, async payload => await pool.request(requireSession(payload), 'permission.set', { mode: assertPermissionMode(payload?.mode) }))
   handle(CHANNELS.agentModelSet, async payload => await pool.request(requireSession(payload), 'model.set', { value: assertModelValue(payload?.value) }))
   handle(CHANNELS.agentSessionNew, async payload => await pool.open({
@@ -664,16 +878,46 @@ function registerIpc() {
   handle(CHANNELS.agentTrace, async payload => await pool.requestAny('session.trace', {
     session: payload?.session === undefined ? undefined : assertSessionId(payload.session)
   }))
-  handle(CHANNELS.agentSubagents, async payload => await pool.requestAny('subagent.list', {
-    session: payload?.session === undefined ? undefined : assertSessionId(payload.session)
-  }))
-  handle(CHANNELS.agentSubagentInterrupt, async payload => await pool.requestAny('subagent.interrupt', {
-    session: payload?.session === undefined ? undefined : assertSessionId(payload.session),
-    id: assertTitle(payload?.id)
-  }))
+  handle(CHANNELS.agentSubagents, async payload => {
+    // 会话级数据必须问拥有它的进程；其它进程的 subagent 列表属于别的会话。
+    const session = typeof payload?.session === 'string' && payload.session !== '' ? assertSessionId(payload.session) : null
+    const pending = pool.requestOwned(session, 'subagent.list', {})
+    return pending === null ? [] : await pending
+  })
+  handle(CHANNELS.agentSubagentInterrupt, async payload => {
+    const session = typeof payload?.session === 'string' && payload.session !== '' ? assertSessionId(payload.session) : null
+    const pending = pool.requestOwned(session, 'subagent.interrupt', { id: assertTitle(payload?.id) })
+    return pending === null ? false : await pending
+  })
   handle(CHANNELS.cliRun, async payload => await cli.run(payload?.command, payload?.args ?? []))
   handle(CHANNELS.cliLogin, async payload => await cli.login(String(payload?.provider ?? ''), String(payload?.key ?? '')))
   handle(CHANNELS.appState, async () => await appState())
+  handle(CHANNELS.appUpdate, async payload => (updateChecker === null ? { phase: 'idle' } : await updateChecker.check({ force: payload?.force === true })))
+  handle(CHANNELS.appUpdateOpen, async () => await openUpdatePage())
+  handle(CHANNELS.speechState, async () => (speechPlugin === null ? emptySpeechState('语音插件未初始化') : speechPlugin.state()))
+  handle(CHANNELS.speechSetEnabled, async payload => (speechPlugin === null ? emptySpeechState('语音插件未初始化') : await speechPlugin.setEnabled(payload?.enabled === true)))
+  handle(CHANNELS.speechDownload, async () => (speechPlugin === null ? emptySpeechState('语音插件未初始化') : await speechPlugin.download()))
+  handle(CHANNELS.speechReload, async () => (speechPlugin === null ? emptySpeechState('语音插件未初始化') : await speechPlugin.reload()))
+  handle(CHANNELS.speechChooseDir, async () => {
+    if (speechPlugin === null) return emptySpeechState('语音插件未初始化')
+    const options = { title: '选择 SenseVoice 模型目录', properties: ['openDirectory'] }
+    const picked = win === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(win, options)
+    if (picked.canceled || picked.filePaths.length === 0) return speechPlugin.state()
+    return await speechPlugin.setModelDir(picked.filePaths[0])
+  })
+  handle(CHANNELS.voiceTranscribe, async payload => {
+    if (speechPlugin === null) return { ok: false, code: 'VOICE_UNAVAILABLE', message: '语音输入未就绪' }
+    try {
+      return { ok: true, text: await speechPlugin.transcribe(payload?.audio) }
+    } catch (error) {
+      const code = error?.code === 'VOICE_UNAVAILABLE' || error?.code === 'VOICE_EMPTY' ? error.code : 'VOICE_FAILED'
+      return {
+        ok: false,
+        code,
+        message: error instanceof Error ? error.message : '语音识别失败'
+      }
+    }
+  })
   handle(CHANNELS.appSettings, async () => await settingsState())
   handle(CHANNELS.appBalance, async () => await balanceState())
   handle(CHANNELS.appSessions, async () => await listSessions())
@@ -705,6 +949,12 @@ function registerIpc() {
     return { ok: true }
   })
   handle(CHANNELS.windowClose, () => { win?.close(); return { ok: true } })
+  // /exit：真正的退出。窗口的 × 与在此不同，只收起窗口。
+  handle(CHANNELS.appQuit, () => {
+    quitting = true
+    app.quit()
+    return { ok: true }
+  })
 }
 
 function handle(channel, fn) {
@@ -714,7 +964,15 @@ function handle(channel, fn) {
   })
 }
 
+/**
+ * Build one client, but only after proving the child can even be launched.
+ *
+ * A stripped install used to surface as "agent exited with code 1" on the first
+ * message; naming the missing file turns that into a two-second fix.
+ */
 function newAgentClient(cwd) {
+  const check = preflightRuntime({ nodePath: nodeBinary(), binPath: binPath(), exists: existsSync })
+  if (!check.ok) throw new Error(`运行时缺失：${check.missing.join('；')}。安装包可能不完整，请重新安装或改用便携版。`)
   const client = new AgentClient({
     nodePath: nodeBinary(),
     binPath: binPath(),
@@ -759,6 +1017,46 @@ async function appState() {
     platform: process.platform,
     theme: themeState(),
     roots: allowedRoots
+  }
+}
+
+/** 默认检查 GitHub 最新 release；环境变量只用于线下验证，不写进用户配置。 */
+function updateApiUrl() {
+  return process.env.MINI_AGENT_UPDATE_API
+    ?? 'https://api.github.com/repos/xzgjj/mini-agent/releases/latest'
+}
+
+/** 404 = 还没有正式发布，按「无更新」处理，不当错误上报。 */
+async function fetchLatestRelease() {
+  const response = await fetch(updateApiUrl(), {
+    headers: {
+      accept: 'application/vnd.github+json',
+      'user-agent': `mini-agent/${app.getVersion()}`
+    },
+    signal: AbortSignal.timeout(8_000)
+  })
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error(`update check failed: HTTP ${String(response.status)}`)
+  return await response.json()
+}
+
+function createUpdateChecker() {
+  return new UpdateChecker({
+    currentVersion: app.getVersion(),
+    cacheFile: join(app.getPath('userData'), 'update-check.json'),
+    fetchLatest: fetchLatestRelease
+  })
+}
+
+/** renderer 不能传 URL；只打开 checker 当前候选的 https 发布页。 */
+async function openUpdatePage() {
+  const state = updateChecker?.snapshot()
+  if (state?.phase !== 'available' || typeof state.url !== 'string') return { ok: false, error: 'no-update' }
+  try {
+    await shell.openExternal(state.url)
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message.slice(0, 200) : 'open-failed' }
   }
 }
 
@@ -1024,12 +1322,16 @@ function unique(values) {
 }
 
 app.on('before-quit', () => {
+  quitting = true
+  tray?.destroy()
+  tray = null
   pool?.closeAll()
   pty?.dispose()
+  speechPlugin?.dispose()
   if (saveTimer !== null) clearTimeout(saveTimer)
 })
 app.on('window-all-closed', () => app.quit())
 app.on('activate', () => {
-  if (win === null && app.isReady()) createWindow()
+  if (app.isReady()) showWindow()
 })
 

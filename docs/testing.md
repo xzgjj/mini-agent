@@ -54,7 +54,7 @@
 | 工具源注册、权限投影、重名与分发 | `test/unit/tool-runtime.test.ts` |
 | 原生搜索映射、Web 结果格式与缺 key | `test/unit/web-tools.test.ts` |
 | SSRF、逐跳重定向、HTML 文本化、抓取上限 | `test/unit/web-tools.test.ts` |
-| 回合步数上限与重复调用熔断 | `test/unit/runtime-loop.test.ts` |
+| 回合无步数上限与重复调用熔断 | `test/unit/runtime-loop.test.ts` |
 | `tools --json` CLI 接线 | `test/e2e/cli.test.ts`（`tools` 用例） |
 | MCP stdio 初始化、发现、调用、坏服务器降级 | `test/unit/mcp-client.test.ts` |
 | 命名 CLI 工具无 shell、argv、审批门 | `test/unit/cli-source.test.ts` |
@@ -324,9 +324,10 @@ node --test test/integration/
 
 | 能力 | 测试文件 | 层级 | 抓什么 |
 | --- | --- | --- | --- |
-| 一次性子代理驱动 | `test/unit/subagent-driver.test.ts` | unit | 平衡前缀不含在飞轮、父子数组互不串改、失败 stopReason、取消级联、dispose 幂等、maxSteps |
-| 管理器并发与快照 | `test/unit/subagent-manager.test.ts` | unit | FIFO 信号量、waiting/running/settled、started/finished 配对、未知 interrupt no-op |
-| 委派工具 schema 与深度 | `test/unit/subagent-source.test.ts` | unit | run_in_background、权限快照、toolFilter 强制拦截、深度上限 PERMISSION |
+| 一次性子代理驱动 | `test/unit/subagent-driver.test.ts` | unit | 平衡前缀不含在飞轮、父子数组互不串改、失败 stopReason、取消级联、dispose 幂等、token 预算、无步数上限、失败保留步数、子会话 transcript 落盘 |
+| 管理器并发与快照 | `test/unit/subagent-manager.test.ts` | unit | FIFO 信号量、waiting/running/settled、started/finished 配对、未知 interrupt no-op、已结算记录按条数/保留期清理 |
+| 委派工具 schema 与深度 | `test/unit/subagent-source.test.ts` | unit | 无后台参数、权限只收紧不放宽、toolFilter 强制拦截、深度上限 PERMISSION |
+| 子会话可视化 | `test/integration/rpc-subagent.test.ts` | integration | 子会话文件含完整 transcript、列表 sessionId 可打开、父回合拿到报告 |
 | 七项设置 | `test/unit/settings-ui.test.ts`、`test/unit/settings-subagent.test.ts` | unit | 默认值、非法枚举/越界 CONFIG、原子写回只改目标键 |
 | 设置分页 | `test/unit/desktop-settings-nav.test.mjs` | unit | 子 Agent 页命中、既有六页顺序、未知页回退 |
 | 同步契约 | `test/unit/settings-sync-contract.test.ts` | unit | 八类不同步字段白名单、冲突解析 |
@@ -370,3 +371,84 @@ node --test test/integration/
 | 视觉代看 | `test/unit/vision-fallback.test.ts`、`test/integration/rpc-chat.test.ts` | unit+integration | 纯文本主路由下选同厂商视觉模型 → 跨厂商 → 无候选返回 null；同厂商多款视觉模型全部入列、隐藏路由排最后；代看请求真的带 `image_url`，主请求收到描述且仍无像素；只认该厂商自己的凭据（回归 2026-12-06 的“图片依然看不到”） |
 | 大图预算 | `test/unit/image-budget.test.ts` | unit | 3.4M base64（2.5 MB 截图）在默认 6 MiB 单图预算内不再被丢弃（回归 2026-12-06 的“大 PNG 只剩 all images were omitted”） |
 | 长提示词 | `test/unit/desktop-contracts.test.mjs`、`test/e2e/desktop-smoke.test.mjs` | unit+e2e | 52k 字符经 IPC 可发送、1,000,001 才拒绝（回归 2026-12-06 的 `prompt too long`） |
+
+## P27 六项 P0/P1 修复（2026-12，0.5.0 终端版本）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 回合内实时权限 | `test/unit/runtime-turn.test.ts`、`test/integration/rpc-chat.test.ts` | unit+integration | 同回合 plan→acceptEdits 后 write 真正落盘（回归 P0：权限上下文被展开固化）、allow→plan 后下一次调用立即拒绝 |
+| 令牌预算与取消步数上限 | `test/unit/runtime-turn.test.ts`、`test/unit/subagent-driver.test.ts` | unit | 超预算下一请求 `BUDGET`、子代理收口为 `max-tokens` 且保留已执行步数、主/子回合均无步数截断 |
+| 门禁全绿与统一 | `tests/contract/ci-contract.test.mjs`、`test/unit/desktop-agent-contract.test.mjs` | contract+unit | `test/` 与 `tests/` 同等禁删、prompt 上限 1M（回归 20k 误拒）、复杂度基线只降不升 |
+| 会话级路由 | `test/unit/desktop-session-pool.test.mjs` | unit | subagent 查询只发给拥有该会话的进程、未打开返回空、空闲 LRU 淘汰且运行中不淘汰 |
+| 资源热点 | `test/unit/runtime-store.test.ts`、`test/unit/runtime-turn.test.ts`、`test/unit/desktop-markdown.test.mjs`、`test/unit/desktop-process-card.test.mjs` | unit | 会话列表元数据缓存随写入失效、回合返回最终任务单、Markdown 增量解析与全量解析逐字符等价、时间线前缀复用且结果与全量一致 |
+
+## P28 桌面交互（2026-12，0.5.0 终端版本）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 右键菜单模板 | `test/unit/desktop-context-menu.test.mjs` | unit | 输入框含粘贴且 editFlags 置灰生效、只读区只给复制/全选、空白不弹（回归：输入框无法右键粘贴） |
+| 关窗与托盘 | `test/unit/desktop-window-lifecycle.test.mjs` | unit | × 只 hide、托盘退出放行、无托盘退化为关闭、菜单动作映射（回归：点 × 直接退出） |
+| 滚动对齐 | `test/unit/desktop-scroll-policy.test.mjs`、`test/unit/desktop-process-card.test.mjs` | unit | 贴底 24px 判定、发送/回合结束/切会话强制落底、上翻不被新内容拽走（回归：发送后视图停在上一轮） |
+| IPC 通道 | `test/unit/desktop-contracts.test.mjs` | unit | `desktop:app:quit` 与 preload 一致、通道名唯一 |
+
+## P30 目标轮次、软令牌与停滞看门狗（2026-12，0.5.0 终端版本）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| goal 状态机 | `test/unit/goal-state.test.ts` | unit | 创建/编辑/暂停/恢复/完成/阻塞、200 轮与 1B 默认、`stalledRounds`、旧行缺字段容错、`time-limit` 仅解码 |
+| 轮次驱动 | `test/unit/goal-runner.test.ts` | unit | 准入只计一次、人类抢占让位、取消/异常暂停不重试、round-limit、stalled、令牌 80%/100% 提醒、clear 后旧驱动不写回 |
+| 会话级生命周期 | `test/unit/goal-session.test.ts` | unit | 只显式创建、未完成不可替换、pause/resume/clear、load 后 disarmed；clear 先停续行再落墓碑，落盘失败也保持 disarmed |
+| `/goal` 解析与状态 | `test/unit/goal-command.test.ts` | unit | show/create/edit/pause/resume/clear、控制词必须占满整行、`/goal edit` 缺目标 `CONFIG` |
+| goal 配置 | `test/unit/settings-goal.test.ts` | unit | 默认 200/1B/60/120/3、范围错误、abort 必须大于 warn、五项环境变量覆盖 |
+| 停滞看门狗 | `test/unit/runtime-loop-stall.test.ts` | unit | 完全无事件先 warning 后 `TIMEOUT`；持续文本事件超过 abort 阈值仍正常完成（回归：把总时长当硬闸） |
+| goal 持久化 | `test/unit/runtime-store.test.ts` | unit | `goal` 行往返、null 墓碑、最后合法行胜出、旧会话无行返回 null |
+| 桌面目标条 | `test/unit/desktop-chat-state.test.mjs` | unit | `goal-*` 投影到 `state.goal`、提醒进入时间线、clear 后清空 |
+| 会话仓储兼容 | `test/unit/session-repository.test.ts`、`test/unit/session-reference.test.ts` | unit | MemoryRepository/fixture 带 `goal:null`，旧构造不破 |
+| 无步数上限回归 | `test/unit/runtime-turn.test.ts`、`test/unit/subagent-driver.test.ts` | unit | 主/子回合均无 64/16 步截断；预算只由 `maxTokens` 收口 |
+
+
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 子进程失败诊断 | `test/unit/desktop-agent-diagnostics.test.mjs` | unit | stderr 只留尾部且不无限增长、退出信息带出错行、运行时缺失/配置损坏/密钥失效/路径消失各有可执行提示（回归：`agent exited with code 1` 无任何线索） |
+| 运行时前置检查 | `test/unit/desktop-agent-diagnostics.test.mjs` | unit | node 与入口脚本缺失各自单列，不再等到第一次发消息才报错 |
+| 配置一代备份 | `test/unit/config-backup.test.ts` | unit | 覆盖前留下 `config.json.bak`、内容未变不重写备份、备份路径固定（回归：更新后本地模型配置无可恢复副本） |
+
+## P31 输入区贴底、回合尾部与更新提示（2026-12，0.5.0 终端版本）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 输入区高度 | `test/unit/desktop-composer.test.mjs`、`test/unit/desktop-composer-layout.test.mjs` | unit | 83/208 是 104/260 的 80%、卡片上下 6px、聊天网格不再保留固定 50px 空行（回归：输入卡悬浮在半空） |
+| 回合尾部读数 | `test/unit/desktop-turn-tail.test.mjs` | unit | 状态/用时/步数/用量/时钟一次算齐、流式隐藏、失败/取消、turnId 优先于序号、缺统计时只报状态（回归：尾部编造「用时 0 秒」） |
+| 尾部格式 | 同上 | unit | 不足一秒按一秒、分钟/小时剩余、同日 HH:mm、跨日补日期、跨年补年份 |
+| 更新版本比较 | `test/unit/desktop-update.test.mjs` | unit | v 前缀/预发布、三段数字比较、非法版本返回 null |
+| 更新状态机 | 同上 | unit | 新版本 available、同版本/404 current、6 小时缓存、force、并发单请求、失败 error 且不写缓存 |
+| 更新缓存清理 | 同上 | unit | 坏缓存丢弃并重写合法缓存、超过 1 小时的 `update-check*.tmp` 删除、新临时文件保留 |
+| 更新按钮视图 | 同上 | unit | 只有 available 且 https 才显示，其他状态全部隐藏 |
+| 通用页手动检查 | 同上、`test/e2e/desktop-smoke.test.mjs` | unit+e2e | 未检查/检查中/已最新/有更新/失败五种文案与动作；force 绕过缓存；按钮在 general 页真实存在 |
+| release 收尾 | `test/unit/desktop-clean-dist.test.mjs` | unit | `release/` 只留两个 exe，`latest.yml`、blockmap、解包目录一并清掉 |
+
+## P32 点击式语音输入（2026-12，0.5.0 终端版本）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| WAV 编码 | `test/unit/desktop-voice.test.mjs` | unit | 44 字节头、16k/单声道/PCM16、降采样保幅度、草稿拼接、`mm:ss` |
+| WAV 校验 | 同上 | unit | 拒绝空负载/非 RIFF/非 16k/立体声/超 8MB/超 31 秒；SAPI 在 `fmt` 后附 2 字节 `cbSize` 仍能定位 `data`（回归：真实 WAV 报「录音为空」） |
+| 错误码 | 同上 | unit | `VOICE_UNAVAILABLE/VOICE_EMPTY/VOICE_FAILED` 闭集，缺 PowerShell、退出码 3、空输出、进程失败各自命中；空结果文案必须是「没有识别到语音」 |
+| 静音 | `desktop/renderer/voice-input.cjs` | unit+e2e | 录音 RMS 低于 0.001 或不足 0.2 秒直接提示「没有识别到语音」，不调用识别 |
+| 临时文件 | 同上 | unit | 每次 `mkdtemp` 独立目录，成功/失败都删；非 Windows 直接拒绝 |
+| 点击录音 | `test/e2e/desktop-smoke.test.mjs` | e2e | 按钮在输入卡内、初始不录音、点击才开、停止后文字落进草稿（Chromium 假麦克风 + 16k TTS WAV + SenseVoice） |
+| 打包版 | `test/e2e/desktop-packaged.test.mjs`、`release` 冒烟 | packaged e2e | 重编译 exe 内语音入口、输入区布局、更新按钮与首屏都可用 |
+
+## P33 SenseVoice 语音插件（2026-12，0.5.0 终端版本）
+
+| 能力 | 测试文件 | 层级 | 抓什么 |
+| --- | --- | --- | --- |
+| 模型检查 | `test/unit/desktop-speech-plugin.test.mjs` | unit | 三个文件按字节数齐全才算就绪、缺一个就列出该文件；空目录列出全部 |
+| 下载校验 | 同上 | unit | `.part` 落盘、进度回调、大小与 SHA-256 双重校验、成功后原子改名；大小错/SHA 错都不留目标文件 |
+| 下载回退 | 同上 | unit | 镜像 404/500 换下一个源；全部失败给出「下载 a.bin 失败」 |
+| 插件启停 | `test/unit/desktop-speech-plugin.test.mjs`、`test/e2e/desktop-smoke.test.mjs` | unit+e2e | 模型存在默认启用、关掉后 `disabled`、转写拒绝 `VOICE_UNAVAILABLE`；插件页真实点击「关→开」状态从 `disabled` 回到 `ready`；模型缺失时下载失败停在 `error` 不假装就绪 |
+| 目录约束 | 同上 | unit | 空值/NUL/超长路径拒绝 |
+| 设置插件页 | `test/e2e/desktop-smoke.test.mjs` | e2e | 插件页显示「已就绪」、模型目录、开关打开；按 `plugins` 停留时只显示插件页 |
+| SenseVoice 识别 | `test/e2e/desktop-smoke.test.mjs` | e2e | 假麦克风 + 16k TTS WAV 走完 `getUserMedia → IPC → SenseVoice + VAD → 草稿`，中文内容包含「检查今天」 |
+| 打包版 | `test/e2e/desktop-packaged.test.mjs`、`release` 冒烟 | packaged e2e | 重编译 exe 内 SenseVoice 插件、模型目录、语音入口与设置页都可用 |

@@ -5,7 +5,7 @@
  * 需要先 `cd desktop && npm run dist`，再 `DESKTOP_E2E_PACKAGED=1`；缺产物整组跳过。
  */
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -65,6 +65,21 @@ function parse(output) {
   return JSON.parse(line)
 }
 
+/** 同 smoke 测试：系统 TTS 生成 16k 单声道 WAV，喂给 Chromium 假麦克风。 */
+function makeVoiceWav() {
+  const file = join(tmpdir(), `mini-agent-packaged-voice-${String(process.pid)}.wav`)
+  const script = [
+    "Add-Type -AssemblyName System.Speech",
+    "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer",
+    "$fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)",
+    `$s.SetOutputToWaveFile('${file.replace(/'/g, "''")}', $fmt)`,
+    "$s.Speak('请帮我检查今天的日程安排')",
+    "$s.Dispose()"
+  ].join('; ')
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true })
+  return file
+}
+
 describe('打包版复制入口', { skip: !READY && '需先打包并设置 DESKTOP_E2E_PACKAGED=1' }, () => {
   it('exe 里的回答按钮与选区胶囊都真实生效并写入系统剪贴板', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mini-agent-packaged-'))
@@ -106,6 +121,34 @@ describe('打包版复制入口', { skip: !READY && '需先打包并设置 DESKT
     } finally {
       server.close()
       await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('exe 里语音入口在输入卡内，点击录音后文字落进草稿', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mini-agent-packaged-voice-'))
+    const wav = makeVoiceWav()
+    const { server, baseUrl } = await providerServer()
+    try {
+      const result = parse(await runSmoke({
+        DESKTOP_SMOKE_VOICE: '1',
+        DESKTOP_SMOKE_AUDIO: wav
+      }, home, baseUrl))
+      assert.equal(result.ui.voice.visible, true, JSON.stringify(result.ui.voice))
+      assert.equal(result.ui.voice.inside, true, JSON.stringify(result.ui.voice))
+      assert.equal(result.ui.voice.stripHidden, true, JSON.stringify(result.ui.voice))
+      assert.equal(result.ui.speech.status, 'ready', JSON.stringify(result.ui.speech))
+      assert.equal(result.ui.speech.enabled, true, JSON.stringify(result.ui.speech))
+      assert.match(result.ui.speech.modelDir, /sensevoice/u)
+      assert.match(result.ui.voice.text, /日程安排/u, `SenseVoice 应识别出完整中文：${result.ui.voice.text}`)
+      assert.ok(result.ui.composer.text >= 82 && result.ui.composer.text <= 84, JSON.stringify(result.ui.composer))
+      assert.ok(result.ui.composer.bottom <= 44, JSON.stringify(result.ui.composer))
+      assert.ok(result.ui.settingsUpdate.status.length > 0, '通用页应显示更新状态')
+      assert.match(result.ui.settingsUpdate.action, /^(check|open)$/u)
+      assert.equal(result.ui.error, '')
+    } finally {
+      server.close()
+      await rm(home, { recursive: true, force: true })
+      await rm(wav, { force: true })
     }
   })
 })

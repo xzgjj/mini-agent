@@ -12,6 +12,7 @@ const Completion = window.Completion
 const TurnRail = window.TurnRail
 const TurnRailUI = window.TurnRailUI
 const ProcessCard = window.ProcessCard
+const ScrollPolicy = window.ScrollPolicy
 const ProcessCardUI = window.ProcessCardUI
 const MiniMarkdown = window.MiniMarkdown
 const ComposerModel = window.ComposerModel
@@ -23,6 +24,11 @@ const AttachmentModel = window.AttachmentModel
 const AttachmentUI = window.AttachmentUI
 const StatsModel = window.StatsModel
 const StatsPillsUI = window.StatsPillsUI
+const UpdateModel = window.UpdateModel
+const TurnTail = window.TurnTail
+const TurnTailUI = window.TurnTailUI
+const VoiceWav = window.VoiceWav
+const VoiceInput = window.VoiceInput
 const TrajectoryModel = window.TrajectoryModel
 const TrajectoryUI = window.TrajectoryUI
 const $ = id => document.getElementById(id)
@@ -45,9 +51,14 @@ let rail = null
 let railPending = false
 let statsPills = null
 let trajectory = null
+let voice = null
+/** 语音识别插件快照：主进程推状态，renderer 只渲染。 */
+let speechState = null
 /** Last `session.trace` payload; stats and the ledger both read from it. */
 let traceData = null
 let traceQuery = ''
+/** Build version from the doctor payload; used by the General update row. */
+let appVersion = ''
 let trajFolded = false
 let traceTimer = null
 /** Lazily mounted resource view (P24-1); the registry lives in lib/viewer-*.mjs. */
@@ -119,6 +130,9 @@ function boot() {
   window.CopyUI.mount({ log: $('chat-log'), write: copyText })
   bindChrome()
   bindComposer()
+  bindUpdate()
+  mountVoice()
+  bindSpeechPlugin()
   mountAttachments()
   bindSettings()
   api.agent.onEvent(onAgentEvent)
@@ -177,6 +191,7 @@ async function start() {
   await refreshWorkspaces()
   await Promise.all([refreshSessions(), refreshSettings()])
   await startAgent({ newSession: true })
+  void refreshUpdate()
 }
 
 async function startAgent({ session = null, newSession = false, restart = false } = {}) {
@@ -222,6 +237,7 @@ function normalizeTurns(value) {
 
 function applyInit(init, permission) {
   state = initState(init, permission)
+  chatPinPending = true
   // 附件属于当前草稿，换会话不把它带过去。
   clearAttachments()
   resetTraceView()
@@ -302,7 +318,11 @@ function afterEvent(event) {
     renderWorkspaceList()
     void refreshSessions()
   }
-  if (event.type === 'turn-end' || event.type === 'turn-error') refreshRail()
+  // 回答结束把视图对齐到最后一条回答：用户不必手动往下找结果。
+  if (event.type === 'turn-end' || event.type === 'turn-error') {
+    refreshRail()
+    pinChat()
+  }
   touchBalanceAfter(event)
   if (event.type === 'session' || event.type === 'turn-end' || event.type === 'turn-error') void refreshSessions()
   if (event.type === 'turn-end' && traceVisible) void refreshTrace()
@@ -339,6 +359,7 @@ function render() {
   renderHeader()
   renderChat()
   renderApproval()
+  renderGoal()
   renderStatus()
   renderStats()
   if (railPending) {
@@ -372,13 +393,17 @@ function modelLine() {
 
 /** Keyed entries by unit, so a frame only touches what actually changed. */
 const chatUnits = new Map()
+/** Last timeline, so only the still-growing turn is rebuilt. */
+const timelineCache = { messages: null, units: [] }
+/** 用户是否贴在底部；只有它（或显式的发送/完成/切会话）才允许拉动视图。 */
+let chatStick = true
+/** 切开/载入会话后的第一帧要落到底部。 */
+let chatPinPending = false
 
 function renderChat() {
   const log = $('chat-log')
-  const previousTop = log.scrollTop
-  // Follow only while the reader is already near the bottom: a 24 px band keeps
-  // the tail in view without yanking someone who scrolled up to read.
-  const follow = ProcessCard.shouldFollow(log.scrollHeight, log.scrollTop, log.clientHeight)
+  const pin = chatPinPending || ScrollPolicy.shouldPin('frame', chatStick)
+  chatPinPending = false
   if (state.messages.length === 0) {
     resetChatUnits()
     // Build the opening state once: a later render must not restart its entrance
@@ -388,9 +413,14 @@ function renderChat() {
   }
   const alive = new Set()
   log.querySelector('.chat-empty')?.remove()
-  for (const unit of ProcessCard.buildTimeline(state.messages)) {
+  let previous = null
+  for (const unit of ProcessCard.buildTimeline(state.messages, undefined, timelineCache)) {
     alive.add(unit.key)
-    log.append(unitNode(unit, log))
+    const node = unitNode(unit, log)
+    // 只在位置真的不对时才动 DOM：每帧 append 既有节点会不断把这些节点搬到末尾。
+    const at = previous === null ? log.firstChild : previous.nextSibling
+    if (node.parentNode !== log || node !== at) log.insertBefore(node, at)
+    previous = node
   }
   for (const [key, entry] of chatUnits) {
     if (alive.has(key)) continue
@@ -398,12 +428,33 @@ function renderChat() {
     entry.node.remove()
     chatUnits.delete(key)
   }
-  log.scrollTop = follow ? log.scrollHeight : previousTop
+  if (pin) {
+    // 贴底时浏览器会把内容增长换算成更大的 scrollHeight，这里显式落到底；
+    // 不贴底就什么都不做——用户正在读历史，不该被新内容推走。
+    log.scrollTop = log.scrollHeight
+  }
+}
+
+/** 强制落到最底部（发送、回答结束、切会话），并跟一张后续帧对齐图片等异步高度。 */
+function pinChat() {
+  const log = $('chat-log')
+  chatStick = true
+  log.scrollTop = log.scrollHeight
+  requestAnimationFrame(() => {
+    if (chatStick) log.scrollTop = log.scrollHeight
+  })
 }
 
 function resetChatUnits() {
   for (const entry of chatUnits.values()) entry.destroy()
   chatUnits.clear()
+  timelineCache.messages = null
+  timelineCache.units = []
+}
+
+/** 统计是另一条事件流：消息引用没变时也要把已显示回合的尾部补全。 */
+function refreshTurnTails() {
+  for (const entry of chatUnits.values()) entry.refresh?.()
 }
 
 function emptyChat() {
@@ -417,9 +468,14 @@ function unitNode(unit, log) {
   let entry = chatUnits.get(unit.key)
   if (entry === undefined) {
     entry = createUnit(unit, log)
+    entry.stamp = undefined
     chatUnits.set(unit.key, entry)
   }
-  entry.update(unit)
+  // 单元的内容引用没变就不重建：已完成回合的 Markdown 与卡片不会被逐帧重算。
+  if (entry.stamp !== unit.stamp) {
+    entry.update(unit)
+    entry.stamp = unit.stamp
+  }
   return entry.node
 }
 
@@ -458,18 +514,30 @@ function answerUnit() {
   caret.className = 'caret'
   caret.textContent = '▍'
   const view = MiniMarkdown.create(text, { write: copyText })
-  node.append(text)
+  const tail = TurnTailUI.create({ write: copyText })
+  node.append(text, tail.element)
+  let current = null
   return {
     node,
     update(unit) {
+      current = unit
       const source = unit.message.text ?? ''
       // 复制要拿到原始 Markdown（含围栏与星号），渲染结果只给人看。
       text.mdSource = source
       view.update(source, { streaming: unit.message.streaming === true })
       if (unit.message.streaming === true) (text.lastElementChild ?? text).append(caret)
       else caret.remove()
+      tail.update(TurnTail.view(unit.message, state.turns, unit.turn, Date.now()))
     },
-    destroy: () => view.destroy()
+    /** 轨迹统计后到：消息没变，但步数/用量/时间可以补全。 */
+    refresh() {
+      if (current === null) return
+      tail.update(TurnTail.view(current.message, state.turns, current.turn, Date.now()))
+    },
+    destroy: () => {
+      view.destroy()
+      tail.destroy()
+    }
   }
 }
 
@@ -483,6 +551,47 @@ function systemUnit() {
     },
     destroy: () => {}
   }
+}
+
+/** Goal strip: objective, phase, round/token budget and one pause/resume action. */
+const GOAL_PHASE_LABELS = { active: '进行中', paused: '已暂停', blocked: '受阻', complete: '已完成' }
+
+function goalPhaseLabel(phase) {
+  return GOAL_PHASE_LABELS[phase] ?? String(phase)
+}
+
+function goalMetaText(goal) {
+  const parts = [
+    `轮 ${String(goal.roundsStarted ?? 0)}/${String(goal.maxRounds ?? 0)}`,
+    `token ${Chat.formatTokens(goal.tokensUsed ?? 0)}/${Chat.formatTokens(goal.maxTokens ?? 0)}`,
+    goal.armed ? '续行中' : '续行停'
+  ]
+  if (goal.blocker) parts.push(`${goal.blocker.code}：${goal.blocker.message}`)
+  return parts.join(' · ')
+}
+
+function goalToggleState(goal) {
+  if (goal.phase === 'complete') return { label: '继续', hidden: true, disabled: true }
+  const disabled = goal.phase === 'blocked' && goal.blocker?.code === 'round-limit'
+  return { label: goal.armed ? '暂停' : '继续', hidden: false, disabled }
+}
+
+function renderGoal() {
+  const goal = state.goal
+  const strip = $('goal-strip')
+  if (!goal) {
+    strip.hidden = true
+    return
+  }
+  strip.hidden = false
+  strip.dataset.phase = String(goal.phase)
+  $('goal-phase').textContent = `目标 · ${goalPhaseLabel(goal.phase)}`
+  $('goal-objective').textContent = String(goal.objective ?? '')
+  $('goal-meta').textContent = goalMetaText(goal)
+  const toggle = goalToggleState(goal)
+  $('goal-toggle').textContent = toggle.label
+  $('goal-toggle').hidden = toggle.hidden
+  $('goal-toggle').disabled = toggle.disabled
 }
 
 function renderApproval() {
@@ -556,7 +665,10 @@ async function sendPrompt() {
   state.messages = [...state.messages, { id: `u${String(Date.now())}`, role: 'user', text: shown }]
   state.busy = true
   refreshRail()
+  // 自己发消息一定对齐自己的消息：强制贴底，不等用户先滚到底。
+  chatStick = true
   render()
+  pinChat()
   try {
     await api.agent.prompt(outgoing.text, state.session, outgoing.images)
   } catch (error) {
@@ -676,16 +788,27 @@ function applyCompletion(index = null, execute = false) {
   if (applied.keepOpen) refreshCompletion()
 }
 
+async function runGoalSlash(rest) {
+  try {
+    if (state.session === null) await newSession()
+    const result = await api.agent.goal(rest, state.session)
+    pushSystem(result?.text || '目标状态已更新', 'muted')
+  } catch (error) {
+    pushSystem(`目标命令失败：${errorText(error)}`, 'danger')
+  }
+}
+
 async function executeSlash(command) {
   const name = String(command).split(/\s+/u)[0]
   const rest = String(command).trim().slice(name.length).trim()
   if (name === '/help') pushSystem(`可用命令：${Completion.SLASH_COMMANDS.map(item => item.name).join(' · ')}`)
   else if (name === '/new') await newSession()
   else if (name === '/model' || name === '/permission') await openSettings()
+  else if (name === '/goal') await runGoalSlash(rest)
   else if (name === '/compact') await compact(rest)
   else if (name === '/trace') showView(traceVisible ? 'chat' : 'trace')
   else if (name === '/tools') await showTools()
-  else if (name === '/exit') await api.window.close()
+  else if (name === '/exit') await api.app.quit()
   else toast(`未知命令：${name}`, true)
 }
 
@@ -897,6 +1020,7 @@ async function switchSession(item) {
     }
     rail?.resetView()
     refreshRail()
+    chatPinPending = true
     render()
     await refreshSessions()
     if (traceVisible) void refreshTrace()
@@ -916,6 +1040,7 @@ async function newSession() {
     if (key !== null) sessionStates.set(key, state)
     rail?.resetView()
     refreshRail()
+    chatPinPending = true
     render()
     await refreshSessions()
     toast('新对话已建立')
@@ -1083,6 +1208,7 @@ async function refreshTrace() {
     renderCheckpoint()
     renderTrajectory()
     renderStats()
+    refreshTurnTails()
   } catch (error) {
     table.textContent = `轨迹读取失败：${errorText(error)}`
   }
@@ -1228,6 +1354,7 @@ function applyDoctorView(doctor, account) {
   $('rail-key').textContent = signedIn ? `账号 · ${account.source || 'file'}` : '账号 · 未登录'
   $('model-current').textContent = `${doctor.provider || '—'}/${doctor.model || '—'}`
   $('drawer-version').textContent = `mini-agent ${doctor.version || ''}`.trim()
+  appVersion = String(doctor.version || '')
   $('settings-foot-note').textContent = `desktop · ${doctor.version || 'unknown'}`
 }
 
@@ -1642,7 +1769,315 @@ async function applyPermission(mode) {
   }
 }
 
+function bindUpdate() {
+  const button = $('rail-update')
+  if (button === null) return
+  button.addEventListener('click', () => { void openUpdatePage() })
+}
+
+function mountVoice() {
+  voice = VoiceInput.create({
+    transcribe: async (audio) => {
+      const result = await api.voice.transcribe(audio)
+      if (result?.ok !== true) throw new Error(result?.message ?? '语音识别失败')
+      return result
+    },
+    onTranscript: insertTranscript,
+    onError: (message) => toast(message, true),
+    onState: renderVoiceState
+  })
+  $('voice-input').addEventListener('click', () => {
+    if (voice.phase === 'recording') void voice.stop()
+    else if (voice.phase === 'idle') {
+      if (!voiceReady()) {
+        toast(speechBlockedMessage(), true)
+        return
+      }
+      void voice.start()
+    }
+  })
+  $('voice-stop').addEventListener('click', () => void voice.stop())
+  $('voice-cancel').addEventListener('click', () => voice.cancel())
+}
+
+function insertTranscript(text) {
+  const input = $('prompt')
+  input.value = VoiceWav.appendTranscript(input.value, text)
+  input.dispatchEvent(new Event('input'))
+  input.focus()
+  input.setSelectionRange(input.value.length, input.value.length)
+}
+
+/** 录音条只反映语音模块的状态；空闲时整条收起，麦克风回到普通色。 */
+function renderVoiceState({ phase, elapsed, level }) {
+  const strip = $('voice-strip')
+  const status = $('voice-status')
+  const stop = $('voice-stop')
+  const cancel = $('voice-cancel')
+  const meter = $('voice-level')
+  const mic = $('voice-input')
+  strip.hidden = phase === 'idle'
+  mic.classList.toggle('is-recording', phase === 'start' || phase === 'recording')
+  mic.setAttribute('aria-pressed', phase === 'start' || phase === 'recording' ? 'true' : 'false')
+  if (phase === 'idle') return
+  if (phase === 'transcribing') {
+    status.textContent = '正在转写…'
+    stop.hidden = true
+    cancel.textContent = '关闭'
+    meter.style.width = '0%'
+    return
+  }
+  stop.hidden = false
+  cancel.textContent = '取消'
+  status.textContent = phase === 'start' ? '正在准备麦克风…' : `正在听… ${VoiceWav.formatElapsed(elapsed)}`
+  meter.style.width = `${String(Math.round(Math.max(0, Math.min(1, level)) * 100))}%`
+}
+
+/** 只有插件启用且模型可用时才让麦克风真正开录；其余情况给明确原因。 */
+function voiceReady() {
+  return speechState !== null
+    && speechState.enabled === true
+    && (speechState.status === 'ready' || speechState.status === 'loading')
+}
+
+function speechBlockedMessage() {
+  if (speechState === null) return '语音识别插件正在读取状态，请稍后再试'
+  if (speechState.enabled !== true) return '语音识别插件未启用，请在 设置 > 插件 里开启'
+  if (speechState.status === 'missing' || (speechState.missing?.length ?? 0) > 0) return '语音模型未安装，请在 设置 > 插件 里下载'
+  if (speechState.status === 'downloading') return '语音模型正在下载，请稍后再试'
+  if (speechState.status === 'loading') return '语音模型正在加载，请稍后再试'
+  if (speechState.status === 'error') return speechState.message === '' ? '语音识别插件加载失败' : speechState.message
+  return '语音识别暂不可用，请稍后再试'
+}
+
+/** 插件页与麦克风共用同一份状态：主进程主动推，打开设置时再拉一次。 */
+function bindSpeechPlugin() {
+  const toggle = $('speech-plugin-enabled')
+  if (toggle === null) return
+  if (typeof api.speech?.onState === 'function') api.speech.onState(applySpeech)
+  toggle.addEventListener('change', async () => {
+    toggle.disabled = true
+    try {
+      applySpeech(await api.speech.setEnabled(toggle.checked))
+    } catch (error) {
+      toast(`语音插件设置失败：${errorText(error)}`, true)
+    } finally {
+      toggle.disabled = false
+      renderSpeech()
+    }
+  })
+  $('speech-plugin-download').addEventListener('click', async () => {
+    try {
+      applySpeech(await api.speech.download())
+    } catch (error) {
+      toast(`模型下载失败：${errorText(error)}`, true)
+    }
+  })
+  $('speech-plugin-reload').addEventListener('click', async () => {
+    try {
+      applySpeech(await api.speech.reload())
+    } catch (error) {
+      toast(`语音插件加载失败：${errorText(error)}`, true)
+    }
+  })
+  $('speech-plugin-choose').addEventListener('click', async () => {
+    try {
+      applySpeech(await api.speech.chooseDir())
+    } catch (error) {
+      toast(`选择模型目录失败：${errorText(error)}`, true)
+    }
+  })
+  void refreshSpeech()
+}
+
+async function refreshSpeech() {
+  if (typeof api.speech?.state !== 'function') return
+  try {
+    applySpeech(await api.speech.state())
+  } catch {
+    applySpeech(null)
+  }
+}
+
+function applySpeech(next) {
+  speechState = next !== null && typeof next === 'object' ? next : null
+  renderSpeech()
+}
+
+const SPEECH_LABELS = {
+  disabled: '未启用',
+  ready: '已就绪',
+  missing: '未安装',
+  downloading: '下载中',
+  loading: '加载中',
+  error: '加载失败'
+}
+
+function speechProgressRatio(state) {
+  return typeof state?.progress?.ratio === 'number' ? state.progress.ratio : 0
+}
+
+function renderSpeechStatus(state, kind) {
+  const status = $('speech-plugin-status')
+  const hint = $('speech-plugin-hint')
+  if (status !== null) {
+    status.textContent = SPEECH_LABELS[kind] ?? '未知'
+    status.classList.toggle('is-ready', kind === 'ready')
+    status.classList.toggle('is-warn', kind === 'missing' || kind === 'downloading' || kind === 'loading')
+    status.classList.toggle('is-error', kind === 'error')
+  }
+  if (hint === null) return
+  hint.textContent = state === null
+    ? '语音识别插件状态读取中…'
+    : '点击麦克风才录音，本地离线识别，不上传音频。'
+  hint.classList.toggle('danger', kind === 'error')
+  if (kind === 'error' && state.message !== '') hint.textContent = state.message
+}
+
+function renderSpeechPath(state) {
+  const dir = $('speech-plugin-dir')
+  if (dir !== null) dir.textContent = state?.modelDir ?? '模型目录未配置'
+}
+
+function renderSpeechToggle(state, kind) {
+  const toggle = $('speech-plugin-enabled')
+  const choose = $('speech-plugin-choose')
+  const busy = kind === 'downloading' || kind === 'loading' || state === null
+  if (toggle !== null) {
+    toggle.checked = state?.enabled === true
+    toggle.disabled = busy
+  }
+  if (choose !== null) choose.disabled = busy
+}
+
+function renderSpeechActions(state, kind) {
+  const download = $('speech-plugin-download')
+  const reload = $('speech-plugin-reload')
+  if (download !== null) {
+    const missing = kind === 'missing' || (kind === 'error' && (state.missing?.length ?? 0) > 0)
+    download.hidden = !(state?.enabled === true && missing)
+    download.textContent = kind === 'error' ? '重试下载模型（约 240MB）' : '下载模型（约 240MB）'
+  }
+  if (reload !== null) reload.hidden = state?.enabled !== true || kind === 'downloading'
+}
+
+function renderSpeechControls(state, kind) {
+  renderSpeechPath(state)
+  renderSpeechToggle(state, kind)
+  renderSpeechActions(state, kind)
+}
+
+function renderSpeechProgress(state) {
+  const progress = $('speech-plugin-progress')
+  const fill = $('speech-plugin-progress-fill')
+  const progressText = $('speech-plugin-progress-text')
+  const ratio = speechProgressRatio(state)
+  if (progress !== null) progress.hidden = state?.progress === null || state?.progress === undefined
+  if (fill !== null) fill.style.width = `${String(Math.round(Math.max(0, Math.min(1, ratio)) * 100))}%`
+  if (progressText !== null) {
+    progressText.textContent = state?.progress === undefined || state.progress === null
+      ? ''
+      : `${state.progress.file === '' ? '准备下载' : `下载 ${state.progress.file}`} · ${String(Math.round(ratio * 100))}%`
+  }
+}
+
+function renderSpeechMic() {
+  const mic = $('voice-input')
+  if (mic === null) return
+  const ready = voiceReady()
+  mic.classList.toggle('is-disabled', !ready)
+  mic.title = ready ? '点击开始语音输入' : speechBlockedMessage()
+  mic.setAttribute('aria-disabled', ready ? 'false' : 'true')
+}
+
+function renderSpeech() {
+  const state = speechState
+  const kind = state?.status ?? 'disabled'
+  renderSpeechStatus(state, kind)
+  renderSpeechControls(state, kind)
+  renderSpeechProgress(state)
+  renderSpeechMic()
+  document.body.dataset.speechStatus = kind
+  document.body.dataset.speechEnabled = state?.enabled === true ? '1' : '0'
+  document.body.dataset.speechModelDir = state?.modelDir ?? ''
+}
+
+/** 后台检查：失败/无 release 都保持隐藏，不打断当前对话。 */
+async function refreshUpdate() {
+  if (typeof api.app.update !== 'function') return
+  try {
+    renderUpdate(await api.app.update())
+  } catch {
+    renderUpdate({ phase: 'error' })
+  }
+}
+
+function renderUpdate(state) {
+  const button = $('rail-update')
+  const label = $('rail-update-label')
+  if (button !== null && label !== null) {
+    const view = UpdateModel.view(state)
+    button.hidden = !view.visible
+    if (view.visible) {
+      label.textContent = view.label
+      button.title = view.tooltip
+      button.setAttribute('aria-label', view.tooltip)
+    }
+  }
+  renderSettingsUpdate(state)
+}
+
+/** 「通用」里的更新行：手动检查、明确结论、可用时打开发布页。 */
+function renderSettingsUpdate(state) {
+  const status = $('settings-update-state')
+  const hint = $('settings-update-hint')
+  const action = $('settings-update-action')
+  if (status === null || hint === null || action === null) return
+  const view = UpdateModel.settingsView(state, appVersion)
+  status.textContent = view.status
+  hint.textContent = view.hint
+  action.textContent = view.actionLabel
+  action.dataset.action = view.action
+  action.disabled = view.disabled
+}
+
+async function runSettingsUpdateAction() {
+  const action = $('settings-update-action')
+  if (action?.dataset.action === 'open') {
+    await openUpdatePage()
+    return
+  }
+  if (typeof api.app.update !== 'function') {
+    toast('当前版本不支持检查更新', true)
+    return
+  }
+  renderSettingsUpdate({ phase: 'checking' })
+  try {
+    const next = await api.app.update(true)
+    renderUpdate(next)
+    if (next?.phase === 'available') toast(`发现新版本 ${next.version}`)
+    else if (next?.phase === 'current') toast('已是最新版本')
+  } catch (error) {
+    renderSettingsUpdate({ phase: 'error' })
+    toast(`检查更新失败：${errorText(error)}`, true)
+  }
+}
+
+async function openUpdatePage() {
+  try {
+    const result = await api.app.openUpdate()
+    if (result?.ok !== true) toast('打开发布页失败，请稍后重试', true)
+  } catch (error) {
+    toast(`打开发布页失败：${errorText(error)}`, true)
+  }
+}
+
 function bindChrome() {
+  // 记录用户的阅读位置：只有停在底部时才让新内容继续贴底。
+  $('chat-log').addEventListener('scroll', () => {
+    const log = $('chat-log')
+    chatStick = ScrollPolicy.stickAfterScroll(log)
+  }, { passive: true })
   $('win-min').addEventListener('click', () => void api.window.minimize())
   $('win-max').addEventListener('click', () => void api.window.toggle())
   $('win-close').addEventListener('click', () => void api.window.close())
@@ -1667,6 +2102,11 @@ function bindChrome() {
   })
   $('trace-drawer-close').addEventListener('click', () => { $('trace-drawer').hidden = true })
   $('compact').addEventListener('click', () => void compact())
+  $('goal-toggle').addEventListener('click', () => {
+    const armed = state.goal?.armed === true
+    void executeSlash(armed ? '/goal pause' : '/goal resume')
+  })
+  $('goal-clear').addEventListener('click', () => void executeSlash('/goal clear'))
   $('approval-allow').addEventListener('click', () => void respond(true))
   $('approval-deny').addEventListener('click', () => void respond(false))
   $('send').addEventListener('click', () => void sendPrompt())
@@ -1865,6 +2305,7 @@ function bindSettings() {
       density: $('ui-density').value
     }
   }))
+  $('settings-update-action').addEventListener('click', () => void runSettingsUpdateAction())
   $('save-subagent').addEventListener('click', () => void savePreferences({
     subagent: {
       enabled: $('subagent-enabled').checked,
@@ -1976,7 +2417,7 @@ function updateTheme() {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  const missing = ['ChatState', 'WorkspaceState', 'TurnRail', 'TurnRailUI', 'ComposerModel', 'SettingsNav', 'BalanceModel']
+  const missing = ['ChatState', 'WorkspaceState', 'TurnRail', 'TurnRailUI', 'ComposerModel', 'SettingsNav', 'BalanceModel', 'TurnTail', 'TurnTailUI', 'UpdateModel', 'VoiceWav', 'VoiceInput']
     .filter(name => window[name] === undefined)
   if (missing.length > 0) {
     toast(`renderer 模块缺失：${missing.join('、')}，无法启动`, true)

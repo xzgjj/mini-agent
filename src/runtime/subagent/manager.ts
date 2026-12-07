@@ -12,6 +12,10 @@ import type { SubagentEvent, SubagentHandle, SubagentRequest, SubagentResult, Su
 
 export interface SubagentManagerOptions {
   maxConcurrent?: number
+  /** Settled records kept for `subagent.list`; older ones are dropped (0 = none). */
+  maxSettled?: number
+  /** Settled records older than this are dropped on the next list. */
+  retentionMs?: number
   now?: () => number
   onEvent?: (event: SubagentEvent) => void
 }
@@ -27,6 +31,7 @@ interface Entry {
   stopReason: SubagentSnapshot['stopReason']
   usage: SubagentSnapshot['usage']
   steps: number
+  settledAt: number | null
 }
 
 /** FIFO semaphore; a cancelled waiter never consumes a slot. */
@@ -59,11 +64,15 @@ export class SubagentManager {
   readonly #entries = new Map<string, Entry>()
   readonly #now: () => number
   readonly #onEvent: (event: SubagentEvent) => void
+  readonly #maxSettled: number
+  readonly #retentionMs: number
 
   constructor(options: SubagentManagerOptions = {}) {
     this.#semaphore = new Semaphore(options.maxConcurrent ?? 1)
     this.#now = options.now ?? (() => Date.now())
     this.#onEvent = options.onEvent ?? (() => {})
+    this.#maxSettled = Math.max(0, options.maxSettled ?? 4)
+    this.#retentionMs = Math.max(0, options.retentionMs ?? 7 * 24 * 60 * 60 * 1_000)
   }
 
   /** Start (or queue) one child; the returned handle is always interruptible. */
@@ -83,6 +92,7 @@ export class SubagentManager {
       stopReason: null,
       usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
       steps: 0,
+      settledAt: null,
     }
     this.#entries.set(id, entry)
 
@@ -92,6 +102,7 @@ export class SubagentManager {
         if (entry.abortBeforeStart) {
           entry.status = 'settled'
           entry.stopReason = 'aborted'
+          entry.settledAt = this.#now()
           return { output: '', stopReason: 'aborted', usage: entry.usage, sessionId: null, steps: 0 }
         }
         status = 'running'
@@ -106,6 +117,7 @@ export class SubagentManager {
         entry.stopReason = outcome.stopReason
         entry.usage = outcome.usage
         entry.steps = outcome.steps
+        entry.settledAt = this.#now()
         this.#emit({ type: 'finished', snapshot: this.#snapshot(entry), text: outcome.output })
         return outcome
       } finally {
@@ -133,9 +145,36 @@ export class SubagentManager {
 
   /** Newest first; safe to serialize over RPC. */
   list(): SubagentSnapshot[] {
+    this.#prune()
     return [...this.#entries.values()]
       .sort((left, right) => right.createdAt - left.createdAt)
       .map(entry => this.#snapshot(entry))
+  }
+
+  /**
+   * Drop settled records past the retention window or the record budget.
+   *
+   * Runs on `list` only: no timers, no background work, and live children are
+   * never candidates. Bounded memory is what `ui.subagent.retentionDays` and
+   * `ui.subagent.maxBackground` actually promise.
+   */
+  #prune(): void {
+    const now = this.#now()
+    let settled = 0
+    for (const [id, entry] of this.#entries) {
+      if (entry.status !== 'settled') continue
+      settled += 1
+      const expired = entry.settledAt !== null && now - entry.settledAt > this.#retentionMs
+      if (expired) {
+        this.#entries.delete(id)
+        settled -= 1
+      }
+    }
+    if (settled <= this.#maxSettled) return
+    const ordered = [...this.#entries.values()]
+      .filter(entry => entry.status === 'settled')
+      .sort((left, right) => (left.settledAt ?? 0) - (right.settledAt ?? 0))
+    for (const entry of ordered.slice(0, settled - this.#maxSettled)) this.#entries.delete(entry.id)
   }
 
   /** Unknown ids are accepted as a no-op (the child may have settled already). */

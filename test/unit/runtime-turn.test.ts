@@ -356,3 +356,148 @@ test('runLoop 直接调用仍保持旧语义（TurnRunner 之外的安全网）'
     (error: unknown) => error instanceof RuntimeError && error.code === 'EMPTY',
   )
 })
+
+test('工具上下文按调用实时读取：回合内从 plan 升到 acceptEdits 后立即生效', async () => {
+  let mode: 'plan' | 'acceptEdits' = 'plan'
+  const seen: string[] = []
+  const provider = fakeProvider([
+    result({ toolCalls: [{ id: 'c1', name: 'read', arguments: '{}' }] }),
+    result({ toolCalls: [{ id: 'c2', name: 'read', arguments: '{}' }] }),
+    result({ content: 'done' }),
+  ])
+  const runtime = {
+    schemas: () => [],
+    isReadOnly: () => true,
+    execute: async (_call: unknown, context: { permission: string }) => {
+      seen.push(context.permission)
+      // 模拟 exit_plan_mode 批准：同一回合内切换权限。
+      mode = 'acceptEdits'
+      return { content: 'ok', isError: false }
+    },
+  }
+  const outcome = await runTurn(options({
+    messages: [{ role: 'system', content: 'sys' }],
+    provider,
+    toolRuntime: runtime as never,
+    toolContext: {
+      cwd: process.cwd(),
+      get permission() { return mode },
+    },
+  }))
+  assert.equal(outcome.ok, true)
+  assert.deepEqual(seen, ['plan', 'acceptEdits'])
+})
+
+test('工具上下文按调用实时读取：回合内从 allow 降到 plan 后立即拒绝', async () => {
+  let mode: 'allow' | 'plan' = 'allow'
+  const seen: string[] = []
+  const provider = fakeProvider([
+    result({ toolCalls: [{ id: 'c1', name: 'write', arguments: '{}' }] }),
+    result({ toolCalls: [{ id: 'c2', name: 'write', arguments: '{}' }] }),
+    result({ content: 'done' }),
+  ])
+  const runtime = {
+    schemas: () => [],
+    isReadOnly: () => false,
+    execute: async (_call: unknown, context: { permission: string }) => {
+      seen.push(context.permission)
+      mode = 'plan'
+      return { content: 'ok', isError: false }
+    },
+  }
+  const outcome = await runTurn(options({
+    messages: [{ role: 'system', content: 'sys' }],
+    provider,
+    toolRuntime: runtime as never,
+    toolContext: () => ({ cwd: process.cwd(), permission: mode }),
+  }))
+  assert.equal(outcome.ok, true)
+  assert.deepEqual(seen, ['allow', 'plan'])
+})
+
+test('onFirstStep 只在第一步之前触发一次，供目标轮次计账', async () => {
+  let calls = 0
+  let admitted = 0
+  const provider = {
+    stream: async () => {
+      calls += 1
+      if (calls < 3) return result({ toolCalls: [{ id: `c${String(calls)}`, name: 'read', arguments: JSON.stringify({ path: `f${String(calls)}` }) }] })
+      return result({ content: 'done' })
+    },
+  } as unknown as OpenAIProvider
+  const runtime = {
+    schemas: () => [],
+    isReadOnly: () => true,
+    execute: async () => ({ content: 'ok', isError: false }),
+  }
+  const outcome = await runTurn(options({
+    messages: [{ role: 'system', content: 'sys' }],
+    provider,
+    toolRuntime: runtime as never,
+    hooks: { onFirstStep: () => { admitted += 1 } },
+  }))
+  assert.equal(outcome.ok, true)
+  assert.equal(admitted, 1)
+  assert.equal(calls, 3)
+})
+
+test('token 预算在请求前生效：超预算的下一请求以 BUDGET 失败', async () => {
+  let calls = 0
+  const provider = {
+    stream: async () => {
+      calls += 1
+      return result({ toolCalls: [{ id: `c${String(calls)}`, name: 'read', arguments: '{}' }] })
+    },
+  } as unknown as OpenAIProvider
+  const runtime = {
+    schemas: () => [],
+    isReadOnly: () => true,
+    execute: async () => ({ content: 'ok', isError: false }),
+  }
+  const outcome = await runTurn(options({
+    messages: [{ role: 'system', content: 'sys' }],
+    provider,
+    toolRuntime: runtime as never,
+    maxTokens: 5,
+  }))
+  assert.equal(outcome.ok, false)
+  assert.equal(!outcome.ok && outcome.error.code, 'BUDGET')
+  assert.equal(calls, 1)
+})
+
+test('回合结果带最终任务单，调用方不必回读会话', async () => {
+  const provider = fakeProvider([
+    result({ toolCalls: [{ id: 'c1', name: 'todo_write', arguments: '{}' }] }),
+    result({ content: 'done' }),
+  ])
+  const runtime = {
+    schemas: () => [],
+    isReadOnly: () => false,
+    execute: async (_call: unknown, context: { todos?: { replace(items: readonly unknown[]): Promise<void> } }) => {
+      await context.todos?.replace([{ content: '写测试', status: 'completed' }])
+      return { content: 'ok', isError: false }
+    },
+  }
+  const outcome = await runTurn(options({
+    messages: [{ role: 'system', content: 'sys' }],
+    provider,
+    toolRuntime: runtime as never,
+    todos: [],
+  }))
+  assert.equal(outcome.ok, true)
+  assert.deepEqual(outcome.todos, [{ content: '写测试', status: 'completed' }])
+})
+
+test('失败早于任务单建立时返回 null，调用方保留原有列表', async () => {
+  const { session } = fakeSession()
+  const broken = {
+    ...session,
+    ensure: async () => {
+      throw new RuntimeError('INTERNAL', 'session header write failed')
+    },
+  } satisfies TurnSession
+  const outcome = await runTurn(options({ session: broken }))
+  assert.equal(outcome.ok, false)
+  // null 而非空数组：空数组会把界面上的任务单清掉。
+  assert.equal(outcome.todos, null)
+})

@@ -16,6 +16,7 @@
     { name: '/new', args: '', description: '新建会话' },
     { name: '/model', args: '', description: '打开模型设置' },
     { name: '/permission', args: '', description: '打开权限设置' },
+    { name: '/goal', args: '[objective|edit|pause|resume|clear]', description: '长期目标：查看、创建、暂停或恢复' },
     { name: '/compact', args: '[关注点]', description: '压缩上下文' },
     { name: '/trace', args: '', description: '切换工具轨迹视图' },
     { name: '/tools', args: '', description: '查看工具源与权限' },

@@ -17,6 +17,9 @@ import { basename, isAbsolute } from 'node:path'
 import { resumeFromCheckpoint } from '../runtime/checkpoint.ts'
 import { estimateMessagesTokens } from '../runtime/compact.ts'
 import { RuntimeError, describeError, isRuntimeError } from '../runtime/errors.ts'
+import { parseGoalCommand } from '../runtime/goal-command.ts'
+import type { GoalRoundResult } from '../runtime/goal-runner.ts'
+import { GoalSession, type GoalCommandResult, type GoalSessionEvent } from '../runtime/goal-session.ts'
 import { redactSecrets } from '../runtime/event-pipe.ts'
 import { TurnGate, createTurnContext, type Turn, type TurnContext } from '../runtime/turn-context.ts'
 import type { LoopEvent } from '../runtime/loop.ts'
@@ -98,6 +101,8 @@ type ChatEvent =
   | { type: 'turn-error'; turnId: string; code: string; message: string }
   | { type: 'subagent.started'; subagent: import('../runtime/subagent/types.ts').SubagentSnapshot }
   | { type: 'subagent.finished'; subagent: import('../runtime/subagent/types.ts').SubagentSnapshot; text: string }
+  | GoalSessionEvent
+  | { type: 'stall-warning'; idleMs: number; message: string }
   | {
       type: 'config'
       model: ModelConfig
@@ -110,6 +115,7 @@ type ChatEvent =
       /** Effective input modalities; `image` is what the composer warns on. */
       inputModalities: readonly string[]
       imageCapability: 'yes' | 'no' | 'unknown'
+      goal: import('../settings/goal.ts').GoalConfig
     }
 
 /** Serve RPC until stdin closes or `shutdown`. */
@@ -122,6 +128,8 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   let loadedTodos: TodoItem[] = []
   let sessionId: string | null = null
   let permission: PermissionMode = 'ask'
+  /** One goal ledger per session, explicitly created by `/goal`. */
+  let goalSession: GoalSession | null = null
   /** One owner for "a turn is in flight" and its cancellation token. */
   const gate = new TurnGate()
   let turnSeq = 0
@@ -155,6 +163,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
       reasoningEffort: ctx.config.reasoningEffort,
       inputModalities: ctx.config.inputModalities,
       imageCapability: ctx.config.imageCapability,
+      goal: ctx.config.goal,
     })
   }
 
@@ -292,6 +301,9 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     messages = repairTranscript(sanitizeMessages(resumeFromCheckpoint(system, stored.messages, stored.checkpoint)), 'CANCELED', 'session resumed after an interrupted turn')
     loadedTurns = stored.turnStats
     loadedTodos = stored.todos
+    // A restored goal is never auto-run: DSH disarms on resume/fork until the
+    // user explicitly confirms, so opening an old session cannot spend budget.
+    goalSession?.load(stored.goal)
     // Continue numbering after the persisted ledger; restarting at 1 would
     // collide with stored turn ids and make the UI pair the wrong stats.
     turnSeq = loadedTurns.reduce((max, turn) => Math.max(max, turn.turnIndex), 0)
@@ -306,6 +318,7 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     loadedTurns = []
     loadedTodos = []
     turnSeq = 0
+    goalSession?.reset()
     event({ type: 'session', session: null })
     return null
   }
@@ -338,6 +351,73 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     appendError: async (session, input) => { await needContext().store.appendError(session, input) },
     appendTodos: async (session, items) => { await needContext().store.appendTodos(session, items) },
     loadTodos: async session => await needContext().store.loadTodos(session),
+  }
+
+  /**
+   * One turn body shared by user prompts and goal rounds.
+   *
+   * The caller owns the gate and the boundary frames: this function only turns
+   * text (+images) into a `runTurn` call. `onFirstStep` is the goal admission
+   * hook and is awaited, so a failed goal save stops the round before the first
+   * model request instead of running an uncharged turn.
+   */
+  const executeTurn = async (
+    run: { ctx: CliContext; turn: Turn; context: TurnContext; message: string; images: readonly string[] },
+    signal: AbortSignal,
+    onFirstStep?: () => Promise<void> | void,
+  ): Promise<Awaited<ReturnType<typeof runTurn>>> => {
+    const { ctx } = run
+    const input = await promptContent(ctx, run.message, run.images)
+    return await runTurn({
+      context: run.context,
+      input,
+      provider: ctx.provider,
+      messages,
+      tools: () => ctx.toolRuntime.schemas(permission),
+      toolRuntime: ctx.toolRuntime,
+      // Read at every tool call: a plan approval or a permission downgrade
+      // must reach the tool that runs next, not the next turn.
+      toolContext: () => ({
+        cwd: ctx.cwd,
+        permission,
+        confirm: askTool,
+        approvePlan: askPlan,
+        sessions: ctx.store,
+        acceptsImages: ctx.config.imageCapability !== 'no',
+        ...(subagents === null ? {} : {
+          subagent: {
+            depth: 0,
+            maxDepth: ctx.config.subagent.maxDepth,
+            permission: switchMode(ctx.config.subagent.permission),
+            maxConcurrent: ctx.config.subagent.maxConcurrent,
+          },
+        }),
+      }),
+      signal,
+      session: turnSession,
+      compaction: {
+        contextWindow: ctx.config.contextWindow,
+        persist: async (summary, focus, retained) => {
+          if (sessionId !== null) await ctx.store.appendCompaction(sessionId, { summary, focus, retained })
+        },
+      },
+      spill: ctx.spill,
+      // 任务单随回合传递：每回合重新读文件是 O(会话长度) 的重复 I/O。
+      todos: loadedTodos,
+      hooks: {
+        // The desktop renders frames verbatim; mask anything key-shaped the
+        // model echoed before a frame leaves this process.
+        stages: [redactSecrets()],
+        onStart: started => { event({ type: 'turn-start', turnId: started.turn.id, session: started.session, model: started.model }) },
+        onEvent: frame => { event(frame) },
+        // The pills move while the turn runs; only the closed turn is written
+        // to the session log, which `runTurn` already did.
+        onStats: stats => { if (!stats.final) event({ type: 'turn-stats', stats }) },
+        onCompacting: reason => { event({ type: 'compacting', reason }) },
+        onCompactionError: error => { event({ type: 'compaction-error', code: error.code, message: error.message }) },
+        ...(onFirstStep === undefined ? {} : { onFirstStep }),
+      },
+    })
   }
 
   const startPrompt = (id: string | number | undefined, message: string, images: readonly string[] = []): void => {
@@ -378,60 +458,9 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
   const runPromptTurn = async (run: PromptRun): Promise<void> => {
     const { id, ctx, controller, turn, context, message, images } = run
     try {
-      let input: MessageContent
-      try {
-        input = await promptContent(ctx, message, images)
-      } catch (error) {
-        send({ id, error: { code: isRuntimeError(error) ? error.code : 'PROVIDER', message: describeError(error) } })
-        return
-      }
       let outcome: Awaited<ReturnType<typeof runTurn>>
       try {
-        outcome = await runTurn({
-          context,
-          input,
-          provider: ctx.provider,
-          messages,
-          tools: () => ctx.toolRuntime.schemas(permission),
-          toolRuntime: ctx.toolRuntime,
-          toolContext: {
-            cwd: ctx.cwd,
-            permission,
-            confirm: askTool,
-            approvePlan: askPlan,
-            sessions: ctx.store,
-            acceptsImages: ctx.config.imageCapability !== 'no',
-            ...(subagents === null ? {} : {
-              subagent: {
-                depth: 0,
-                maxDepth: ctx.config.subagent.maxDepth,
-                permission: switchMode(ctx.config.subagent.permission),
-                maxConcurrent: ctx.config.subagent.maxConcurrent,
-              },
-            }),
-          },
-          signal: controller.signal,
-          session: turnSession,
-          compaction: {
-            contextWindow: ctx.config.contextWindow,
-            persist: async (summary, focus, retained) => {
-              if (sessionId !== null) await ctx.store.appendCompaction(sessionId, { summary, focus, retained })
-            },
-          },
-          spill: ctx.spill,
-          hooks: {
-            // The desktop renders frames verbatim; mask anything key-shaped the
-            // model echoed before a frame leaves this process.
-            stages: [redactSecrets()],
-            onStart: started => { event({ type: 'turn-start', turnId: started.turn.id, session: started.session, model: started.model }) },
-            onEvent: frame => { event(frame) },
-            // The pills move while the turn runs; only the closed turn is written
-            // to the session log, which `runTurn` already did.
-            onStats: stats => { if (!stats.final) event({ type: 'turn-stats', stats }) },
-            onCompacting: reason => { event({ type: 'compacting', reason }) },
-            onCompactionError: error => { event({ type: 'compaction-error', code: error.code, message: error.message }) },
-          },
-        })
+        outcome = await executeTurn({ ctx, turn, context, message, images }, controller.signal)
       } catch (error) {
         // `runTurn` returns an outcome instead of throwing; if that ever changes,
         // the turn must still release the gate and answer the request, otherwise
@@ -449,12 +478,15 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
         gate.leave(controller)
       }
       if (outcome.ok) {
+        loadedTodos = [...outcome.todos]
         loadedTurns = [...loadedTurns.filter(item => item.turnId !== outcome.stats.turnId), outcome.stats]
         event({ type: 'turn-stats', stats: outcome.stats })
         event({ type: 'turn-end', turnId: turn.id, text: outcome.text, steps: outcome.steps, toolCalls: outcome.toolCalls })
         send({ id, result: { text: outcome.text, steps: outcome.steps, toolCalls: outcome.toolCalls, usage: outcome.usage } })
         return
       }
+      // 失败回合可能在建任务单之前就停了（如压缩失败）：此时 null 表示「不知道」，保留旧值。
+      if (outcome.todos !== null) loadedTodos = [...outcome.todos]
       const text = describeError(outcome.error)
       if (outcome.started) event({ type: 'turn-stats', stats: outcome.stats })
       event({ type: 'turn-error', turnId: turn.id, code: outcome.error.code, message: text })
@@ -465,14 +497,108 @@ export async function runRpc(parsed: ParsedArgs): Promise<number> {
     } finally {
       // The safety net: preprocessing failures return before the inner finally.
       gate.leave(controller)
+      // A human turn may have interrupted the auto-rounds; once the gate is
+      // free, an armed goal gets it back. The driver re-checks armed/current.
+      goalSession?.kick()
     }
   }
 
-/** Client-supplied image paths; anything not a string is ignored. */
-function imagePaths(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return []
-  return raw.filter((item): item is string => typeof item === 'string' && item !== '')
-}
+  /**
+   * One goal round: the same turn body as a prompt, but the driver owns the
+   * gate and there is no request id to answer. Frames still reach the desktop,
+   * so the transcript and stats look like any other turn.
+   */
+  const runGoalRound = async (
+    input: string,
+    signal: AbortSignal,
+    onFirstStep: () => Promise<void>,
+  ): Promise<GoalRoundResult> => {
+    const ctx = needContext()
+    const turn = createTurn({ turnIndex: ++turnSeq, message: input })
+    const context = createTurnContext({
+      turn,
+      session: sessionId,
+      cwd: ctx.cwd,
+      model: ctx.config.model.model,
+      permission,
+    })
+    let outcome: Awaited<ReturnType<typeof runTurn>>
+    try {
+      outcome = await executeTurn({ ctx, turn, context, message: input, images: [] }, signal, onFirstStep)
+    } catch (error) {
+      const code = isRuntimeError(error) ? error.code : 'INTERNAL'
+      const message = describeError(error)
+      event({ type: 'turn-error', turnId: turn.id, code, message })
+      return {
+        ok: false,
+        code,
+        message,
+        usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+        todos: null,
+        toolCalls: 0,
+        started: false,
+      }
+    } finally {
+      clearPending()
+    }
+
+    if (outcome.ok) {
+      loadedTodos = [...outcome.todos]
+      loadedTurns = [...loadedTurns.filter(item => item.turnId !== outcome.stats.turnId), outcome.stats]
+      event({ type: 'turn-stats', stats: outcome.stats })
+      event({ type: 'turn-end', turnId: turn.id, text: outcome.text, steps: outcome.steps, toolCalls: outcome.toolCalls })
+      return {
+        ok: true,
+        usage: outcome.usage,
+        todos: outcome.todos,
+        toolCalls: outcome.toolCalls,
+        started: true,
+      }
+    }
+    // A failed round may stop before it built a todo list; null means "unknown".
+    if (outcome.todos !== null) loadedTodos = [...outcome.todos]
+    if (outcome.started) event({ type: 'turn-stats', stats: outcome.stats })
+    event({ type: 'turn-error', turnId: turn.id, code: outcome.error.code, message: describeError(outcome.error) })
+    return {
+      ok: false,
+      code: outcome.error.code,
+      message: describeError(outcome.error),
+      usage: outcome.stats.usage,
+      todos: outcome.todos,
+      toolCalls: outcome.stats.steps.reduce((total, step) => total + step.toolCalls.length, 0),
+      started: outcome.started,
+    }
+  }
+
+  /** Bind the goal ledger to this session's persistence, gate and turn body. */
+  const createGoalSession = (): GoalSession => new GoalSession({
+    config: needContext().config.goal,
+    hasSession: () => sessionId !== null,
+    ensureSession: async () => { await ensureSession() },
+    persist: async goal => {
+      if (sessionId === null) throw new RuntimeError('CONFIG', 'open a session before writing a goal')
+      await needContext().store.appendGoal(sessionId, goal)
+    },
+    emit: frame => { event(frame) },
+    todos: () => loadedTodos,
+    isBusy: () => gate.busy,
+    tryEnter: () => gate.tryEnter(),
+    leave: controller => { gate.leave(controller) },
+    runRound: async (input, signal, onAdmit) => await runGoalRound(input, signal, onAdmit),
+  })
+
+  /** `/goal` RPC body; kept out of the request switch to keep dispatch flat. */
+  const goalCommand = async (params: Record<string, unknown>): Promise<GoalCommandResult> => {
+    if (goalSession === null) throw new RuntimeError('CONFIG', 'RPC is not initialized')
+    const raw = params['command'] ?? params['input'] ?? ''
+    return await goalSession.command(parseGoalCommand(String(raw)))
+  }
+
+  /** Client-supplied image paths; anything not a string is ignored. */
+  function imagePaths(raw: unknown): string[] {
+    if (!Array.isArray(raw)) return []
+    return raw.filter((item): item is string => typeof item === 'string' && item !== '')
+  }
 
 /**
  * Turn text plus any attached images into one user content.
@@ -531,7 +657,10 @@ function switchMode(permission: 'read-only' | 'ask' | 'write'): 'plan' | 'ask' |
     // first or refresh would fail on duplicate tool names.
     for (const id of ['subagent', 'memory', 'session-reference']) await ctx.toolRuntime.remove(id)
     const manager = new SubagentManager({
-      maxConcurrent: ctx.config.subagent.maxConcurrent,
+      // 用户开关是硬上限，内部并发不得超过它；两者取小。
+      maxConcurrent: Math.max(1, Math.min(settings.concurrency, ctx.config.subagent.maxConcurrent)),
+      maxSettled: settings.maxBackground,
+      retentionMs: settings.retentionDays * 24 * 60 * 60 * 1_000,
       onEvent: frame => {
         if (frame.type === 'started') event({ type: 'subagent.started', subagent: frame.snapshot })
         else event({ type: 'subagent.finished', subagent: frame.snapshot, text: frame.text })
@@ -543,8 +672,8 @@ function switchMode(permission: 'read-only' | 'ask' | 'write'): 'plan' | 'ask' |
     await ctx.toolRuntime.add(createSubagentSource({
       manager,
       maxDepth: ctx.config.subagent.maxDepth,
-      maxSteps: settings.maxSteps,
       maxTokens: 64_000,
+      permission: settings.permission,
       ...(settings.toolFilter.length === 0 ? {} : { toolFilter: settings.toolFilter }),
       buildDeps: childContext => ({
         provider: needContext().provider,
@@ -553,10 +682,14 @@ function switchMode(permission: 'read-only' | 'ask' | 'write'): 'plan' | 'ask' |
         toolRuntime: needContext().toolRuntime,
         model: settings.model === '' ? needContext().config.model.model : settings.model,
         parentContext: childContext,
-        createSession: async () => {
-          const meta = await needContext().store.create({ cwd: needContext().cwd, model: needContext().config.model.model })
+        createSession: async title => {
+          const store = needContext().store
+          const meta = await store.create({ cwd: needContext().cwd, model: needContext().config.model.model })
+          await store.retitle(meta.id, title)
           return meta.id
         },
+        // 子会话必须真的能写盘：只有 header 的话，列表里点进去是空壳。
+        persistence: needContext().store,
       }),
     }))
     return manager
@@ -588,6 +721,7 @@ function switchMode(permission: 'read-only' | 'ask' | 'write'): 'plan' | 'ask' |
         case 'initialize': {
           requireIdle('initialize')
           context = await createContext(parsed)
+          goalSession = createGoalSession()
           await restoreSession(params)
           subagents = await installSessionTools(context)
           send({
@@ -609,6 +743,7 @@ function switchMode(permission: 'read-only' | 'ask' | 'write'): 'plan' | 'ask' |
               reasoningEffort: context.config.reasoningEffort,
               inputModalities: context.config.inputModalities,
               imageCapability: context.config.imageCapability,
+              goal: goalSession?.view() ?? null,
               tools: context.toolRuntime.schemas(permission).map(tool => tool.function.name),
             },
           })
@@ -618,9 +753,14 @@ function switchMode(permission: 'read-only' | 'ask' | 'write'): 'plan' | 'ask' |
           send({ id, result: { pong: true } })
           break
         case 'cancel': {
+          goalSession?.disarm()
           const running = gate.abort(new RuntimeError('CANCELED', 'canceled by rpc'))
           clearPending()
           send({ id, result: { canceled: running } })
+          break
+        }
+        case 'goal': {
+          send({ id, result: await goalCommand(params) })
           break
         }
         case 'prompt':
@@ -685,6 +825,7 @@ function switchMode(permission: 'read-only' | 'ask' | 'write'): 'plan' | 'ask' |
           if (sessionId === target) {
             sessionId = null
             messages = [await buildSystemPrompt(needContext().cwd, permission)]
+            goalSession?.reset()
             event({ type: 'session', session: null })
           }
           send({ id, result: { ok: true } })
@@ -729,6 +870,7 @@ function switchMode(permission: 'read-only' | 'ask' | 'write'): 'plan' | 'ask' |
           break
         }
         case 'shutdown':
+          goalSession?.disarm()
           await waitIdle()
           await context?.toolRuntime.dispose()
           input.close()

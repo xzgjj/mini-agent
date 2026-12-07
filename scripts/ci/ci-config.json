@@ -35,8 +35,9 @@
     ]
   },
   "protectedTests": {
-    "noDeletionDirs": ["tests/"],
-    "approvalDirs": ["tests/contract/"]
+    "$comment": "删除任何一层测试都算改测试让失败消失；契约层（test/contract、tests/contract）改动须维护者批准。主业务测试在 test/，与历史 tests/ 同等保护。",
+    "noDeletionDirs": ["test/", "tests/"],
+    "approvalDirs": ["test/contract/", "tests/contract/"]
   },
   "testRegistry": {
     "$comment": "docs/testing.md 是测试策略唯一事实来源；本节只放机器可读的扫描与校验参数。",
