@@ -7,9 +7,10 @@
  * in-box C# compiler exists.
  */
 import { spawnSync } from 'node:child_process'
-import { cp, mkdir, readFile, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync, readdirSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const DIST = join(ROOT, 'dist')
@@ -84,3 +85,29 @@ if (archive && process.platform === 'win32') {
 }
 
 console.log(`build: dist ready (${launcher ? 'with' : 'without'} launcher), ${archive ? `archive at ${archive}` : 'archive skipped (--no-archive)'}`)
+
+/**
+ * 发布证据：只留结构化摘要（commit、工具版本、sha256），不留 stdout 日志。
+ */
+async function writeBuildInfo(artifact) {
+  if (artifact === null || !existsSync(artifact)) return
+  const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' })
+  const bytes = await readFile(artifact)
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  const info = {
+    product: 'dsh-min',
+    version,
+    platform: process.platform,
+    arch: process.arch,
+    node: process.version,
+    launcher,
+    commit: String(commit.stdout ?? '').trim() || 'unknown',
+    artifact: { file: basename(artifact), bytes: bytes.length, sha256: digest },
+    builtAt: new Date().toISOString(),
+  }
+  await writeFile(join(RELEASE, 'build-info.json'), `${JSON.stringify(info, null, 2)}\n`, 'utf8')
+  console.log('build: release evidence at release/build-info.json')
+}
+
+const artifact = archive === null ? null : process.platform === 'win32' ? archive : archive.replace(/\.zip$/u, '.tar.gz')
+await writeBuildInfo(artifact)
