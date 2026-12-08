@@ -15,6 +15,9 @@ import { runRpc } from './rpc.ts'
 import { runTui, type TuiContext, type TuiOptions } from '../tui/app.ts'
 import { runLegacy } from './legacy.ts'
 import { describeError, errorExitCode } from '../runtime/errors.ts'
+import { createFileLog } from '../runtime/log-file.ts'
+import { homeDir } from '../settings/config.ts'
+import { join } from 'node:path'
 import { VERSION } from '../version.ts'
 
 const HELP = `dsh-min — 零依赖终端 Agent（不装 DSH 也能跑）
@@ -116,7 +119,17 @@ export async function main(argv: readonly string[]): Promise<number> {
       return 2
     }
     process.stderr.write(`${describeError(error)}\n`)
+    recordFailure(error)
     return errorExitCode(error)
+  }
+}
+
+/** 非用法错误额外落一份文件日志（warn+），用户报障时能回溯现场。 */
+function recordFailure(error: unknown): void {
+  try {
+    createFileLog({ dir: join(homeDir(), 'logs') }).error(describeError(error))
+  } catch {
+    // 日志是旁路：写不进去也不能改退出码。
   }
 }
 

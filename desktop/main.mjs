@@ -30,6 +30,7 @@ import { allowsMicrophone } from './lib/media-permission.mjs'
 import { SpeechPlugin } from './lib/speech-plugin.mjs'
 import { WorkspaceRegistry, samePath } from './lib/workspaces.mjs'
 import { closeAction, TRAY_MENU, trayAction } from './lib/window-lifecycle.mjs'
+import { createFileLog } from './lib/log-file.mjs'
 import { probeCopy, readClipboard, smokeAnswerCopy, smokeSelectionCopy } from './lib/smoke-copy.mjs'
 import { probeMarkdown, smokeMarkdown } from './lib/smoke-markdown.mjs'
 
@@ -57,6 +58,19 @@ let speechPlugin = null
 
 app.setName('mini-agent')
 if (process.platform === 'win32') app.setAppUserModelId('com.miniagent.desktop')
+
+/** 主进程文件日志：只有 warn 及以上落盘，位置在 userData/logs。 */
+let appLog = null
+function failureLog() {
+  if (appLog === null) appLog = createFileLog({ dir: join(app.getPath('userData'), 'logs') })
+  return appLog
+}
+process.on('uncaughtException', (error) => {
+  failureLog().error(`uncaughtException: ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+})
+process.on('unhandledRejection', (reason) => {
+  failureLog().error(`unhandledRejection: ${reason instanceof Error ? reason.stack ?? reason.message : String(reason)}`)
+})
 // Smoke owns a throwaway profile so it can run beside an open app (single-instance lock is per userData).
 if (SMOKE) app.setPath('userData', join(tmpdir(), `mini-agent-smoke-${String(process.pid)}`))
 // 语音冒烟用 Chromium 假麦克风喂一段 WAV；只有显式开关才替换设备。
@@ -114,6 +128,7 @@ async function start() {
 function failStartup(error) {
   const message = `mini-agent desktop failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`
   process.stderr.write(message)
+  failureLog().error(message)
   if (process.env.DESKTOP_SMOKE_OUT) {
     void writeFile(process.env.DESKTOP_SMOKE_OUT, `${JSON.stringify({ ok: false, error: message })}\n`, 'utf8')
   }
@@ -220,7 +235,8 @@ function hardenWindow(target) {
   target.webContents.on('console-message', (_event, ...args) => {
     if (!app.isPackaged) process.stderr.write(`[renderer] ${String(args[1] ?? args[0] ?? '')}\n`)
   })
-  target.webContents.on('render-process-gone', () => {
+  target.webContents.on('render-process-gone', (_event, details) => {
+    failureLog().error(`render-process-gone: ${String(details?.reason ?? 'unknown')} (exit ${String(details?.exitCode ?? '?')})`)
     pty?.dispose()
     if (!SMOKE) target.reload()
   })

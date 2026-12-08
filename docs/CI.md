@@ -79,3 +79,25 @@
 2. `node dist/bin/dsh-min.mjs help` 能加载整条 CLI 链——新增文件漏拷或相对 import 断掉时，冒烟先于用户发现。
 
 桌面安全回归（`desktop-contracts`/`desktop-paths`/`desktop-cli`）锁 allowlist、密钥不进 argv、realpath 边界。
+
+## 8 日志规范
+
+根目录不放任何运行副产物。开发期需要留证据的命令统一走入口，输出同时进终端和 `logs/<kind>/`（`logs/` 整体 gitignore）：
+
+```
+npm run log -- ci    -- npm run ci
+npm run log -- build -- npm run build
+npm run logs:clean                按保留策略清理
+```
+
+| 项 | 规则 |
+|---|---|
+| 命名 | `logs/<ci\|build\|test\|audit\|dev>/<YYYYMMDD-HHMMSS>-<任务>.log`，不再用 `-a` / `-final2` 后缀 |
+| 单次上限 | 5 MB，超出截断并写 `[truncated at 5MB]` |
+| 份数 | 每类最近 3 份 |
+| 寿命 | 7 天 |
+| 总量 | `logs/` 50 MB，超出从最旧的删 |
+| 运行时 | 只记 warn 及以上，`<home>/logs/main-YYYYMMDD.log`；只留当天，单文件 10 MB 重置，不做历史轮转 |
+| 守卫 | `npm run check:root` 拒绝根目录的 `*.log/*.err/*.tmp` 与非配置 `*.json`，挂在 `check:guard` 与本地 `check:agent` |
+
+发布证据不存日志：产物摘要（commit、工具版本、sha256）写 `release/build-info.json`。

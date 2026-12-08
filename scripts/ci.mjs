@@ -27,6 +27,7 @@ function step(label, args) {
   return stdout
 }
 
+step('root hygiene', ['scripts/check-root-hygiene.mjs'])
 step('check (syntax)', ['scripts/check.mjs'])
 step('strip import', ['scripts/check-strip.mjs'])
 step('docs policy', ['scripts/docs-policy.mjs'])
